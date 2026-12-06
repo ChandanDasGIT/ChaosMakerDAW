@@ -2,7 +2,7 @@
 # Makes the Linux packages from a release build:
 #   ChaosMaker-<version>-x86_64.AppImage
 #   ChaosMaker-<version>-linux-x86_64.tar.xz  (install-app.sh / uninstall-app.sh inside)
-#   get-sample-kits.sh                        (for the AppImage: fetches the drum kit and piano)
+#   get-sample-kits.sh                        (for the AppImage: fetches the sample kits)
 #   SHA256SUMS.txt
 # Both hold the app with Qt and the libraries it needs, and every bundled library's licence in
 # licenses/. They run on systems as new as the one that built them (glibc), so release builds

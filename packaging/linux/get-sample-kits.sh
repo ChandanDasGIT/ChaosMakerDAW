@@ -1,14 +1,15 @@
 #!/bin/bash
-# Downloads Chaos Maker's sample kits (the acoustic drum kit and the grand piano: a 170 MB download, 550 MB unpacked)
+# Downloads Chaos Maker's sample kits (the acoustic drum kit, the grand piano and the steel- and nylon-string
+# guitars: a 490 MB download, 1.1 GB unpacked)
 # into ~/.local/share/ChaosMaker/sample-kits, where the app finds them. install-app.sh runs it;
 # with the AppImage, run it once yourself. Running it again does nothing once the kits are there.
 # The download is checked against its SHA-256 before anything is unpacked.
 #   KITS_URL / KITS_SHA256 replace the address and checksum (tests).
 set -euo pipefail
 
-release=sample-kits-1
+release=sample-kits-2
 url="${KITS_URL:-https://github.com/ChandanDasGIT/ChaosMakerDAW/releases/download/$release/ChaosMaker-sample-kits.tar.xz}"
-sha256="${KITS_SHA256:-2296072c00da0daa9e71738cfe6240c603f5fd0853ac5db6ec573fe684e05dff}"
+sha256="${KITS_SHA256:-0e6ac518842202fd9b8a5c59d09a71ac3fcd5bf00b967d5e3876154d3069aeb9}"
 target="${XDG_DATA_HOME:-$HOME/.local/share}/ChaosMaker/sample-kits"
 
 if [ -f "$target/.release" ] && [ "$(cat "$target/.release")" = "$release" ]; then
@@ -22,7 +23,7 @@ fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/chaosmaker-kits-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-echo "Downloading the sample kits (about 170 MB; 550 MB once unpacked)..."
+echo "Downloading the sample kits (about 490 MB; 1.1 GB once unpacked)..."
 if command -v curl >/dev/null 2>&1; then
     curl -fL --retry 3 --progress-bar -o "$work/kits.tar.xz" "$url"
 elif command -v wget >/dev/null 2>&1; then
