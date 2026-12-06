@@ -3,7 +3,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 
-#include "appRestart.h"
+#include "appRestartWrap.h"
 #include "updateDialogWrap.h"
 
 int main(int argc, char *argv[])
@@ -27,6 +27,6 @@ int main(int argc, char *argv[])
 
     const int result = QGuiApplication::exec();
     // "Restart" after the sample kits were downloaded or an update installed: the window has closed.
-    if (result == 0 && appRestart::requested()) appRestart::launch();
+    if (result == 0 && appRestartWrap::requested()) appRestartWrap::launch();
     return result;
 }

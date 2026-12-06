@@ -167,7 +167,7 @@ if(DAW_BUILD_APP)
         wrapper/instruments/drums/electronic/electronicWrap.cpp wrapper/instruments/drums/electronic/electronicWrap.h
         wrapper/instruments/piano/pianoWrap.cpp wrapper/instruments/piano/pianoWrap.h
         wrapper/instruments/common/sampleKitsWrap.cpp wrapper/instruments/common/sampleKitsWrap.h
-        wrapper/common/appRestart.cpp wrapper/common/appRestart.h
+        wrapper/common/appRestartWrap.cpp wrapper/common/appRestartWrap.h
         wrapper/topBar/appSettings/updateDialogWrap.cpp wrapper/topBar/appSettings/updateDialogWrap.h
         wrapper/instruments/guitar/acoustic/common/acousticGuitarWrap.cpp wrapper/instruments/guitar/acoustic/common/acousticGuitarWrap.h
         wrapper/instruments/guitar/acoustic/steel/steelWrap.cpp wrapper/instruments/guitar/acoustic/steel/steelWrap.h

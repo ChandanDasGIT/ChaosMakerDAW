@@ -1,6 +1,6 @@
 #include "sampleKitsWrap.h"
 
-#include "appRestart.h"
+#include "appRestartWrap.h"
 #include "instruments/common/samplekits.h"
 
 #include <QFileInfo>
@@ -94,8 +94,8 @@ void SampleKitsWrap::finish(int exitCode, QProcess::ExitStatus status)
 
 void SampleKitsWrap::requestRestart()
 {
-    appRestart::request();
+    appRestartWrap::request();
     emit restartAsked();
 }
 
-void SampleKitsWrap::cancelRestart() { appRestart::cancel(); }
+void SampleKitsWrap::cancelRestart() { appRestartWrap::cancel(); }

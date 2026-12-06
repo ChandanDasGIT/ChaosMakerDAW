@@ -1,4 +1,4 @@
-#include "appRestart.h"
+#include "appRestartWrap.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -9,11 +9,11 @@ namespace {
 bool s_requested = false;
 }
 
-void appRestart::request() { s_requested = true; }
-void appRestart::cancel() { s_requested = false; }
-bool appRestart::requested() { return s_requested; }
+void appRestartWrap::request() { s_requested = true; }
+void appRestartWrap::cancel() { s_requested = false; }
+bool appRestartWrap::requested() { return s_requested; }
 
-bool appRestart::launch()
+bool appRestartWrap::launch()
 {
     const QStringList arguments = QCoreApplication::arguments().mid(1);
     const QString appImage = qEnvironmentVariable("APPIMAGE");

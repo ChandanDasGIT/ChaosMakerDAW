@@ -1,6 +1,6 @@
 #include "updateDialogWrap.h"
 
-#include "appRestart.h"
+#include "appRestartWrap.h"
 #include "topBar/appSettings/appsettings.h"
 
 #include <QCoreApplication>
@@ -358,7 +358,7 @@ void UpdateDialogWrap::openDownloadPage()
 void UpdateDialogWrap::restartNow()
 {
     if (!m_installed) return;
-    appRestart::request();
+    appRestartWrap::request();
     emit restartAsked();
 }
 

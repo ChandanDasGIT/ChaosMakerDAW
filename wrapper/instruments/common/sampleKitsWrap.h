@@ -34,7 +34,7 @@ public:
     QString message() const { return m_message; }
 
     Q_INVOKABLE void download();
-    // The restart is wanted (appRestart): the window closes, then main() starts the app again.
+    // The restart is wanted (appRestartWrap): the window closes, then main() starts the app again.
     // cancelRestart(): the close was called off.
     Q_INVOKABLE void requestRestart();
     Q_INVOKABLE void cancelRestart();

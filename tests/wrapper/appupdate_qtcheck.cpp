@@ -1,7 +1,7 @@
 #include "testkit.h"
 #include "topBar/appSettings/appsettings.h"
 #include "topBar/appSettings/updateDialog/sha256.h"
-#include "wrapper/common/appRestart.h"
+#include "wrapper/common/appRestartWrap.h"
 #include "wrapper/topBar/appSettings/updateDialogWrap.h"
 
 #include <QCoreApplication>
@@ -258,8 +258,8 @@ TEST(qtappupdate, the_appimage_is_swapped_after_a_resumed_and_checked_download)
     int asked = 0;
     QObject::connect(&updater, &UpdateDialogWrap::restartAsked, [&] { ++asked; });
     updater.restartNow();
-    CHECK(asked == 1 && appRestart::requested());
-    appRestart::cancel();
+    CHECK(asked == 1 && appRestartWrap::requested());
+    appRestartWrap::cancel();
 }
 
 TEST(qtappupdate, a_damaged_download_is_never_installed)
