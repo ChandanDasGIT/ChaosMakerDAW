@@ -156,6 +156,41 @@ void GuitarSuiteEditor::setPlaybackPublisher(std::function<void(std::shared_ptr<
     publishChain();
 }
 
+std::shared_ptr<PedalSlot> GuitarSuiteEditor::copyOf(const PedalSlot& source)
+{
+    auto copy = std::make_shared<PedalSlot>();
+    copy->id = source.id;
+    copy->type = source.type;
+    copy->resourcePath = source.resourcePath;
+
+    if (auto cabinet = std::dynamic_pointer_cast<Cabinet>(source.processor)) {
+        copy->processor = std::make_shared<Cabinet>(cabinet->impulseData());
+    } else {
+        copy->processor = PedalRegistry::create(source.type);
+    }
+
+    if (copy->processor && source.processor) {
+        for (const auto& parameter : source.processor->parameters()) {
+            for (const auto& p : copy->processor->parameters()) {
+                if (p->id == parameter->id) {
+                    p->set(parameter->get());
+                }
+            }
+        }
+    }
+    copy->bypassed.store(source.bypassed.load(std::memory_order_relaxed));
+    return copy;
+}
+
+std::shared_ptr<GuitarSuite> GuitarSuiteEditor::copyChain() const
+{
+    std::vector<std::shared_ptr<PedalSlot>> slots;
+    for (const auto& source : m_slots) slots.push_back(copyOf(*source));
+    auto chain = std::make_shared<GuitarSuite>(std::move(slots));
+    chain->prepare(m_sampleRate, m_maxFrames);
+    return chain;
+}
+
 void GuitarSuiteEditor::publishChain()
 {
     if (m_publisher) {
@@ -174,32 +209,7 @@ void GuitarSuiteEditor::publishChain()
             return p.source == source;
         });
 
-        std::shared_ptr<PedalSlot> mirror;
-        if (existing != m_playbackSlots.end()) {
-            mirror = existing->mirror;
-        } else {
-            mirror = std::make_shared<PedalSlot>();
-            mirror->id = source->id;
-            mirror->type = source->type;
-            mirror->resourcePath = source->resourcePath;
-
-            if (auto cabinet = std::dynamic_pointer_cast<Cabinet>(source->processor)) {
-                mirror->processor = std::make_shared<Cabinet>(cabinet->impulseData());
-            } else {
-                mirror->processor = PedalRegistry::create(source->type);
-            }
-
-            if (mirror->processor && source->processor) {
-                for (const auto& parameter : source->processor->parameters()) {
-                    for (const auto& p : mirror->processor->parameters()) {
-                        if (p->id == parameter->id) {
-                            p->set(parameter->get());
-                        }
-                    }
-                }
-            }
-            mirror->bypassed.store(source->bypassed.load(std::memory_order_relaxed));
-        }
+        const std::shared_ptr<PedalSlot> mirror = existing != m_playbackSlots.end() ? existing->mirror : copyOf(*source);
 
         next.push_back({source, mirror});
         playbackSlots.push_back(mirror);

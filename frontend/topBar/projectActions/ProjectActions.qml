@@ -10,6 +10,7 @@ Item {
 
     property var trackModel: null
     signal closeRequested()
+    signal actionCancelled()   // the unsaved-changes question or its save was called off
     // Import and export (restMap E2, F2): one job object for the File menu and file drops.
     readonly property alias importJob: importExport.job
     signal exportRequested()
@@ -41,8 +42,11 @@ Item {
         // A recent project that cannot be opened (moved or deleted) leaves the list.
         onExecuteOpenFile: file => { if (!EngineController.openProject(file)) recentMenu.refresh() }
         onDirectSaveRequested: {
-            if (EngineController.saveProject() && actionsBridge.resumeAfterSave) {
-                actionsBridge.onSaveCompleted()
+            const resume = actionsBridge.resumeAfterSave
+            if (EngineController.saveProject()) {
+                if (resume) actionsBridge.onSaveCompleted()
+            } else if (resume) {
+                root.actionCancelled()
             }
         }
     }
@@ -85,9 +89,10 @@ Item {
                 actionsBridge.onSaveCompleted()
             } else {
                 actionsBridge.onSaveCancelled()
+                root.actionCancelled()
             }
         }
-        onRejected: actionsBridge.onSaveCancelled()
+        onRejected: { actionsBridge.onSaveCancelled(); root.actionCancelled() }
     }
 
     FilePicker {
@@ -110,7 +115,7 @@ Item {
         contentItem: Text { text: "Save your changes before continuing."; color: Theme.text; padding: 16 }
         onAccepted: actionsBridge.onUnsavedSave(EngineController.projectFile.toString().length > 0)
         onDiscarded: actionsBridge.onUnsavedDiscard()
-        onRejected: actionsBridge.onUnsavedCancel()
+        onRejected: { actionsBridge.onUnsavedCancel(); root.actionCancelled() }
     }
 
     RowLayout {

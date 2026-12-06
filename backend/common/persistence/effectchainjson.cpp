@@ -7,6 +7,7 @@
 #include "instruments/harmonium/harmoniumjson.h"
 #include "instruments/synth/synthjson.h"
 #include "instruments/guitar/bass/bassjson.h"
+#include "instruments/guitar/acoustic/common/acousticjson.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxjson.h"
 #include "instruments/piano/pianojson.h"
 #include "common/trackEffectsPanel/effectchain.h"
@@ -102,6 +103,8 @@ ChainFile capture(const Track& track, const json& guitarSuite)
             e.settings = synthjson::toJson(track.synth);
         } else if (slot.type == effectchain::BassGuitar) {
             e.settings = bassjson::toJson(track.bass);
+        } else if (slot.type == effectchain::SteelGuitar || slot.type == effectchain::NylonGuitar) {
+            e.settings = acousticjson::toJson(track.acousticGuitar);
         } else if (slot.type == effectchain::GuitarSuite) {
             e.settings = guitarSuite.is_object() ? guitarSuite : json::object();
         }
@@ -180,6 +183,10 @@ bool planImport(const Track& target, const ChainFile& chain, ImportPlan& plan, s
             bass::Settings v;
             if (!bassjson::fromJson(s, v, why)) return bad(why);
             p.bass = v;
+        } else if (e.type == effectchain::SteelGuitar || e.type == effectchain::NylonGuitar) {
+            acousticguitar::Settings v;
+            if (!acousticjson::fromJson(s, v, why)) return bad(why);
+            p.acousticGuitar = v;
         } else if (e.type == effectchain::GuitarSuite) {
             if (!s.empty()) p.guitarSuite = s;               // the pedalboard checks itself on load
         }

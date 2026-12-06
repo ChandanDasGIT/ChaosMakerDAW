@@ -6,6 +6,9 @@
 #include "common/trackEffectsPanel/plugins/pitchMonitor/pitchmonitor.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/common/trackListModelWrap.h"
+#include "wrapper/instruments/guitar/electric/electricWrap.h"
+#include "instruments/guitar/electric/guitarsuite.h"
+#include "common/trackEffectsPanel/effectchain.h"
 
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -32,6 +35,62 @@ PitchMonitorWrap::~PitchMonitorWrap()
     if (m_cancel) m_cancel->store(true);
 }
 
+int PitchMonitorWrap::ownerTrack() const
+{
+    if (!m_model) return -1;
+    const auto& project = m_model->domain().project();
+    int track = -1;
+    if (project.clipOfEffects(m_effectsId, &track)) return track;
+    return project.findTrack(m_effectsId) ? m_effectsId : -1;
+}
+
+bool PitchMonitorWrap::beforeMonitor(int ownerId, const QString& type) const
+{
+    if (!m_model || type == PitchMonitorType) return false;
+    const auto* state = m_model->domain().project().effects(ownerId);
+    if (!state) return false;
+    const auto& project = m_model->domain().project();
+    const bool own = ownerId == m_effectsId;
+    // A clip's effects reach a track's monitor whole; the owner's own only up to the monitor.
+    if (!own) {
+        int track = -1;
+        if (!project.clipOfEffects(ownerId, &track) || track != m_effectsId) return false;
+    }
+    for (const auto& slot : state->effects) {
+        if (own && slot.type == PitchMonitorType.toStdString()) return false;
+        if (slot.type == type.toStdString()) return true;
+    }
+    return false;
+}
+
+std::shared_ptr<Processor> PitchMonitorWrap::pedalboardBeforeMonitor()
+{
+    auto* engine = qobject_cast<EngineController*>(m_engine);
+    if (!engine || !m_model || ownerTrack() != m_effectsId) return nullptr;
+    if (!beforeMonitor(m_effectsId, QString::fromLatin1(effectchain::GuitarSuite))) return nullptr;
+    auto* board = qobject_cast<ElectricWrap*>(engine->trackEffects(m_effectsId));
+    return board ? board->domain().copyChain() : nullptr;
+}
+
+void PitchMonitorWrap::watchPedalboard()
+{
+    for (const auto& c : m_pedalConnections) disconnect(c);
+    m_pedalConnections.clear();
+    auto* engine = qobject_cast<EngineController*>(m_engine);
+    if (!engine || !m_model || ownerTrack() != m_effectsId) return;
+    if (!m_model->domain().project().findTrack(m_effectsId)) return;
+    auto* board = qobject_cast<ElectricWrap*>(engine->trackEffects(m_effectsId));
+    if (!board) return;
+    const auto changed = [this] {
+        if (beforeMonitor(m_effectsId, QString::fromLatin1(effectchain::GuitarSuite))) scheduleAnalysis();
+    };
+    m_pedalConnections.push_back(connect(board, &QAbstractItemModel::dataChanged, this, changed));
+    m_pedalConnections.push_back(connect(board, &QAbstractItemModel::rowsInserted, this, changed));
+    m_pedalConnections.push_back(connect(board, &QAbstractItemModel::rowsRemoved, this, changed));
+    m_pedalConnections.push_back(connect(board, &QAbstractItemModel::rowsMoved, this, changed));
+    m_pedalConnections.push_back(connect(board, &QAbstractItemModel::modelReset, this, changed));
+}
+
 QObject* PitchMonitorWrap::trackModel() const { return m_model; }
 
 void PitchMonitorWrap::setTrackModel(QObject* model)
@@ -44,6 +103,19 @@ void PitchMonitorWrap::setTrackModel(QObject* model)
     if (m_model) {
         m_connections.push_back(connect(m_model, &TrackListModelWrap::clipsChanged, this, &PitchMonitorWrap::scheduleAnalysis));
         m_connections.push_back(connect(m_model, &TrackListModelWrap::projectChanged, this, &PitchMonitorWrap::scheduleAnalysis));
+        // An effect before the monitor changes what it hears.
+        m_connections.push_back(connect(m_model, &TrackListModelWrap::mixEffectChanged, this, [this](int id, const QString& type) {
+            if (beforeMonitor(id, type)) scheduleAnalysis();
+        }));
+        m_connections.push_back(connect(m_model, &TrackListModelWrap::chaosEqChanged, this, [this](int id) {
+            if (beforeMonitor(id, QString::fromLatin1(effectchain::ChaosEq))) scheduleAnalysis();
+        }));
+        m_connections.push_back(connect(m_model, &QAbstractItemModel::dataChanged, this,
+                                        [this](const QModelIndex& from, const QModelIndex& to, const QList<int>& roles) {
+            if (!roles.contains(TrackListModelWrap::EqBandsRole) && !roles.contains(TrackListModelWrap::EffectsRole)) return;
+            for (int row = from.row(); row <= to.row(); ++row)
+                if (m_model->trackIdAt(row) == m_effectsId) { scheduleAnalysis(); return; }
+        }));
         m_connections.push_back(connect(m_model, &TrackListModelWrap::mixEffectChanged, this, [this](int id, const QString& type) {
             if (id != m_effectsId || type != PitchMonitorType) return;
             emit keyChanged();
@@ -51,6 +123,7 @@ void PitchMonitorWrap::setTrackModel(QObject* model)
             setReading(m_hasPitch, m_pitch);
         }));
     }
+    watchPedalboard();
     m_dirty = true;
     scheduleAnalysis();
     emit trackModelChanged();
@@ -62,6 +135,7 @@ void PitchMonitorWrap::setEffectsId(int id)
     if (id == m_effectsId) return;
     listen(false);
     m_effectsId = id;
+    watchPedalboard();
     m_points.clear();
     m_lowest = 1; m_highest = 0;
     clearLive();
@@ -80,6 +154,8 @@ void PitchMonitorWrap::setEngine(QObject* engine)
     listen(false);
     m_engine = engine;
     if (m_active) listen(true);
+    watchPedalboard();
+    scheduleAnalysis();
     emit engineChanged();
 }
 
@@ -276,7 +352,8 @@ void PitchMonitorWrap::startAnalysis()
         emit curveChanged();
         return;
     }
-    auto segments = pitchanalysis::collect(m_model->domain(), m_effectsId);
+    auto heard = std::make_shared<pitchanalysis::Heard>(
+        pitchanalysis::collectAsHeard(m_model->domain(), m_effectsId, pedalboardBeforeMonitor()));
     const double rate = m_model->domain().project().tempo().sampleRate();
     if (!m_analysing) { m_analysing = true; emit analysingChanged(); }
     auto* watcher = new QFutureWatcher<std::vector<pitchanalysis::Point>>(this);
@@ -306,7 +383,8 @@ void PitchMonitorWrap::startAnalysis()
         emit analysingChanged();
         emit curveChanged();
     });
-    watcher->setFuture(QtConcurrent::run([segments = std::move(segments), rate, cancel = m_cancel] {
+    watcher->setFuture(QtConcurrent::run([heard, rate, cancel = m_cancel] {
+        const auto segments = pitchanalysis::render(std::move(*heard), cancel.get());
         return pitchanalysis::analyse(segments, rate, cancel.get());
     }));
 }

@@ -56,6 +56,16 @@ bool TrackEffectsPanel::supportsBassGuitar() const
     return std::find(m_chain.begin(), m_chain.end(), effectchain::BassGuitar) != m_chain.end();
 }
 
+bool TrackEffectsPanel::supportsSteelGuitar() const
+{
+    return std::find(m_chain.begin(), m_chain.end(), effectchain::SteelGuitar) != m_chain.end();
+}
+
+bool TrackEffectsPanel::supportsNylonGuitar() const
+{
+    return std::find(m_chain.begin(), m_chain.end(), effectchain::NylonGuitar) != m_chain.end();
+}
+
 void TrackEffectsPanel::setSelectedEffect(std::string_view key)
 {
     m_selectedEffect = validateSelectedEffect(key, m_chain);

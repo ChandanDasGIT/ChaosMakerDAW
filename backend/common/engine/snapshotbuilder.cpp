@@ -7,6 +7,9 @@
 #include "instruments/piano/piano.h"
 #include "instruments/synth/synth.h"
 #include "instruments/guitar/bass/bassguitar.h"
+#include "instruments/guitar/acoustic/common/acousticguitar.h"
+#include "instruments/guitar/acoustic/nylon/nylonguitar.h"
+#include "instruments/guitar/acoustic/steel/steelguitar.h"
 #include "common/dsp/panlaw.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxfactory.h"
 
@@ -111,6 +114,8 @@ void SnapshotBuilder::syncTrackEq(const Project& project, const MutableEffectRes
             static_cast<Synth&>(*fx->instrument).setSettings(track->synth);
         if (fx->instrument && fx->instrument->typeId() == "bassguitar")
             static_cast<BassGuitar&>(*fx->instrument).setSettings(track->bass);
+        if (fx->instrument && (fx->instrument->typeId() == steelguitar::TypeId || fx->instrument->typeId() == nylonguitar::TypeId))
+            static_cast<AcousticGuitar&>(*fx->instrument).setSettings(track->acousticGuitar);
         if (fx->instrument && fx->instrument->typeId() == "chords") {
             auto& chordsTrack = static_cast<ChordsInstrument&>(*fx->instrument);
             chordsTrack.piano().setSettings(track->piano);

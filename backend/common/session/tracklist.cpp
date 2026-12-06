@@ -262,8 +262,24 @@ std::vector<TrackList::TrackChoice> TrackList::variantChoices(const std::string&
     if (name.starts_with(GroupPrefix)) name.remove_prefix(GroupPrefix.size());
     std::vector<TrackChoice> choices;
     if (name.empty()) return choices;
-    for (const auto& entry : instrumentcatalog::instruments())
-        if (entry.group == name) choices.push_back({std::string(entry.id), std::string(entry.variant), false});
+    // "Guitar/Acoustic": the kinds of one variant (Steel, Nylon).
+    if (const auto slash = name.find('/'); slash != std::string_view::npos) {
+        const auto groupName = name.substr(0, slash), variant = name.substr(slash + 1);
+        for (const auto& entry : instrumentcatalog::instruments())
+            if (entry.group == groupName && entry.variant == variant && !entry.kind.empty())
+                choices.push_back({std::string(entry.id), std::string(entry.kind), false});
+        return choices;
+    }
+    for (const auto& entry : instrumentcatalog::instruments()) {
+        if (entry.group != name) continue;
+        if (entry.kind.empty()) {
+            choices.push_back({std::string(entry.id), std::string(entry.variant), false});
+            continue;
+        }
+        const std::string id = std::string(GroupPrefix) + std::string(name) + "/" + std::string(entry.variant);
+        const bool listed = std::any_of(choices.begin(), choices.end(), [&id](const auto& c) { return c.id == id; });
+        if (!listed) choices.push_back({id, std::string(entry.variant), true});
+    }
     return choices;
 }
 
@@ -523,6 +539,11 @@ TrackList::Change TrackList::setSynth(int id, const synth::Settings& settings)
 TrackList::Change TrackList::setBass(int id, const bass::Settings& settings)
 {
     return result(m_project.setTrackBass(id, settings));
+}
+
+TrackList::Change TrackList::setAcousticGuitar(int id, const acousticguitar::Settings& settings)
+{
+    return result(m_project.setTrackAcousticGuitar(id, settings));
 }
 int TrackList::addTrackEffect(int trackId, const std::string& type)
 {
@@ -1359,11 +1380,11 @@ TrackList::TakeLayout TrackList::takeLayout(double start, double length, const T
     return layout;
 }
 
-bool TrackList::placeRecorded(int trackId, AudioClip clip, bool punch)
+bool TrackList::placeRecorded(int trackId, AudioClip clip, bool overExisting)
 {
     const auto* track = m_project.findTrack(trackId);
     if (!track) return false;
-    if (!punch) return m_project.addAudioClip(trackId, std::move(clip)) >= 0;
+    if (!overExisting) return m_project.addAudioClip(trackId, std::move(clip)) >= 0;
     const std::int64_t a = clip.start, b = clip.start + clip.length;
     const AudioClip* under = nullptr;
     int overlapping = 0;
@@ -1373,7 +1394,7 @@ bool TrackList::placeRecorded(int trackId, AudioClip clip, bool punch)
     clip.id = m_project.takeClipId();
     if (overlapping == 1 && under->start <= a && under->start + under->length >= b
         && isPatternClip(*under) == isPatternClip(clip)) {
-        // Punched inside one clip: its old part becomes the first take(s) under the new one.
+        // Inside one clip: its old part becomes the first take(s) under the new one.
         const AudioClip old = *under;
         for (const auto& c : track->audioClips) if (c.id != old.id) clips.push_back(c);
         if (a > old.start) clips.push_back(clipPiece(old, old.start, a));            // keeps the id
@@ -1447,7 +1468,7 @@ bool TrackList::attachTake(int trackId, std::int64_t start, std::shared_ptr<cons
     const std::int64_t lo = shape.punches() ? std::max<std::int64_t>(0, shape.punchFrom) : 0;
     const std::int64_t hi = shape.punches() ? shape.punchTo : INT64_MAX / 2;
     if (!cropRecorded(clip, lo, hi, ratio)) return true;
-    return placeRecorded(trackId, std::move(clip), shape.punches());
+    return placeRecorded(trackId, std::move(clip), shape.punches() || shape.loops());
 }
 bool TrackList::attachMidiTake(int trackId, std::int64_t start, std::int64_t length, std::vector<MidiNote> notes,
                                const TakeShape& shape)
@@ -1486,7 +1507,7 @@ bool TrackList::attachMidiTake(int trackId, std::int64_t start, std::int64_t len
     const std::int64_t lo = shape.punches() ? std::max<std::int64_t>(0, shape.punchFrom) : 0;
     const std::int64_t hi = shape.punches() ? shape.punchTo : INT64_MAX / 2;
     if (!cropRecorded(clip, lo, hi, 1.0)) return true;
-    return placeRecorded(trackId, std::move(clip), shape.punches());
+    return placeRecorded(trackId, std::move(clip), shape.punches() || shape.loops());
 }
 
 // ---- Time selection edits and ripple (restMap G15) ----------------------------------------

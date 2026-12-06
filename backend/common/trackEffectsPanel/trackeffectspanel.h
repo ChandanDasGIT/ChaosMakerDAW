@@ -39,6 +39,9 @@ public:
     bool supportsSynth() const;
     // The bass guitar's page likewise, on Bass Guitar tracks.
     bool supportsBassGuitar() const;
+    // The acoustic guitars' pages, on Acoustic Guitar (steel) and Nylon Guitar tracks.
+    bool supportsSteelGuitar() const;
+    bool supportsNylonGuitar() const;
 
     const std::string& selectedEffect() const { return m_selectedEffect; }
     void setSelectedEffect(std::string_view key);

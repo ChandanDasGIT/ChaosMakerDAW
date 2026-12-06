@@ -76,7 +76,7 @@ bool RecordingController::validateEligibility(
     }
 
     if (armedTracks.empty()) {
-        errorMessage = "Arm at least one Audio, Vocal, Acoustic Guitar or Electric Guitar track to record.";
+        errorMessage = "Arm at least one Audio, Vocal, Acoustic Guitar, Nylon Guitar or Electric Guitar track to record.";
         return false;
     }
 

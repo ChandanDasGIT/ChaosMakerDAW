@@ -3,6 +3,8 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 
+#include "sampleKitsWrap.h"
+
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
@@ -21,5 +23,8 @@ int main(int argc, char *argv[])
         Qt::QueuedConnection);
     engine.loadFromModule("ChaosMaker", "Main");
 
-    return QGuiApplication::exec();
+    const int result = QGuiApplication::exec();
+    // "Restart Chaos Maker" after the sample kits were downloaded: the window has closed.
+    if (result == 0 && SampleKitsWrap::restartRequested()) SampleKitsWrap::launchRestart();
+    return result;
 }

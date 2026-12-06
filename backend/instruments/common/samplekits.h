@@ -11,4 +11,8 @@ std::string folder();
 // Where an install puts the kits: $XDG_DATA_HOME/ChaosMaker/sample-kits, or
 // ~/.local/share/ChaosMaker/sample-kits.
 std::string userFolder();
+// get-sample-kits.sh, which downloads the kits into userFolder(): next to the program (an install
+// or the AppImage), else packaging/linux up to three folders above it (a build in the source
+// tree). Empty when neither exists.
+std::string downloadScript();
 }

@@ -100,6 +100,13 @@ Item {
             Layout.rightMargin: 16
         }
 
+        SampleKitsButton {
+            missing: bridge.missing
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+        }
+
         Flickable {
             Layout.fillWidth: true
             Layout.fillHeight: true

@@ -40,7 +40,7 @@ TEST(recordingcontroller, validate_eligibility_no_armed_tracks)
     std::string err;
     bool ok = RecordingController::validateEligibility(project, true, true, true, armed, err);
     CHECK(!ok);
-    CHECK(err == "Arm at least one Audio, Vocal, Acoustic Guitar or Electric Guitar track to record.");
+    CHECK(err == "Arm at least one Audio, Vocal, Acoustic Guitar, Nylon Guitar or Electric Guitar track to record.");
 }
 
 TEST(recordingcontroller, validate_eligibility_success)

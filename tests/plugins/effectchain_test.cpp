@@ -18,7 +18,8 @@ TEST(effectchain, only_instrument_tracks_start_with_their_instrument_fx)
 {
     using List = std::vector<std::string>;
     CHECK(effectchain::initialEffects("Electric Guitar") == List{"guitarsuite"});
-    CHECK(effectchain::initialEffects("Acoustic Guitar") == List{"guitarsuite"});
+    CHECK(effectchain::initialEffects("Acoustic Guitar") == (List{"steelguitar", "guitarsuite"}));
+    CHECK(effectchain::initialEffects("Nylon Guitar") == (List{"nylonguitar", "guitarsuite"}));
     CHECK(effectchain::initialEffects("Harmonium") == List{"harmonium"});   // its page, like GuitarSuite
     CHECK(effectchain::initialEffects("Drums") == List{"drumkit"});
     CHECK(effectchain::initialEffects("Electronic Drums") == List{"electrodrums"});

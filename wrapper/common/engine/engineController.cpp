@@ -14,6 +14,8 @@
 #include "instruments/harmonium/harmonium.h"
 #include "instruments/synth/synth.h"
 #include "instruments/guitar/bass/bassguitar.h"
+#include "instruments/guitar/acoustic/nylon/nylonguitar.h"
+#include "instruments/guitar/acoustic/steel/steelguitar.h"
 #include "instruments/piano/piano.h"
 #include "instruments/chords/chordsinstrument.h"
 #include "common/persistence/projectdocument.h"
@@ -48,6 +50,25 @@ std::shared_ptr<Processor> preparedInstrument(const std::string& type, double ra
     auto instrument = createInstrument(type);
     if (instrument) instrument->prepare(rate, frames);
     return instrument;
+}
+
+// Why pactl failed, in a few plain words for the status strip: its own text names library
+// calls ("pa_context_connect() failed") and spans several lines.
+QString soundServerReason(const QString& pactlError)
+{
+    if (pactlError.contains(QStringLiteral("Connection refused")) || pactlError.contains(QStringLiteral("Connection failure"))
+        || pactlError.contains(QStringLiteral("pa_context_connect")))
+        return QStringLiteral("the system sound server (PipeWire or PulseAudio) is not running");
+    if (pactlError.contains(QStringLiteral("No such entity")))
+        return QStringLiteral("that device is no longer connected");
+    if (pactlError.contains(QStringLiteral("Access denied")))
+        return QStringLiteral("the system sound server refused access");
+    for (QString line : pactlError.split(QLatin1Char('\n'))) {
+        line = line.trimmed();
+        while (line.endsWith(QLatin1Char('.'))) line.chop(1);
+        if (!line.isEmpty()) return line;
+    }
+    return QStringLiteral("no reason was given");
 }
 
 } // namespace
@@ -446,7 +467,7 @@ bool EngineController::setOutputDevice(int index)
             [this, process, index](int exitCode, QProcess::ExitStatus) {
         const QString error = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
         if (exitCode != 0) {
-            m_connectionError = QStringLiteral("Could not change output · %1").arg(error);
+            m_connectionError = QStringLiteral("Could not change the output device · %1.").arg(soundServerReason(error));
             setStatus(m_connectionError);
             process->deleteLater();
             return;
@@ -539,7 +560,7 @@ void EngineController::discoverOutputDevices()
         const QString error = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
         process->deleteLater();
         if (exitCode != 0) {
-            setStatus(QStringLiteral("Could not list system outputs · %1").arg(error));
+            setStatus(QStringLiteral("Could not list the output devices · %1.").arg(soundServerReason(error)));
             return;
         }
 
@@ -1021,6 +1042,17 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         if (!settings || it == m_trackEffects.end()) return;
         if (it->second.instrument && it->second.instrument->typeId() == "bassguitar")
             static_cast<BassGuitar&>(*it->second.instrument).setSettings(*settings);
+        if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
+    });
+    // Acoustic guitar edits: the guitar rebuilds its zones in the background; no playback rebuild.
+    connect(model, &TrackListModelWrap::acousticGuitarChanged, this, [this](int trackId) {
+        if (!m_project) return;
+        const auto* settings = m_project->acousticGuitar(trackId);
+        const auto it = m_trackEffects.find(trackId);
+        if (!settings || it == m_trackEffects.end()) return;
+        const auto& instrument = it->second.instrument;
+        if (instrument && (instrument->typeId() == steelguitar::TypeId || instrument->typeId() == nylonguitar::TypeId))
+            static_cast<AcousticGuitar&>(*instrument).setSettings(*settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Electronic drum edits: straight into the track's kit (atomic parameters); no rebuild.
@@ -1533,6 +1565,7 @@ QVariantMap EngineController::importEffectChain(int trackId, const QUrl& file)
     if (plan.chords) m_project->setChords(trackId, *plan.chords);
     if (plan.synth) m_project->setSynth(trackId, *plan.synth);
     if (plan.bass) m_project->setBass(trackId, *plan.bass);
+    if (plan.acousticGuitar) m_project->setAcousticGuitar(trackId, *plan.acousticGuitar);
     for (const auto& [type, settings] : plan.mixEffects) m_project->setMixEffect(trackId, QString::fromStdString(type), settings);
     if (pedals && plan.guitarSuite && !pedals->restoreSessionData(QByteArray::fromStdString(plan.guitarSuite->dump())))
         return chainResult(false, QStringLiteral("The effects were replaced, but the GuitarSuite pedalboard in the file did not load."),

@@ -116,6 +116,12 @@ Window {
         EngineController.attachProject(trackModel)
     }
 
+    // "Restart Chaos Maker" on an instrument page, once the sample kits are downloaded.
+    Connections {
+        target: SampleKits
+        function onRestartAsked() { window.close() }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -135,6 +141,7 @@ Window {
             onBpmEdited: value => EngineController.bpm = value
             Layout.fillWidth: true
             onCloseRequested: { window.closeApproved = true; window.close() }
+            onProjectActionCancelled: SampleKits.cancelRestart()
             onExportRequested: exportDialog.open()
         }
 

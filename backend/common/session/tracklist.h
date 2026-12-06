@@ -168,6 +168,7 @@ public:
     Change setChords(int id, const chords::Settings& settings);
     Change setSynth(int id, const synth::Settings& settings);
     Change setBass(int id, const bass::Settings& settings);
+    Change setAcousticGuitar(int id, const acousticguitar::Settings& settings);
     // Recording mode for tracks the user adds from now on (the "default recording mode"
     // preference); unset keeps Project's rule (dry only for plain Audio tracks). Loaded tracks
     // keep their saved mode.
@@ -287,10 +288,11 @@ public:
     // was when recording began. Loop (loopEnd > loopStart): it ran over the repeat loop; every
     // complete pass becomes a take of one clip spanning the loop, the last one playing (a pass
     // started before the loop counts from the loop start); with no complete pass the half-pass
-    // is kept as it was recorded. Punch (punchTo > punchFrom): only what lies inside is kept;
-    // when the range sits inside one clip of the same kind, that clip is split there and its
-    // old part becomes the first take under the new one, otherwise what was there is replaced.
-    // Without either: the clip goes where it was recorded, as before. One undo step.
+    // is kept as it was recorded. Punch (punchTo > punchFrom): only what lies inside is kept.
+    // With a loop or a punch, when the kept span sits inside one clip of the same kind, that
+    // clip is split there and its old part becomes the first take under the new one, otherwise
+    // what was there is replaced. Without either: the clip goes where it was recorded, on top
+    // of what is there. One undo step.
     struct TakeShape {
         std::int64_t recordStart = 0;
         std::int64_t loopStart = 0, loopEnd = 0;
@@ -323,8 +325,8 @@ private:
     // last plays), where they play and for how long. Empty passes: nothing to keep.
     struct TakeLayout { std::vector<double> passFrom; double at = 0, length = 0; };
     static TakeLayout takeLayout(double start, double length, const TakeShape& shape);
-    // Puts a recorded clip on the track as TakeShape describes for a punch (one undo step).
-    bool placeRecorded(int trackId, AudioClip clip, bool punch);
+    // Puts a recorded clip on the track as TakeShape describes for a loop or punch (one undo step).
+    bool placeRecorded(int trackId, AudioClip clip, bool overExisting);
     std::vector<AudioClip> clipsWithSpace(const std::vector<AudioClip>& clips, std::int64_t at, std::int64_t length);
     static automation::VolumeEnvelope envelopeWithoutSpan(const automation::VolumeEnvelope& envelope, std::int64_t from, std::int64_t to, bool ripple);
     static automation::VolumeEnvelope envelopeWithSpace(const automation::VolumeEnvelope& envelope, std::int64_t at, std::int64_t length);

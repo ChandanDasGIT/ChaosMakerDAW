@@ -21,6 +21,9 @@ struct InstrumentDefinition {
     std::string_view extraPage = {};
     // Listed in the "Add track" picker's first list, beside Vocal and Instrument (Chords).
     bool ownKind = false;
+    // Instruments of one variant that differ by kind get one more step in the picker:
+    // Guitar > Acoustic > Steel / Nylon. Empty when the variant is one instrument.
+    std::string_view kind = {};
 };
 
 namespace instrumentcatalog {

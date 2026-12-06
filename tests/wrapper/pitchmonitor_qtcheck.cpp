@@ -2,6 +2,7 @@
 #include "wrapper/common/trackEffectsPanel/plugins/pitchMonitorWrap.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/common/trackListModelWrap.h"
+#include "wrapper/instruments/guitar/electric/electricWrap.h"
 #include "common/audiodevice/audiodevice.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxspec.h"
 
@@ -182,5 +183,73 @@ TEST(qtpitchmonitor, the_live_input_gives_the_readout_and_a_line_while_the_song_
     page.poll();
     CHECK(!page.hasPitch() && page.noteName().isEmpty());
     page.setActive(false);
+    controller.shutdownSession();
+}
+
+TEST(qtpitchmonitor, the_line_follows_the_effects_before_the_monitor)
+{
+    Storage storage;
+    TrackListModelWrap tracks;                                     // 120 BPM, 48 kHz
+    const int vocal = tracks.addVocalTrack();
+    CHECK(tracks.attachTake(vocal, 48000, sung(220.0, 1.0, "a3.wav"), false));     // beats 2..4
+    CHECK(tracks.addTrackEffect(vocal, "gate") > 0);
+    CHECK(tracks.addTrackEffect(vocal, "pitchmonitor") > 0);
+
+    PitchMonitorWrap page;
+    page.setTrackModel(&tracks);
+    page.setEffectsId(vocal);
+    page.setActive(true);
+    CHECK(settle(page));
+    CHECK_NEAR(medianPitch(page.curve(2.2, 3.8)), 57.0, 0.05);     // the gate's default lets it through
+
+    auto shut = mixfx::defaults(mixfx::Gate);                      // shuts everything out
+    shut.values["threshold"] = 0.0f;
+    shut.values["range"] = 80.0f;
+    CHECK(tracks.setMixEffect(vocal, "gate", shut));              // re-analyses by itself
+    CHECK(settle(page));
+    CHECK(medianPitch(page.curve(2.2, 3.8)) == 0.0);
+
+    // After the monitor it is not heard; then its edits start no analysis.
+    const auto& effects = tracks.project().findTrack(vocal)->effects;
+    const int gateId = effects[0].type == "gate" ? effects[0].id : effects[1].id;
+    CHECK(tracks.moveTrackEffect(vocal, gateId, 1));
+    CHECK(settle(page));
+    CHECK_NEAR(medianPitch(page.curve(2.2, 3.8)), 57.0, 0.05);
+    shut.values["range"] = 70.0f;
+    CHECK(tracks.setMixEffect(vocal, "gate", shut));
+    tick(30);
+    CHECK(!page.analysing());
+}
+
+TEST(qtpitchmonitor, a_pitch_pedal_on_the_tracks_pedalboard_moves_the_line)
+{
+    Storage storage;
+    auto device = std::make_unique<ToneDevice>();
+    EngineController controller(std::move(device), false);
+    controller.setRestoreSessionOnStartup(false);
+    TrackListModelWrap tracks;
+    controller.attachProject(&tracks);
+    const int guitar = tracks.addInstrumentTrackOfType("Electric Guitar");
+    CHECK(tracks.attachTake(guitar, 48000, sung(220.0, 1.0, "a3.wav"), false));
+    CHECK(tracks.addTrackEffect(guitar, "pitchmonitor") > 0);       // after GuitarSuite
+    auto* board = qobject_cast<ElectricWrap*>(controller.trackEffects(guitar));
+    CHECK(board != nullptr);
+    if (!board) return;
+
+    PitchMonitorWrap page;
+    page.setTrackModel(&tracks);
+    page.setEffectsId(guitar);
+    page.setEngine(&controller);
+    page.setActive(true);
+    CHECK(settle(page));
+    CHECK_NEAR(medianPitch(page.curve(2.2, 3.8)), 57.0, 0.05);
+
+    CHECK(board->addPedal("Pitch Shifter"));                       // re-analyses by itself
+    for (int i = 0; i < 200 && board->busy(); ++i) tick(10);
+    const int pedal = board->data(board->index(board->rowCount() - 1), ElectricWrap::PedalIdRole).toInt();
+    CHECK(board->setParameter(pedal, "semitones", 7.0));
+    CHECK(board->setParameter(pedal, "mix", 1.0));
+    CHECK(settle(page));
+    CHECK_NEAR(medianPitch(page.curve(2.4, 3.8)), 64.0, 0.3);      // a fifth up
     controller.shutdownSession();
 }

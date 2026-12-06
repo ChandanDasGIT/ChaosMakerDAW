@@ -809,6 +809,21 @@ bool TrackListModelWrap::setBass(int trackId, const bass::Settings& settings)
     return change.accepted;
 }
 
+const acousticguitar::Settings* TrackListModelWrap::acousticGuitar(int trackId) const
+{
+    const auto* track = m_project.findTrack(trackId);
+    return track && (track->type == "Acoustic Guitar" || track->type == "Nylon Guitar") ? &track->acousticGuitar : nullptr;
+}
+
+bool TrackListModelWrap::setAcousticGuitar(int trackId, const acousticguitar::Settings& settings)
+{
+    if (!acousticGuitar(trackId)) return false;
+    const auto before = *acousticGuitar(trackId);
+    const auto change = m_state.setAcousticGuitar(trackId, settings);
+    if (change.accepted && !(before == *acousticGuitar(trackId))) emit acousticGuitarChanged(trackId);
+    return change.accepted;
+}
+
 const harmonium::Settings* TrackListModelWrap::harmonium(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);

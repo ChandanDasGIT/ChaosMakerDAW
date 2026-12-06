@@ -14,19 +14,38 @@ std::string samplekits::userFolder()
     return {};
 }
 
+namespace {
+// The first `relative` that exists in the program's folder or up to three folders above it.
+fs::path besideProgram(const fs::path& relative, bool folder)
+{
+    std::error_code error;
+    const fs::path exe = fs::read_symlink("/proc/self/exe", error);
+    if (error) return {};
+    fs::path dir = exe.parent_path();
+    for (int up = 0; up < 4 && !dir.empty(); ++up) {
+        const fs::path candidate = dir / relative;
+        if (folder ? fs::is_directory(candidate, error) : fs::is_regular_file(candidate, error)) return candidate;
+        if (dir == dir.root_path()) break;
+        dir = dir.parent_path();
+    }
+    return {};
+}
+}
+
 std::string samplekits::folder()
 {
     if (const char* env = std::getenv("CHAOSMAKER_SAMPLE_KITS"); env && *env) return env;
+    if (const auto inTree = besideProgram("resources/sample-kits", true); !inTree.empty()) return inTree.string();
     std::error_code error;
-    const fs::path exe = fs::read_symlink("/proc/self/exe", error);
-    if (!error) {
-        fs::path dir = exe.parent_path();
-        for (int up = 0; up < 4 && !dir.empty(); ++up) {
-            if (fs::is_directory(dir / "resources/sample-kits", error)) return (dir / "resources/sample-kits").string();
-            if (dir == dir.root_path()) break;
-            dir = dir.parent_path();
-        }
-    }
     const auto user = userFolder();
     return !user.empty() && fs::is_directory(user, error) ? user : std::string();
+}
+
+std::string samplekits::downloadScript()
+{
+    std::error_code error;
+    const fs::path exe = fs::read_symlink("/proc/self/exe", error);
+    if (!error && fs::is_regular_file(exe.parent_path() / "get-sample-kits.sh", error))
+        return (exe.parent_path() / "get-sample-kits.sh").string();
+    return besideProgram("packaging/linux/get-sample-kits.sh", false).string();
 }

@@ -13,6 +13,8 @@
 #include <memory>
 #include <vector>
 
+class Processor;
+
 class TrackListModelWrap;
 class PitchMonitor;
 
@@ -114,6 +116,13 @@ private:
     void listen(bool on);
     void scheduleAnalysis();
     void startAnalysis();
+    // The owner's track (a clip's for a clip's monitor), -1 when there is none.
+    int ownerTrack() const;
+    // Whether an effect on the owner's list sits before the monitor (an edit to it changes the line).
+    bool beforeMonitor(int ownerId, const QString& type) const;
+    // A copy of the track's pedalboard when it plays before the monitor; null otherwise.
+    std::shared_ptr<Processor> pedalboardBeforeMonitor();
+    void watchPedalboard();
     void setReading(bool has, double pitch);
     void clearLive();
 
@@ -135,4 +144,5 @@ private:
     std::vector<std::weak_ptr<PitchMonitor>> m_listening;
     QTimer m_pollTimer, m_analysisTimer;
     std::vector<QMetaObject::Connection> m_connections;
+    std::vector<QMetaObject::Connection> m_pedalConnections;
 };

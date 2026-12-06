@@ -41,6 +41,9 @@ public:
     void setPublisher(std::function<void(std::shared_ptr<GuitarSuite>)> publisher);
     void setPlaybackPublisher(std::function<void(std::shared_ptr<GuitarSuite>)> publisher);
     void publishChain();
+    // A copy of the pedalboard as it is now, pedals and settings, sharing nothing with the
+    // live one (for working through recorded audio away from the audio thread).
+    std::shared_ptr<GuitarSuite> copyChain() const;
 
     // Tuner
     TunerReading tunerReading(int pedalId) const;
@@ -105,6 +108,7 @@ public:
 
 private:
     void markEdited() { m_presetEdited = !m_presetName.empty(); }
+    static std::shared_ptr<PedalSlot> copyOf(const PedalSlot& source);
 
     std::vector<std::shared_ptr<PedalSlot>> m_slots;
     std::function<void(std::shared_ptr<GuitarSuite>)> m_publisher;

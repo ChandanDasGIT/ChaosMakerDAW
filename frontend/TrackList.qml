@@ -770,8 +770,12 @@ Rectangle {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         property string addTrackStage: "kind"               // "kind", "instrument", "variant"
         property var group: null                            // the group choice "variant" lists
+        property var outerGroups: []                        // the groups above it (Guitar > Acoustic)
+        // "guitar", or "acoustic guitar" one step further in
+        readonly property string groupTitle: !group ? ""
+            : (outerGroups.length > 0 ? group.name + " " + outerGroups[outerGroups.length - 1].name : group.name).toLowerCase()
         padding: 0
-        onClosed: { addTrackStage = "kind"; group = null }
+        onClosed: { addTrackStage = "kind"; group = null; outerGroups = [] }
         background: Rectangle { radius: Theme.panelRadius; color: Theme.popupBg; border.color: Theme.popupBorder }
 
         contentItem: Column {
@@ -788,22 +792,31 @@ Rectangle {
                     visible: addTrackPopup.addTrackStage !== "kind"
                     width: visible ? 26 : 0; height: 26
                     text: Icons.back
-                    Accessible.name: addTrackPopup.addTrackStage === "variant" ? "Back to instruments" : "Back to track types"
-                    onClicked: addTrackPopup.addTrackStage = addTrackPopup.addTrackStage === "variant" ? "instrument" : "kind"
+                    Accessible.name: addTrackPopup.outerGroups.length > 0 ? "Back to " + addTrackPopup.outerGroups[addTrackPopup.outerGroups.length - 1].name.toLowerCase()
+                                   : addTrackPopup.addTrackStage === "variant" ? "Back to instruments" : "Back to track types"
+                    onClicked: {
+                        if (addTrackPopup.addTrackStage === "variant" && addTrackPopup.outerGroups.length > 0) {
+                            addTrackPopup.group = addTrackPopup.outerGroups[addTrackPopup.outerGroups.length - 1]
+                            addTrackPopup.outerGroups = addTrackPopup.outerGroups.slice(0, -1)
+                        } else {
+                            addTrackPopup.addTrackStage = addTrackPopup.addTrackStage === "variant" ? "instrument" : "kind"
+                        }
+                    }
                     contentItem: Text { text: Icons.back; color: Theme.text; font.pixelSize: 21; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                     background: Rectangle { radius: Theme.controlRadius; color: parent.hovered ? Theme.trackList.backHover : "transparent" }
                 }
                 Column {
                     spacing: 3
                     Text {
+                        objectName: "addTrackTitle"
                         text: addTrackPopup.addTrackStage === "kind" ? "Create a track"
-                            : addTrackPopup.addTrackStage === "variant" ? "Choose " + addTrackPopup.group.name.toLowerCase()
+                            : addTrackPopup.addTrackStage === "variant" ? "Choose " + addTrackPopup.groupTitle
                             : "Choose an instrument"
                         color: Theme.text; font.pixelSize: Theme.headingSize; font.bold: true
                     }
                     Text {
                         text: addTrackPopup.addTrackStage === "kind" ? "Select the kind of track to add."
-                            : addTrackPopup.addTrackStage === "variant" ? "Select the kind of " + addTrackPopup.group.name.toLowerCase() + "."
+                            : addTrackPopup.addTrackStage === "variant" ? "Select the kind of " + addTrackPopup.groupTitle + "."
                             : "Select the instrument type."
                         color: Theme.textMuted; font.pixelSize: Theme.smallSize
                     }
@@ -820,7 +833,7 @@ Rectangle {
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { id: addTrackScroll; objectName: "addTrackScrollBar"; policy: ScrollBar.AlwaysOn }
                 model: !root.trackModel ? [] : addTrackPopup.addTrackStage === "kind" ? root.trackModel.trackChoices
-                       : addTrackPopup.addTrackStage === "variant" ? root.trackModel.variantChoices(addTrackPopup.group.id)
+                       : addTrackPopup.addTrackStage === "variant" ? (addTrackPopup.group ? root.trackModel.variantChoices(addTrackPopup.group.id) : [])
                        : root.trackModel.instrumentChoices
                 delegate: Rectangle {
                     required property var modelData
@@ -857,8 +870,13 @@ Rectangle {
                             if (modelData.hasChildren && addTrackPopup.addTrackStage === "kind") {
                                 addTrackPopup.addTrackStage = "instrument"
                             } else if (modelData.hasChildren) {
-                                addTrackPopup.group = modelData
-                                addTrackPopup.addTrackStage = "variant"
+                                // Changing the group rebuilds this list (and this row) at once.
+                                const popup = addTrackPopup
+                                const choice = modelData
+                                if (popup.addTrackStage === "variant")
+                                    popup.outerGroups = popup.outerGroups.concat([popup.group])
+                                popup.group = choice
+                                popup.addTrackStage = "variant"
                             } else if (root.trackModel) {
                                 root.trackModel.addTrackChoice(modelData.id)
                                 addTrackPopup.close()

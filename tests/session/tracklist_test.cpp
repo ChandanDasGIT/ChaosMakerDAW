@@ -476,17 +476,23 @@ TEST(tracklist, the_picker_groups_guitars_and_drums_by_kind)
 {
     std::vector<std::string> ids, names;
     for (const auto& c : TrackList::instrumentChoices()) { ids.push_back(c.id); names.push_back(c.name); }
-    CHECK(names == (std::vector<std::string>{"Piano", "Guitar", "Strings", "Drums", "Harmonium", "Synth", "Bass Guitar"}));
+    CHECK(names == (std::vector<std::string>{"Piano", "Guitar", "Strings", "Drums", "Harmonium", "Synth"}));
     CHECK(ids[1] == "group:Guitar" && ids[3] == "group:Drums");
     for (const auto& c : TrackList::instrumentChoices()) CHECK(c.hasChildren == (c.id.rfind("group:", 0) == 0));
 
     const auto pairs = [](const std::string& group) {
         std::vector<std::pair<std::string, std::string>> out;
-        for (const auto& c : TrackList::variantChoices(group)) { CHECK(!c.hasChildren); out.push_back({c.id, c.name}); }
+        for (const auto& c : TrackList::variantChoices(group)) {
+            CHECK(c.hasChildren == (c.id.rfind("group:", 0) == 0));
+            out.push_back({c.id, c.name});
+        }
         return out;
     };
     using P = std::vector<std::pair<std::string, std::string>>;
-    CHECK(pairs("group:Guitar") == (P{{"Acoustic Guitar", "Acoustic"}, {"Electric Guitar", "Electric"}}));
+    // Guitar > Acoustic leads one step further, to the two acoustic guitars.
+    CHECK(pairs("group:Guitar") == (P{{"group:Guitar/Acoustic", "Acoustic"}, {"Electric Guitar", "Electric"}, {"Bass Guitar", "Bass"}}));
+    CHECK(pairs("group:Guitar/Acoustic") == (P{{"Acoustic Guitar", "Steel"}, {"Nylon Guitar", "Nylon"}}));
+    CHECK(pairs("group:Guitar/Electric").empty() && pairs("group:Drums/Acoustic").empty());
     CHECK(pairs("Drums") == (P{{"Drums", "Acoustic"}, {"Electronic Drums", "Electronic"}}));
     CHECK(TrackList::variantChoices("Piano").empty() && TrackList::variantChoices("").empty());
     CHECK(TrackList::variantChoices("group:").empty());
@@ -497,6 +503,10 @@ TEST(tracklist, the_picker_groups_guitars_and_drums_by_kind)
     CHECK(kit > 0 && tracks.project().findTrack(kit)->type == "Electronic Drums");
     CHECK(tracks.project().findTrack(kit)->name == "Electronic Drums 1");
     CHECK(tracks.addTrackChoice("group:Drums") == -1 && tracks.addTrackChoice("Guitar") == -1);
+    CHECK(tracks.addTrackChoice("group:Guitar/Acoustic") == -1);
+    const int nylon = tracks.addTrackChoice("Nylon Guitar");
+    CHECK(nylon > 0 && tracks.project().findTrack(nylon)->name == "Nylon Guitar 1");
+    CHECK(tracks.project().findTrack(nylon)->hasLiveInput());
 }
 
 TEST(tracklist, volume_envelope_edits_are_undoable_and_the_view_state_is_not)
@@ -1129,8 +1139,9 @@ TEST(tracklist, loop_recording_keeps_each_complete_pass_as_a_take_of_one_clip)
     auto half = tracks.project().findTrack(v)->audioClips.at(0);
     CHECK(half.start == 60000 && half.length == 20000 && half.takes.list.empty());
     // Wrapped once but no complete pass after it: the part before the wrap is kept.
-    CHECK(tracks.attachTake(v, 60000, recording("half2.wav", 60000), false, shape));
-    half = tracks.project().findTrack(v)->audioClips.at(1);
+    const int w = tracks.addAudioTrack();
+    CHECK(tracks.attachTake(w, 60000, recording("half2.wav", 60000), false, shape));
+    half = tracks.project().findTrack(w)->audioClips.at(0);
     CHECK(half.start == 60000 && half.length == 36000 && half.takes.list.empty());
 
     // MIDI: each pass's notes, from the pass start.
@@ -1142,6 +1153,59 @@ TEST(tracklist, loop_recording_keeps_each_complete_pass_as_a_take_of_one_clip)
     CHECK(pattern.start == 48000 && pattern.length == 48000 && cliptakes::count(pattern) == 2);
     CHECK(pattern.notes.size() == 1 && pattern.notes[0].note == 62 && std::abs(pattern.notes[0].startBeat - 0.25) < 1e-9);
     CHECK(pattern.takes.list[0].notes.size() == 1 && pattern.takes.list[0].notes[0].note == 60);
+}
+
+TEST(tracklist, loop_recording_over_a_clip_keeps_its_old_part_as_the_first_take)
+{
+    // A 1 s loop from 1 s over a 4 s clip, recorded for two passes.
+    TrackList tracks;
+    const int t = tracks.addAudioTrack();
+    CHECK(tracks.attachTake(t, 0, recording("old.wav", 192000, 0.1f), false));
+    const int old = tracks.project().findTrack(t)->audioClips[0].id;
+    TrackList::TakeShape shape;
+    shape.recordStart = 48000; shape.loopStart = 48000; shape.loopEnd = 96000;
+    CHECK(tracks.attachTake(t, 48000, recording("loop.wav", 2 * 48000 + 1000, 0.2f), false, shape));
+    CHECK(tracks.project().historyLabels().back() == "Record");
+    auto clips = tracks.project().findTrack(t)->audioClips;
+    std::sort(clips.begin(), clips.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+    CHECK(clips.size() == 3);
+    CHECK(clips[0].id == old && clips[0].start == 0 && clips[0].length == 48000 && clips[0].poolId == "old.wav");
+    CHECK(clips[2].start == 96000 && clips[2].length == 96000 && clips[2].sourceOffset == 96000 && clips[2].poolId == "old.wav");
+    const auto looped = clips[1];
+    CHECK(looped.start == 48000 && looped.length == 48000 && looped.poolId == "loop.wav" && looped.sourceOffset == 48000);
+    CHECK(cliptakes::count(looped) == 3 && cliptakes::active(looped) == 2);
+    CHECK(tracks.setActiveTake({looped.id}, 0).changed);
+    CHECK(tracks.findClip(t, looped.id)->poolId == "old.wav" && tracks.findClip(t, looped.id)->sourceOffset == 48000);
+    CHECK(tracks.setActiveTake({looped.id}, 1).changed);
+    CHECK(tracks.findClip(t, looped.id)->poolId == "loop.wav" && tracks.findClip(t, looped.id)->sourceOffset == 0);
+    // One undo step: the old clip whole again.
+    CHECK(tracks.undo() && tracks.undo() && tracks.undo());
+    CHECK(tracks.project().findTrack(t)->audioClips.size() == 1 && tracks.findClip(t, old)->length == 192000);
+
+    // The loop runs past the end of a clip: what was in the loop is replaced.
+    const int u = tracks.addAudioTrack();
+    CHECK(tracks.attachTake(u, 0, recording("a.wav", 60000), false));
+    CHECK(tracks.attachTake(u, 48000, recording("b.wav", 2 * 48000 + 1000), false, shape));
+    clips = tracks.project().findTrack(u)->audioClips;
+    std::sort(clips.begin(), clips.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+    CHECK(clips.size() == 2 && clips[0].poolId == "a.wav" && clips[0].length == 48000);
+    CHECK(clips[1].poolId == "b.wav" && clips[1].start == 48000 && cliptakes::count(clips[1]) == 2);
+
+    // MIDI over a pattern clip: its notes become the first take.
+    const int m = tracks.addInstrumentTrack();
+    MidiNote held{1, 50, 2.25, 0.25, 100, false};                                       // 54000 in
+    CHECK(tracks.attachMidiTake(m, 0, 192000, {held}));
+    MidiNote first{2, 60, 0.5, 0.25, 100, false}, second{3, 62, 2.25, 0.25, 100, false};   // 24000 / 108000 in
+    CHECK(tracks.attachMidiTake(m, 48000, 2 * 48000 + 10, {first, second}, shape));
+    clips = tracks.project().findTrack(m)->audioClips;
+    std::sort(clips.begin(), clips.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+    CHECK(clips.size() == 3);
+    const auto pattern = clips[1];
+    CHECK(pattern.start == 48000 && pattern.length == 48000 && cliptakes::count(pattern) == 3 && cliptakes::active(pattern) == 2);
+    CHECK(pattern.notes.size() == 1 && pattern.notes[0].note == 62);
+    CHECK(tracks.setActiveTake({pattern.id}, 0).changed);
+    const auto* oldTake = tracks.findClip(m, pattern.id);
+    CHECK(oldTake->notes.size() == 1 && oldTake->notes[0].note == 50);
 }
 
 TEST(tracklist, punch_recording_keeps_the_range_and_the_old_part_becomes_the_first_take)

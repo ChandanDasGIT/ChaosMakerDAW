@@ -88,6 +88,8 @@ if(DAW_BUILD_APP)
     include(GNUInstallDirs)
     set(APP_ID io.github.chandandasgit.ChaosMaker)
     install(TARGETS appChaosMaker RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    # The "Download sample kits" button runs it from next to the program.
+    install(PROGRAMS packaging/linux/get-sample-kits.sh DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES packaging/linux/${APP_ID}.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES packaging/linux/${APP_ID}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
     install(FILES resources/icons/icon.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
@@ -134,7 +136,7 @@ endforeach()
 if(DAW_BUILD_APP)
     add_executable(wrappertests
         tests/backendtests.cpp tests/wrapper/presets_qtcheck.cpp tests/wrapper/recording_qtcheck.cpp tests/wrapper/clipediting_qtcheck.cpp
-        tests/wrapper/audioengine_qtcheck.cpp tests/wrapper/pianoroll_qtcheck.cpp tests/wrapper/harmonium_qtcheck.cpp tests/wrapper/drumkit_qtcheck.cpp tests/wrapper/electrodrums_qtcheck.cpp tests/wrapper/piano_qtcheck.cpp tests/wrapper/virtualkeyboard_qtcheck.cpp tests/wrapper/drumgroove_qtcheck.cpp tests/wrapper/effectchain_qtcheck.cpp tests/wrapper/chords_qtcheck.cpp tests/wrapper/volumeenvelope_qtcheck.cpp tests/wrapper/mixeffect_qtcheck.cpp tests/wrapper/importexport_qtcheck.cpp tests/wrapper/fileswrapper_qtcheck.cpp tests/wrapper/shortcuts_qtcheck.cpp tests/wrapper/denoise_qtcheck.cpp tests/wrapper/pitchmonitor_qtcheck.cpp tests/wrapper/synth_qtcheck.cpp tests/wrapper/bass_qtcheck.cpp tests/wrapper/drumanalyzer_qtcheck.cpp tests/wrapper/chordanalyzer_qtcheck.cpp
+        tests/wrapper/audioengine_qtcheck.cpp tests/wrapper/pianoroll_qtcheck.cpp tests/wrapper/harmonium_qtcheck.cpp tests/wrapper/drumkit_qtcheck.cpp tests/wrapper/electrodrums_qtcheck.cpp tests/wrapper/piano_qtcheck.cpp tests/wrapper/virtualkeyboard_qtcheck.cpp tests/wrapper/drumgroove_qtcheck.cpp tests/wrapper/effectchain_qtcheck.cpp tests/wrapper/chords_qtcheck.cpp tests/wrapper/volumeenvelope_qtcheck.cpp tests/wrapper/mixeffect_qtcheck.cpp tests/wrapper/importexport_qtcheck.cpp tests/wrapper/fileswrapper_qtcheck.cpp tests/wrapper/shortcuts_qtcheck.cpp tests/wrapper/denoise_qtcheck.cpp tests/wrapper/pitchmonitor_qtcheck.cpp tests/wrapper/synth_qtcheck.cpp tests/wrapper/bass_qtcheck.cpp tests/wrapper/drumanalyzer_qtcheck.cpp tests/wrapper/chordanalyzer_qtcheck.cpp tests/wrapper/samplekits_qtcheck.cpp tests/wrapper/acousticguitar_qtcheck.cpp
         wrapper/common/filePickerWrap.cpp wrapper/common/filePickerWrap.h
         wrapper/common/trackEffectsPanel/plugins/denoiseWrap.cpp wrapper/common/trackEffectsPanel/plugins/denoiseWrap.h
         wrapper/common/trackEffectsPanel/plugins/pitchMonitorWrap.cpp wrapper/common/trackEffectsPanel/plugins/pitchMonitorWrap.h
@@ -164,6 +166,10 @@ if(DAW_BUILD_APP)
         wrapper/instruments/chords/chordsWrap.cpp wrapper/instruments/chords/chordsWrap.h
         wrapper/instruments/drums/electronic/electronicWrap.cpp wrapper/instruments/drums/electronic/electronicWrap.h
         wrapper/instruments/piano/pianoWrap.cpp wrapper/instruments/piano/pianoWrap.h
+        wrapper/instruments/common/sampleKitsWrap.cpp wrapper/instruments/common/sampleKitsWrap.h
+        wrapper/instruments/guitar/acoustic/common/acousticGuitarWrap.cpp wrapper/instruments/guitar/acoustic/common/acousticGuitarWrap.h
+        wrapper/instruments/guitar/acoustic/steel/steelWrap.cpp wrapper/instruments/guitar/acoustic/steel/steelWrap.h
+        wrapper/instruments/guitar/acoustic/nylon/nylonWrap.cpp wrapper/instruments/guitar/acoustic/nylon/nylonWrap.h
         wrapper/transportBar/virtualKeyboardWrap.cpp wrapper/transportBar/virtualKeyboardWrap.h)
     target_include_directories(wrappertests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/tests" ${WRAPPER_DIRS})
     target_compile_options(wrappertests PRIVATE -Wall -Wextra)
@@ -197,6 +203,8 @@ if(DAW_BUILD_APP)
     add_test(NAME qtmixeffect COMMAND wrappertests qtmixeffect)
     add_test(NAME qtimportexport COMMAND wrappertests qtimportexport)
     add_test(NAME qtfiles COMMAND wrappertests qtfiles)
+    add_test(NAME qtsamplekits COMMAND wrappertests qtsamplekits)
+    add_test(NAME qtacousticguitar COMMAND wrappertests qtacousticguitar)
 endif()
 
 # Exercise actual mouse/keyboard tempo editing when Qt Test is available.
@@ -220,11 +228,12 @@ if(DAW_BUILD_APP)
                       frontend/instruments/harmonium/HarmoniumEditor.qml
                       frontend/instruments/synth/SynthEditor.qml
                       frontend/instruments/guitar/bass/BassEditor.qml
+                      frontend/instruments/guitar/acoustic/common/AcousticGuitarPage.qml frontend/instruments/guitar/acoustic/steel/SteelEditor.qml frontend/instruments/guitar/acoustic/nylon/NylonEditor.qml
                       frontend/instruments/drums/acoustic/DrumKitEditor.qml
                       frontend/instruments/drums/acoustic/DrumKitPicture.qml frontend/instruments/drums/GroovePanel.qml frontend/common/NameDialog.qml
                       frontend/instruments/drums/electronic/ElectroDrumsEditor.qml
                       frontend/instruments/drums/electronic/ElectroDrumsPicture.qml
-                      frontend/instruments/piano/PianoEditor.qml
+                      frontend/instruments/piano/PianoEditor.qml frontend/instruments/common/SampleKitsButton.qml
                       frontend/instruments/piano/PianoPicture.qml
                       frontend/transportBar/VirtualKeyboard.qml
                       frontend/common/trackEffectsPanel/TrackEffectsPanel.qml frontend/common/trackEffectsPanel/plugins/NoiseReductionEditor.qml frontend/common/trackEffectsPanel/plugins/PitchMonitorEditor.qml frontend/common/trackEffectsPanel/plugins/Tenbandeq.qml frontend/common/trackEffectsPanel/plugins/ChaosEqEditor.qml

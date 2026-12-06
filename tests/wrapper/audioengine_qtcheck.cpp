@@ -3,6 +3,12 @@
 #include "wrapper/common/engine/engineController.h"
 #include "common/audiodevice/audiodevice.h"
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QStandardPaths>
+#include <QTimer>
+
 namespace {
 
 class DummyOfflineDevice final : public AudioDevice {
@@ -136,4 +142,31 @@ TEST(qtaudioengine, a_midi_keyboard_switched_on_later_shows_up_on_refresh)
     CHECK(controller.connectedMidiPort().isEmpty());
     CHECK(controller.connectMidiInput("Digital Piano:midi_out"));
     CHECK(controller.connectedMidiPort() == "Digital Piano:midi_out");
+}
+
+TEST(qtaudioengine, output_device_errors_are_told_in_plain_words)
+{
+    if (!QCoreApplication::instance()) {
+        static int argc = 1; static char name[] = "audioenginetests"; static char* argv[]{name, nullptr};
+        static QCoreApplication app(argc, argv);
+    }
+    // pactl is pointed at a sound server that does not exist: never the real one, whose default
+    // output the discovery would otherwise change.
+    const QByteArray pulse = qgetenv("PULSE_SERVER"), pipewire = qgetenv("PIPEWIRE_REMOTE");
+    qputenv("PULSE_SERVER", "unix:/tmp/chaosmaker-test-no-server");
+    qputenv("PIPEWIRE_REMOTE", "chaosmaker-test-no-server");
+    {
+        EngineController controller(std::make_unique<DummyOfflineDevice>(), true);
+        QElapsedTimer clock; clock.start();
+        while (!controller.status().contains(QStringLiteral("output devices")) && clock.elapsed() < 10000) {
+            QEventLoop loop; QTimer::singleShot(20, &loop, &QEventLoop::quit); loop.exec();
+        }
+        if (QStandardPaths::findExecutable(QStringLiteral("pactl")).isEmpty())
+            CHECK(controller.status() == QStringLiteral("pactl is unavailable; system output devices cannot be listed."));
+        else
+            CHECK(controller.status() == QStringLiteral("Could not list the output devices · the system sound server (PipeWire or PulseAudio) is not running."));
+        CHECK(!controller.status().contains(QStringLiteral("pa_context")));
+    }
+    const auto put = [](const char* name, const QByteArray& value) { if (value.isNull()) qunsetenv(name); else qputenv(name, value); };
+    put("PULSE_SERVER", pulse); put("PIPEWIRE_REMOTE", pipewire);
 }

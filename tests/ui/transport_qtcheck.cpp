@@ -7,6 +7,7 @@
 #include "wrapper/instruments/guitar/electric/electricWrap.h"
 #include "instruments/synth/synthpresets.h"
 #include "instruments/guitar/bass/basspresets.h"
+#include "instruments/guitar/acoustic/common/acousticsettings.h"
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QSignalSpy>
@@ -1994,6 +1995,12 @@ private slots:
         auto* status=visualItem(window->contentItem(),"drumKitStatus"); QVERIFY(status);
         QTRY_VERIFY(status->isVisible());                          // the tests have no kit: it says where it looked
         QVERIFY(status->property("text").toString().contains("not found"));
+        // Under it, the button that downloads the kits (not pressed here: no download in tests).
+        auto* download=visualItem(window->contentItem(),"sampleKitsDownload"); QVERIFY(download);
+        QTRY_VERIFY(download->isVisible());
+        QCOMPARE(download->property("text").toString(),QString("Download sample kits"));
+        auto* restart=visualItem(window->contentItem(),"sampleKitsRestart"); QVERIFY(restart); QVERIFY(!restart->isVisible());
+        QVERIFY(download->mapToScene(QPointF(0,0)).y()>status->mapToScene(QPointF(0,status->height())).y()-1);
         QVERIFY(window->grabWindow().save("/tmp/chaosmaker-drumkit-page.png"));
 
         auto* reset=visualItem(window->contentItem(),"drumKitReset"); QVERIFY(reset);
@@ -2386,6 +2393,9 @@ private slots:
         auto* status=visualItem(window->contentItem(),"pianoStatus"); QVERIFY(status);
         QTRY_VERIFY(status->isVisible());                          // the tests have no piano: it says where it looked
         QVERIFY(status->property("text").toString().contains("not found"));
+        auto* download=visualItem(window->contentItem(),"sampleKitsDownload"); QVERIFY(download);
+        QTRY_VERIFY(download->isVisible());
+        auto* restart=visualItem(window->contentItem(),"sampleKitsRestart"); QVERIFY(restart); QVERIFY(!restart->isVisible());
         QVERIFY(qobject_cast<QQuickWindow*>(w)->grabWindow().save("/tmp/chaosmaker-piano-page.png"));
 
         auto* reset=visualItem(window->contentItem(),"pianoReset"); QVERIFY(reset);
@@ -2558,6 +2568,58 @@ private slots:
         click(reset); QTRY_VERIFY(settings()==bass::Settings{});
         auto* close=visualItem(window->contentItem(),"closeTrackEffects"); QVERIFY(close); click(close);
         QTRY_VERIFY(!panel->property("visible").toBool());
+    }
+    void acoustic_guitars_each_have_their_own_page_before_guitarsuite() {
+        auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
+        TrackListModelWrap tracks; controller->attachProject(&tracks);
+        const int steel=tracks.addInstrumentTrackOfType("Acoustic Guitar");
+        const int nylon=tracks.addInstrumentTrackOfType("Nylon Guitar");
+        auto* list=window->findChild<QQuickItem*>("testTrackList"); QVERIFY(list);
+        list->setProperty("trackModel",QVariant::fromValue(&tracks)); list->setVisible(true);
+        QTest::qWait(30);
+        const auto order=[&](int id) { QStringList types; for(const auto& slot:tracks.project().findTrack(id)->effects) types<<QString::fromStdString(slot.type); return types; };
+        QCOMPARE(order(steel),(QStringList{"steelguitar","guitarsuite"}));
+        QCOMPARE(order(nylon),(QStringList{"nylonguitar","guitarsuite"}));
+        struct Page { int id; const char* type; const char* prefix; const char* bridge; const char* other; };
+        for(const Page& page:{Page{steel,"steelguitar","steelGuitar","steelGuitarBridge","nylonguitar"},
+                               Page{nylon,"nylonguitar","nylonGuitar","nylonGuitarBridge","steelguitar"}}) {
+            const QString prefix=page.prefix;
+            auto* fx=visualItem(list,"trackFxButton"+QString::number(page.id)); QVERIFY(fx); click(fx);
+            auto* panel=visualObject(window->contentItem(),"trackEffectsPanel"+QString::number(page.id)); QVERIFY(panel);
+            QTRY_VERIFY(panel->property("visible").toBool());
+            QCOMPARE(panel->property("selectedEffect").toString(),QString(page.type));   // opens on its page
+            QVERIFY(panel->property(page.id==steel?"supportsSteelGuitar":"supportsNylonGuitar").toBool());
+            QVERIFY(!panel->property(page.id==steel?"supportsNylonGuitar":"supportsSteelGuitar").toBool());
+            QVERIFY(!visualItem(window->contentItem(),QString("removeEffect_")+page.type)->isVisible());   // fixed
+            QVERIFY(!visualItem(window->contentItem(),QString("addEffect_")+page.type));
+            QVERIFY(!visualItem(window->contentItem(),QString("addEffect_")+page.other));
+            auto* bridge=visualObject(window->contentItem(),page.bridge); QVERIFY(bridge);
+            // The tests point the samples at a folder that does not exist: the page says where,
+            // and offers the download.
+            QTRY_VERIFY(bridge->property("missing").toBool());
+            auto* status=visualItem(window->contentItem(),prefix+"Status"); QVERIFY(status);
+            QVERIFY(status->isVisible() && status->property("text").toString().contains("no-sample-kits"));
+            auto* download=visualItem(window->contentItem(),"sampleKitsDownload"); QVERIFY(download);
+            QVERIFY(download->isVisible());
+            QVERIFY(!visualItem(window->contentItem(),"sampleKitsRestart")->isVisible());
+
+            const auto settings=[&]{ return tracks.project().findTrack(page.id)->acousticGuitar; };
+            for(const char* name:{"Brightness","Dynamics","Release","Volume"})
+                QVERIFY2(visualItem(window->contentItem(),prefix+name)->isVisible(),name);
+            QVERIFY(bridge->setProperty("release",0.8)); QTRY_COMPARE(settings().release,0.8);
+            QVERIFY(bridge->setProperty("brightness",0.4)); QTRY_COMPARE(settings().brightness,0.4);
+            QVERIFY(tracks.setAcousticGuitar(page.id,[&]{ auto s=settings(); s.dynamics=0.2; return s; }()));
+            QTRY_COMPARE(bridge->property("dynamics").toDouble(),0.2);              // follows other edits
+            auto* reset=visualItem(window->contentItem(),prefix+"Reset"); QVERIFY(reset); click(reset);
+            QTRY_VERIFY(settings()==acousticguitar::Settings{});
+
+            // GuitarSuite still follows, for playing a real guitar through the track.
+            auto* suiteRow=visualItem(window->contentItem(),"selectEffect_guitarsuite"); QVERIFY(suiteRow); click(suiteRow);
+            QTRY_COMPARE(panel->property("selectedEffect").toString(),QString("guitarsuite"));
+            auto* close=visualItem(window->contentItem(),"closeTrackEffects"); QVERIFY(close); click(close);
+            QTRY_VERIFY(!panel->property("visible").toBool());
+        }
+        list->setVisible(false); list->setProperty("trackModel",QVariant());
     }
     void harmonium_lives_in_fx_like_guitarsuite_and_edits_its_settings() {
         auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
@@ -2746,6 +2808,7 @@ private slots:
         QTRY_COMPARE(panel->property("selectedEffect").toString(),QString("chaoseq"));
         const auto chaos=[&]() -> const chaoseq::Settings& { return tracks.project().findTrack(vocal)->chaosEq; };
         auto* plot=visualItem(window->contentItem(),"chaosEqPlot"); QVERIFY(plot); QTRY_VERIFY(plot->isVisible());
+        QTRY_VERIFY(plot->width()>0 && plot->height()>0);                     // laid out before it is clicked
         QVERIFY(visualItem(window->contentItem(),"chaosEqNoSelection")->isVisible());
         // Double-click above the 0 dB line, left of centre: a boosting bell appears there.
         const QPoint at=plot->mapToScene(QPointF(plot->width()*0.4,plot->height()*0.3)).toPoint();
@@ -3473,7 +3536,8 @@ private slots:
         auto* instrument = visualItem(window->contentItem(), "trackChoice_Instrument"); QVERIFY(instrument); click(instrument); QTest::qWait(20);
         QVERIFY(!visualItem(window->contentItem(), "trackChoice_Electric Guitar"));   // inside Guitar now
         auto* guitar = visualItem(window->contentItem(), "trackChoice_group:Guitar"); QVERIFY(guitar); click(guitar); QTest::qWait(20);
-        QVERIFY(visualItem(window->contentItem(), "trackChoice_Acoustic Guitar"));
+        QVERIFY(visualItem(window->contentItem(), "trackChoice_group:Guitar/Acoustic"));
+        QVERIFY(!visualItem(window->contentItem(), "trackChoice_Acoustic Guitar"));     // one step further in
         auto* electric = visualItem(window->contentItem(), "trackChoice_Electric Guitar"); QVERIFY(electric); click(electric);
         QTRY_COMPARE(tracks.count(), 1);
         QCOMPARE(tracks.project().tracks()[0]->type, std::string("Electric Guitar"));
@@ -3538,6 +3602,39 @@ private slots:
         auto* bass = visualItem(window->contentItem(), "trackChoice_Bass Guitar"); QVERIFY(bass); click(bass);
         QTRY_COMPARE(tracks.count(), 5);
         QCOMPARE(tracks.project().tracks()[4]->type, std::string("Bass Guitar"));
+        QTRY_VERIFY(!popup->property("visible").toBool());
+
+        // Guitar > Acoustic > Steel / Nylon: two instruments; back steps out one group at a time.
+        const auto title = [&] { return visualItem(window->contentItem(), "addTrackTitle")->property("text").toString(); };
+        click(add); QTest::qWait(20);
+        instrument = visualItem(window->contentItem(), "trackChoice_Instrument"); QVERIFY(instrument); click(instrument); QTest::qWait(20);
+        guitar = visualItem(window->contentItem(), "trackChoice_group:Guitar"); QVERIFY(guitar); click(guitar); QTest::qWait(20);
+        QCOMPARE(title(), QString("Choose guitar"));
+        auto* acoustic = visualItem(window->contentItem(), "trackChoice_group:Guitar/Acoustic"); QVERIFY(acoustic); click(acoustic); QTest::qWait(20);
+        QCOMPARE(title(), QString("Choose acoustic guitar"));
+        QCOMPARE(popup->property("addTrackStage").toString(), QString("variant"));
+        QVERIFY(!visualItem(window->contentItem(), "trackChoice_Electric Guitar"));
+        QVERIFY(visualItem(window->contentItem(), "trackChoice_Acoustic Guitar") && visualItem(window->contentItem(), "trackChoice_Nylon Guitar"));
+        back = visualItem(window->contentItem(), "addTrackBack"); QVERIFY(back); click(back); QTest::qWait(20);
+        QCOMPARE(title(), QString("Choose guitar"));                                 // back to the guitars
+        QVERIFY(visualItem(window->contentItem(), "trackChoice_Electric Guitar"));
+        click(back); QTest::qWait(20);
+        QCOMPARE(popup->property("addTrackStage").toString(), QString("instrument"));
+        guitar = visualItem(window->contentItem(), "trackChoice_group:Guitar"); QVERIFY(guitar); click(guitar); QTest::qWait(20);
+        acoustic = visualItem(window->contentItem(), "trackChoice_group:Guitar/Acoustic"); QVERIFY(acoustic); click(acoustic); QTest::qWait(20);
+        auto* nylon = visualItem(window->contentItem(), "trackChoice_Nylon Guitar"); QVERIFY(nylon); click(nylon);
+        QTRY_COMPARE(tracks.count(), 6);
+        QCOMPARE(tracks.project().tracks()[5]->type, std::string("Nylon Guitar"));
+        QCOMPARE(tracks.project().tracks()[5]->name, std::string("Nylon Guitar 1"));
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        click(add); QTest::qWait(20);                                                 // a fresh start next time
+        QCOMPARE(popup->property("addTrackStage").toString(), QString("kind"));
+        instrument = visualItem(window->contentItem(), "trackChoice_Instrument"); QVERIFY(instrument); click(instrument); QTest::qWait(20);
+        guitar = visualItem(window->contentItem(), "trackChoice_group:Guitar"); QVERIFY(guitar); click(guitar); QTest::qWait(20);
+        acoustic = visualItem(window->contentItem(), "trackChoice_group:Guitar/Acoustic"); QVERIFY(acoustic); click(acoustic); QTest::qWait(20);
+        auto* steel = visualItem(window->contentItem(), "trackChoice_Acoustic Guitar"); QVERIFY(steel); click(steel);
+        QTRY_COMPARE(tracks.count(), 7);
+        QCOMPARE(tracks.project().tracks()[6]->type, std::string("Acoustic Guitar"));
         QTRY_VERIFY(!popup->property("visible").toBool());
     }
     void track_names_edit_inline_commit_cancel_and_update_mixer_and_fx() {
@@ -5606,6 +5703,11 @@ private slots:
         QTRY_COMPARE(controller.positionSeconds(),0.0);
         click(button("forward")); io->process();
         QTRY_VERIFY(controller.positionBeats()>0);
+        // The playhead stands where the transport is.
+        auto* playhead=visualItem(roll,"pianoRollPlayhead"); QVERIFY(playhead);
+        QTRY_COMPARE(roll->property("playheadBeat").toDouble(),controller.positionBeats());   // no clip: from the song start
+        QTRY_VERIFY(playhead->isVisible());
+        QTRY_VERIFY(std::abs(playhead->x()-controller.positionBeats()*roll->property("pixelsPerBeat").toDouble())<1.0);
         click(button("play")); io->process(); QVERIFY(controller.playing());
         click(button("stop")); io->process(); QVERIFY(!controller.playing());
         controller.shutdownSession();

@@ -371,8 +371,13 @@ TEST(projectdocument, track_effects_round_trip_old_files_get_defaults_and_bad_li
     CHECK(ProjectDocument::deserialize(document("Vocal", ""), loaded, error, 48000.0));
     CHECK(types(0).empty());
     // GuitarSuite is fixed on guitars: a list without it gets it back in front.
-    CHECK(ProjectDocument::deserialize(document("Acoustic Guitar", R"(,"effects":["eq"])"), loaded, error, 48000.0));
+    CHECK(ProjectDocument::deserialize(document("Electric Guitar", R"(,"effects":["eq"])"), loaded, error, 48000.0));
     CHECK(types(0) == (List{"guitarsuite", "eq"}));
+    // An acoustic guitar saved before its sampled instrument gets its page back in front too.
+    CHECK(ProjectDocument::deserialize(document("Acoustic Guitar", R"(,"effects":["guitarsuite","eq"])"), loaded, error, 48000.0));
+    CHECK(types(0) == (List{"steelguitar", "guitarsuite", "eq"}));
+    CHECK(ProjectDocument::deserialize(document("Acoustic Guitar", R"(,"effects":["eq"])"), loaded, error, 48000.0));
+    CHECK(types(0) == (List{"steelguitar", "guitarsuite", "eq"}));
     // Broken lists are rejected like other invalid track data.
     for (const auto& [type, field] : std::vector<std::pair<std::string, std::string>>{
              {"Vocal", R"(,"effects":["guitarsuite"])"},   // only guitars have GuitarSuite
@@ -469,6 +474,34 @@ TEST(projectdocument, mixing_plugin_settings_round_trip_and_are_optional)
     for (const char* bad : {R"(,"mixEffects":[])", R"(,"mixEffects":{"flanger":{}})",
                             R"(,"mixEffects":{"compressor":{"values":{"ratio":"x"}}})"})
         CHECK(!ProjectDocument::deserialize(document(bad), loaded, error, 48000.0));
+}
+
+TEST(projectdocument, acoustic_guitar_settings_round_trip_and_are_optional)
+{
+    Project project;
+    project.tempo().set(120.0, 4, 4, 48000.0);
+    auto& steel = project.addTrack(TrackKind::Instrument, "Steel", "Acoustic Guitar");
+    auto& nylon = project.addTrack(TrackKind::Instrument, "Nylon", "Nylon Guitar");
+    acousticguitar::Settings a, b;
+    a.volumeDb = -4.5; a.brightness = 0.6;
+    b.release = 0.9; b.dynamics = 0.2;
+    CHECK(project.setTrackAcousticGuitar(steel.id, a) && project.setTrackAcousticGuitar(nylon.id, b));
+    const std::string json = ProjectDocument::serialize(project, {}, {"", ""});
+    CHECK(json.find("\"acousticGuitar\"") != std::string::npos);
+
+    ProjectFileContent loaded;
+    std::string error;
+    CHECK(ProjectDocument::deserialize(json, loaded, error, 48000.0));
+    CHECK(loaded.project.tracks()[0]->acousticGuitar == a && loaded.project.tracks()[1]->acousticGuitar == b);
+
+    const auto document = [](const std::string& field) {
+        return R"({"format":"ChaosMakerProject","version":2,"project":{"version":1,"bpm":120.0,
+            "sampleRate":48000.0,"numerator":4,"denominator":4,"tracks":[{"name":"T1","type":"Acoustic Guitar",
+            "volume":1.0)" + field + R"(,"eq":[0,0,0,0,0,0,0,0,0,0],"clips":[]}]},"trackEffects":[""]})";
+    };
+    CHECK(ProjectDocument::deserialize(document(""), loaded, error, 48000.0));   // saved before the sampled guitars
+    CHECK(loaded.project.tracks()[0]->acousticGuitar == acousticguitar::Settings{});
+    CHECK(!ProjectDocument::deserialize(document(R"(,"acousticGuitar":{"release":5})"), loaded, error, 48000.0));
 }
 
 TEST(projectdocument, the_master_tracks_effects_round_trip_and_are_optional)

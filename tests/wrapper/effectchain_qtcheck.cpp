@@ -107,7 +107,7 @@ TEST(qteffectchain, a_chain_exports_and_replaces_another_tracks_chain)
     const auto onGuitar = controller.importEffectChain(second, file);
     CHECK(onGuitar.value("ok").toBool());
     CHECK(onGuitar.value("skipped").toStringList().isEmpty());
-    CHECK((chain(tracks, second) == QStringList{"guitarsuite", "chaoseq", "eq"}));
+    CHECK((chain(tracks, second) == QStringList{"steelguitar", "guitarsuite", "chaoseq", "eq"}));
     for (int i = 0; i < 200 && secondPedals && (secondPedals->busy() || secondPedals->rowCount() != pedalCount); ++i) tick(10);
     CHECK(secondPedals && secondPedals->rowCount() == pedalCount);
 }

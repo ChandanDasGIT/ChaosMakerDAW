@@ -9,6 +9,7 @@
 #include "instruments/harmonium/harmoniumjson.h"
 #include "instruments/synth/synthjson.h"
 #include "instruments/guitar/bass/bassjson.h"
+#include "instruments/guitar/acoustic/common/acousticjson.h"
 #include "common/mixerpanel.h"
 #include "trackList/tracklayout.h"
 #include "common/recording/takerecorder.h"
@@ -138,6 +139,8 @@ std::string ProjectDocument::serialize(const Project& project,
         if (track->type == "Chords") trackObj["chords"] = chordsjson::toJson(track->chords);
         if (track->type == "Synth") trackObj["synth"] = synthjson::toJson(track->synth);
         if (track->type == "Bass Guitar") trackObj["bass"] = bassjson::toJson(track->bass);
+        if (track->type == "Acoustic Guitar" || track->type == "Nylon Guitar")
+            trackObj["acousticGuitar"] = acousticjson::toJson(track->acousticGuitar);
         json effectsList = json::array();
         for (const auto& slot : track->effects) effectsList.push_back(slot.type);
         trackObj["effects"] = std::move(effectsList);   // insert effects in chain order (plan 6.1)
@@ -388,6 +391,12 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
             bass::Settings settings;
             if (!bassjson::fromJson(item["bass"], settings, error)) return false;
             candidate.setTrackBass(track.id, settings);
+        }
+        // Optional: files saved before the sampled acoustic guitars keep the defaults.
+        if (item.contains("acousticGuitar")) {
+            acousticguitar::Settings settings;
+            if (!acousticjson::fromJson(item["acousticGuitar"], settings, error)) return false;
+            candidate.setTrackAcousticGuitar(track.id, settings);
         }
         if (item.contains("piano")) {
             piano::Settings settings;

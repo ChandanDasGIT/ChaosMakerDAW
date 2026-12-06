@@ -363,6 +363,14 @@ bool Project::setTrackBass(int id, const bass::Settings& settings)
     return true;
 }
 
+bool Project::setTrackAcousticGuitar(int id, const acousticguitar::Settings& settings)
+{
+    auto* track = findTrack(id);
+    if (!track) return false;
+    track->acousticGuitar = acousticguitar::sanitize(settings);
+    return true;
+}
+
 bool Project::setTrackChords(int id, const chords::Settings& settings)
 {
     auto* track = findTrack(id);

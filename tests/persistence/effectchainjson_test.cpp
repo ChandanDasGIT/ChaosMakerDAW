@@ -110,7 +110,7 @@ TEST(effectchainjson, importing_replaces_the_chain_and_skips_what_the_track_cann
     const int other = tracks.addInstrumentTrackOfType("Acoustic Guitar");
     CHECK(chainjson::planImport(*tracks.project().findTrack(other), guitarChain, plan, error));
     CHECK(plan.skipped.empty());
-    CHECK((plan.finalOrder == std::vector<std::string>{"guitarsuite", "chaoseq", "eq"}));
+    CHECK((plan.finalOrder == std::vector<std::string>{"steelguitar", "guitarsuite", "chaoseq", "eq"}));
     CHECK((plan.addTypes == std::vector<std::string>{"chaoseq", "eq"}));
     CHECK(plan.guitarSuite && (*plan.guitarSuite)["pedals"] == 1);
 

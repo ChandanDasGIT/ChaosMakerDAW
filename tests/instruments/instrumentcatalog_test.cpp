@@ -7,8 +7,8 @@
 
 TEST(instrumentcatalog, existing_track_type_ids_names_and_choice_order_are_preserved)
 {
-    constexpr std::array<std::string_view, 10> expected{
-        "Piano", "Acoustic Guitar", "Electric Guitar", "Strings", "Drums", "Harmonium", "Electronic Drums", "Synth",
+    constexpr std::array<std::string_view, 11> expected{
+        "Piano", "Acoustic Guitar", "Nylon Guitar", "Electric Guitar", "Strings", "Drums", "Harmonium", "Electronic Drums", "Synth",
         "Bass Guitar", "Chords"
     };
     const auto entries = instrumentcatalog::instruments();
@@ -29,12 +29,12 @@ TEST(instrumentcatalog, existing_track_type_ids_names_and_choice_order_are_prese
 TEST(instrumentcatalog, only_existing_live_guitar_variants_offer_guitar_processing)
 {
     for (const auto& entry : instrumentcatalog::instruments()) {
-        const bool live = entry.id == "Acoustic Guitar" || entry.id == "Electric Guitar";
+        const bool live = entry.id == "Acoustic Guitar" || entry.id == "Nylon Guitar" || entry.id == "Electric Guitar";
         CHECK(entry.hasLiveInput == live);
         CHECK(entry.supportsGuitarSuite == live);
     }
     const auto guitars = guitardefinition::variants();
-    CHECK(guitars.size() == 2);
+    CHECK(guitars.size() == 3);
     for (const auto& guitar : guitars) {
         const auto* registered = instrumentcatalog::find(guitar.id);
         CHECK(registered);
@@ -49,7 +49,11 @@ TEST(instrumentcatalog, only_existing_live_guitar_variants_offer_guitar_processi
 TEST(instrumentcatalog, instruments_with_controls_name_their_fx_page)
 {
     CHECK(instrumentcatalog::find("Electric Guitar")->page == "guitarsuite");
-    CHECK(instrumentcatalog::find("Acoustic Guitar")->page == "guitarsuite");
+    // The acoustic guitars: their sampled instrument's page, then GuitarSuite for the live input.
+    CHECK(instrumentcatalog::find("Acoustic Guitar")->page == "steelguitar");
+    CHECK(instrumentcatalog::find("Acoustic Guitar")->extraPage == "guitarsuite");
+    CHECK(instrumentcatalog::find("Nylon Guitar")->page == "nylonguitar");
+    CHECK(instrumentcatalog::find("Nylon Guitar")->extraPage == "guitarsuite");
     CHECK(instrumentcatalog::find("Harmonium")->page == "harmonium");
     CHECK(instrumentcatalog::find("Drums")->page == "drumkit");
     CHECK(instrumentcatalog::find("Electronic Drums")->page == "electrodrums");
@@ -63,7 +67,7 @@ TEST(instrumentcatalog, instruments_with_controls_name_their_fx_page)
     const auto* chordsTrack = instrumentcatalog::find("Chords");
     CHECK(chordsTrack && chordsTrack->page == "chords" && chordsTrack->extraPage == "piano" && chordsTrack->ownKind);
     for (const auto& entry : instrumentcatalog::instruments())
-        if (entry.id != "Chords") CHECK(!entry.ownKind && entry.extraPage.empty());
+        if (entry.id != "Chords") CHECK(!entry.ownKind && (entry.extraPage.empty() || entry.extraPage == "guitarsuite"));
     CHECK(instrumentcatalog::namesKeys("Chords") && instrumentcatalog::namesKeys("Drums") && !instrumentcatalog::namesKeys("Piano"));
     CHECK(!instrumentcatalog::isDrumKit("Chords"));
 }
@@ -87,7 +91,12 @@ TEST(instrumentcatalog, guitars_and_drums_are_grouped_by_kind)
         return e ? std::pair{e->group, e->variant} : std::pair<std::string_view, std::string_view>{};
     };
     CHECK(kind("Acoustic Guitar") == (std::pair<std::string_view, std::string_view>{"Guitar", "Acoustic"}));
+    CHECK(kind("Nylon Guitar") == (std::pair<std::string_view, std::string_view>{"Guitar", "Acoustic"}));
     CHECK(kind("Electric Guitar") == (std::pair<std::string_view, std::string_view>{"Guitar", "Electric"}));
+    // Steel and nylon are separate instruments one step further in: Guitar > Acoustic > Steel / Nylon.
+    CHECK(instrumentcatalog::find("Acoustic Guitar")->kind == "Steel" && instrumentcatalog::find("Nylon Guitar")->kind == "Nylon");
+    for (const auto& entry : instrumentcatalog::instruments())
+        if (entry.id != "Acoustic Guitar" && entry.id != "Nylon Guitar") CHECK(entry.kind.empty());
     CHECK(kind("Bass Guitar") == (std::pair<std::string_view, std::string_view>{"Guitar", "Bass"}));
     CHECK(kind("Drums") == (std::pair<std::string_view, std::string_view>{"Drums", "Acoustic"}));
     CHECK(kind("Electronic Drums") == (std::pair<std::string_view, std::string_view>{"Drums", "Electronic"}));

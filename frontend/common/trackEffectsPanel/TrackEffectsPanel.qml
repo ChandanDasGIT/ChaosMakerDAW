@@ -30,6 +30,8 @@ Window {
     readonly property bool supportsChords: panelBridge.supportsChords
     readonly property bool supportsSynth: panelBridge.supportsSynth
     readonly property bool supportsBassGuitar: panelBridge.supportsBassGuitar
+    readonly property bool supportsSteelGuitar: panelBridge.supportsSteelGuitar
+    readonly property bool supportsNylonGuitar: panelBridge.supportsNylonGuitar
     // What "+ Add FX" offers; re-read whenever the chain changes.
     readonly property var addableEffects: (root.effects, root.trackModel && root.trackId >= 0
                                            ? root.trackModel.addableEffects(root.trackId) : [])
@@ -367,7 +369,9 @@ Window {
                             : root.selectedEffect === "pitchmonitor" ? 10
                             : root.selectedEffect === "synth" ? 11
                             : root.selectedEffect === "bassguitar" ? 12
-                            : root.trackModel && root.trackModel.isMixEffect(root.selectedEffect) ? 8 : 13
+                            : root.selectedEffect === "steelguitar" ? 13
+                            : root.selectedEffect === "nylonguitar" ? 14
+                            : root.trackModel && root.trackModel.isMixEffect(root.selectedEffect) ? 8 : 15
                 Tenbandeq {
                     trackModel: root.trackModel
                     trackId: root.trackId
@@ -482,6 +486,24 @@ Window {
                     active: root.supportsBassGuitar
                     sourceComponent: BassEditor {
                         objectName: "trackBass" + root.trackId
+                        trackModel: root.trackModel
+                        trackId: root.trackId
+                        trackName: root.trackName
+                    }
+                }
+                Loader {
+                    active: root.supportsSteelGuitar
+                    sourceComponent: SteelEditor {
+                        objectName: "trackSteelGuitar" + root.trackId
+                        trackModel: root.trackModel
+                        trackId: root.trackId
+                        trackName: root.trackName
+                    }
+                }
+                Loader {
+                    active: root.supportsNylonGuitar
+                    sourceComponent: NylonEditor {
+                        objectName: "trackNylonGuitar" + root.trackId
                         trackModel: root.trackModel
                         trackId: root.trackId
                         trackName: root.trackName
