@@ -34,7 +34,19 @@ public:
     double beatsPerBar() const { return m_numerator * beatUnit(); }
     double gridStep() const { return snapStep() > 0 ? snapStep() : beatUnit(); }
     double contentEndBars() const;
+    // Where the arrangement's scroll area ends: the bar line one bar past the last clip's bar.
+    double scrollEndBeat() const;
+    double beatAtBar(double bar) const;
     double snap(double beat, std::string_view direction = {}) const;
+    // The project's tempo map when it has tempo or meter changes (restMap G12), else null: the
+    // grid then follows its sections instead of this timeline's one meter.
+    const TempoMap* changingTempo() const;
+    double snapStepAt(double beat) const;
+    // With tempo or meter changes the bars are not all the same width: the grid lines between
+    // two beats at a zoom, each bar line with its bar (0-based) and whether it is labelled
+    // (labels at least 48 px apart). At most `limit` lines.
+    struct GridLine { double beat; bool bar; int barIndex; bool label; };
+    std::vector<GridLine> gridLines(double fromBeat, double toBeat, double pixelsPerBeat, std::size_t limit = 4000) const;
     bool isBarLine(double beat) const;
     static bool isBarLine(double beat, double beatsPerBar);
     // A clip's fade dragged to `proposed` beats: never negative, never into the other fade.

@@ -146,3 +146,11 @@ double TimelineWrap::fadeLength(double proposed, double otherFade, double clipLe
 {
     return Timeline::fadeLength(proposed, otherFade, clipLength);
 }
+
+QVariantList TimelineWrap::gridLines(double fromBeat, double toBeat, double pixelsPerBeat) const
+{
+    QVariantList list;
+    for (const auto& line : m_timeline.gridLines(fromBeat, toBeat, pixelsPerBeat))
+        list.push_back(QVariantMap{{"beat", line.beat}, {"bar", line.barIndex}, {"isBar", line.bar}, {"label", line.label}});
+    return list;
+}

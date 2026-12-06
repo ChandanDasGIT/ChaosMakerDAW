@@ -798,3 +798,26 @@ TEST(snapshotbuilder, clips_are_read_early_by_the_delay_of_the_effects_they_go_t
     CHECK(clips[1].start == 20000 - 2048 && clips[1].tail == 2048);
     (void)dryId;
 }
+
+TEST(snapshotbuilder, pattern_notes_follow_the_beats_through_a_tempo_change)
+{
+    // 120 BPM to bar 1 (beat 4, sample 96000), then 60 BPM: a beat is 48000 samples there.
+    Project project;
+    project.tempo().set(120.0, 4, 4, 48000.0);
+    CHECK(project.tempo().setChanges({{1, 60.0, 4, 4}}));
+    auto& t = project.addTrack(TrackKind::Instrument, "Synth", "Instrument");
+    AudioClip clip;
+    clip.poolId = "Clip 1";
+    clip.start = 48000;            // beat 2
+    clip.length = 48000 + 4 * 48000;
+    MidiNote before; before.note = 60; before.velocity = 90; before.startBeat = 1.0; before.lengthBeats = 0.5;
+    MidiNote after; after.note = 62; after.velocity = 90; after.startBeat = 3.0; after.lengthBeats = 1.0;
+    clip.notes = {before, after};
+    project.addAudioClip(t.id, clip);
+    auto snapshot = SnapshotBuilder::buildPlaybackSnapshot(project, nullptr, nullptr, false);
+    CHECK(snapshot && snapshot->tracks.size() == 1 && snapshot->tracks[0].notes.size() == 2);
+    if (!snapshot || snapshot->tracks.empty() || snapshot->tracks[0].notes.size() != 2) return;
+    const auto& notes = snapshot->tracks[0].notes;
+    CHECK(notes[0].on == 72000 && notes[0].off == 84000);          // beat 3 .. 3.5 at 120
+    CHECK(notes[1].on == 96000 + 48000 && notes[1].off == 96000 + 96000);   // beat 5 .. 6 at 60
+}

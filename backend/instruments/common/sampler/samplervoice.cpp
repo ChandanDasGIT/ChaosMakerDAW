@@ -26,7 +26,7 @@ float SamplerVoice::Filter::process(int c, float x) noexcept
     const float v2 = ic2[c] + a2 * ic1[c] + a3 * v3;
     ic1[c] = 2.0f * v1 - ic1[c];
     ic2[c] = 2.0f * v2 - ic2[c];
-    return v2;
+    return highPass ? x - k * v1 - v2 : v2;
 }
 
 void SamplerVoice::start(const SampleZone& zone, int key, int velocity, double outputRate) noexcept
@@ -83,6 +83,7 @@ void SamplerVoice::start(const SampleZone& zone, int key, int velocity, double o
         m_filter.a1 = 1.0f / (1.0f + m_filter.g * (m_filter.g + m_filter.k));
         m_filter.a2 = m_filter.g * m_filter.a1;
         m_filter.a3 = m_filter.g * m_filter.a2;
+        m_filter.highPass = zone.highPass;
     }
 
     m_level = 0.0f;

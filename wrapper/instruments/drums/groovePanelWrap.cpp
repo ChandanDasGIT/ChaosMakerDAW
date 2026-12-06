@@ -33,6 +33,10 @@ GroovePanelWrap::Meter GroovePanelWrap::meter() const
 {
     Meter m;
     if (m_engine) { m.numerator = m_engine->numerator(); m.denominator = m_engine->denominator(); }
+    if (m_engine && m_trackModel) {
+        const auto& section = m_trackModel->project().tempo().sectionAt(std::max(0.0, m_engine->positionBeats()));
+        m.numerator = section.numerator; m.denominator = section.denominator;
+    }
     if (!drumgroove::validMeter(m.numerator, m.denominator)) m = Meter{};
     return m;
 }
@@ -152,10 +156,9 @@ int GroovePanelWrap::addToTrack(const QString& name, int bars)
     if (!groove) { fail(QStringLiteral("There is no groove named \"%1\".").arg(name)); return -1; }
     if (bars < 1 || bars > drumgroove::MaxRepeatBars) { fail(QStringLiteral("Choose 1 to 64 bars.")); return -1; }
 
-    // The start of the bar the playhead is in, under the project's time signature.
-    const Meter m = meter();
+    // The start of the bar the playhead is in.
     const double position = m_engine ? std::max(0.0, m_engine->positionBeats()) : 0.0;
-    const double start = std::floor(position / m.barBeats() + 1e-9) * m.barBeats();
+    const double start = m_trackModel->project().tempo().barStartAt(position);
     const int clip = m_trackModel->addPatternClipAtBeat(m_trackId, start, bars * groove->barBeats(),
                                                         drumgroove::repeated(*groove, bars));
     if (clip < 0) { fail(QStringLiteral("The groove could not be added (is the track recording?).")); return -1; }

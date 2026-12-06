@@ -596,7 +596,8 @@ int Project::splitAudioClip(int trackId, int clipId, std::int64_t position, std:
     if (!clip->notes.empty()) {
         // Notes are origin-relative, so the split point in note space is the right half's
         // offset. Notes starting before it stay left, the rest move right (no duplicates).
-        const double splitBeat=double(sourceOffset)*m_tempo.bpm()/(60.0*m_tempo.sampleRate());
+        const std::int64_t origin=clip->start-clip->sourceOffset;
+        const double splitBeat=m_tempo.beatsBetween(double(origin),double(origin+sourceOffset));
         right.notes.clear();
         std::vector<MidiNote> left;
         for (const auto& n:clip->notes) (n.startBeat<splitBeat ? left : right.notes).push_back(n);

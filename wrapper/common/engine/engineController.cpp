@@ -777,10 +777,19 @@ void EngineController::setCountInEnabled(bool enabled) {
     if (takeBusy() || enabled==m_countInEnabled) return;
     m_countInEnabled=enabled; emit countInSettingsChanged();
 }
+// The project's tempo and meter changes over the transport's live BPM, meter and the given rate.
+TempoMap EngineController::transportTempo(double rate) const {
+    return (m_project ? m_project->project().tempo() : TempoMap{}).withBase(m_bpm, m_numerator, m_denominator, rate);
+}
+double EngineController::engineRate() const { return m_engine->sampleRate()>1000 ? m_engine->sampleRate() : 48000; }
+// The count-in clicks in the tempo and meter where recording starts.
+TempoMap::Section EngineController::countInSection() const {
+    return transportTempo(engineRate()).sectionAt(positionBeats());
+}
 bool EngineController::countingIn() const { return m_engine->countInSamplesRemaining()>0; }
 int EngineController::countInBeatsRemaining() const {
-    const double rate=m_engine->sampleRate()>1000 ? m_engine->sampleRate() : 48000;
-    const double beats=m_engine->countInSamplesRemaining()*m_bpm*m_denominator/(60*rate*4);
+    const auto section=countInSection();
+    const double beats=m_engine->countInSamplesRemaining()*section.bpm*section.denominator/(60*engineRate()*4);
     return int(std::min(double(INT_MAX),std::ceil(beats)));
 }
 
@@ -856,7 +865,7 @@ double EngineController::positionSeconds() const {
     const double rate = m_engine->sampleRate();
     return double(m_engine->position()) / (rate > 1000 ? rate : 48000);
 }
-double EngineController::positionBeats() const { return positionSeconds() * m_bpm / 60; }
+double EngineController::positionBeats() const { return transportTempo(engineRate()).beatAt(m_engine->position()); }
 bool EngineController::restoreSessionOnStartup() const {
     return QSettings().value(QStringLiteral("session/restoreOnStartup"), false).toBool();
 }
@@ -1140,13 +1149,13 @@ bool EngineController::postTransport(int type, qint64 a, qint64 b) {
 }
 void EngineController::seekBeat(double beat) {
     if (takeBusy() || !std::isfinite(beat) || beat < 0 || !m_project) return;
-    const double samples = beat * 60 * m_project->project().tempo().sampleRate() / m_bpm;
-    if (samples > double(INT64_MAX / 4)) return;
+    const double samples = transportTempo(m_project->project().tempo().sampleRate()).exactSampleAt(beat);
+    if (!std::isfinite(samples) || samples > double(INT64_MAX / 4)) return;
     postTransport(int(EngineCommand::Type::Seek), std::llround(samples));
 }
 std::optional<std::pair<std::int64_t, std::int64_t>> EngineController::rangeSamples(double startBeat, double endBeat) const {
-    const double rate=m_engine->sampleRate()>1000 ? m_engine->sampleRate() : 48000;
-    const double a=startBeat*60*rate/m_bpm,b=endBeat*60*rate/m_bpm;
+    const auto tempo=transportTempo(engineRate());
+    const double a=tempo.exactSampleAt(startBeat),b=tempo.exactSampleAt(endBeat);
     if (!std::isfinite(a) || !std::isfinite(b) || a<0 || b>=double(INT64_MAX/4) || std::llround(b)<=std::llround(a)) return std::nullopt;
     return std::pair{std::llround(a),std::llround(b)};
 }
@@ -1184,7 +1193,11 @@ void EngineController::transportAction(const QString& action) {
     if (action == "pause") { postTransport(int(Type::Pause)); return; }
     if (action == "play") { postTransport(int(Type::Play)); return; }
     if (action == "rewind") { seekBeat(0); return; }
-    if (action == "forward") { seekBeat(positionBeats() + m_numerator * 4.0 / m_denominator); return; }
+    if (action == "forward") {
+        const double here = positionBeats();
+        seekBeat(here + transportTempo(engineRate()).beatsPerBarAt(here));
+        return;
+    }
     if (action == "punch") {   // restMap G11
         if (takeBusy()) { setTransportMessage("Finish the take before changing punch."); return; }
         m_punch = !m_punch; emit transportChanged();
@@ -1237,9 +1250,9 @@ void EngineController::transportAction(const QString& action) {
             folder.toStdString(),
             rate,
             m_countInEnabled,
-            m_bpm,
-            m_numerator,
-            m_denominator,
+            countInSection().bpm,
+            countInSection().numerator,
+            countInSection().denominator,
             [this](int id) { return m_trackEffects.at(id).inputChannel; },
             [this](const EngineCommand& cmd) { return m_engine->post(cmd); },
             [this](const std::vector<int>& locked) {

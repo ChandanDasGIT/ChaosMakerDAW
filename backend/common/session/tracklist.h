@@ -281,6 +281,17 @@ public:
     std::optional<Project::TrackChange> undoRestoresTrack() const { return canUndo() ? m_project.undoRestoresTrack() : std::nullopt; }
     std::optional<Project::TrackChange> redoRemovesTrack() const { return canRedo() ? m_project.redoRemovesTrack() : std::nullopt; }
     bool setTempo(double bpm, int numerator, int denominator);
+    // Tempo and meter changes (restMap G12), each from the start of a bar (1-based in the UI,
+    // bar >= 1 counted from 0 here). Like the BPM, not undoable; clips stay where they are in
+    // time and pattern notes follow the beats. A change on a bar that has one replaces it.
+    bool setTempoChange(int bar, double bpm, int numerator, int denominator);
+    bool removeTempoChange(int bar);
+    // Saves an edited change: the one on `fromBar` (-1 for a new one) moves to `change.bar`
+    // and takes its values, replacing any change already there. "" when saved, otherwise why
+    // not (nothing changes then).
+    std::string saveTempoChange(int fromBar, const TempoMap::Change& change);
+    // The tempo and meter a clip's own grid uses: those where it starts.
+    TempoMap::Section meterAtClip(int trackId, int clipId) const;
     void setSampleRate(double rate);
     // start may be below 0 after latency compensation (restMap G10): the part before 0 is trimmed
     // off the front (the clip starts later in its file).

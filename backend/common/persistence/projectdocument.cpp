@@ -25,10 +25,11 @@ namespace persistence {
 using json = nlohmann::json;
 
 namespace {
-// Pattern clips keep sourceOffset in project samples; this converts it to beats.
-double offsetBeats(const TempoMap& tempo, std::int64_t sourceOffset)
+// Pattern clips keep sourceOffset in project samples; this converts it to beats from the
+// clip's origin.
+double offsetBeats(const TempoMap& tempo, std::int64_t start, std::int64_t sourceOffset)
 {
-    return double(sourceOffset) * tempo.bpm() / (60.0 * tempo.sampleRate());
+    return tempo.beatsBetween(double(start - sourceOffset), double(start));
 }
 }
 
@@ -100,7 +101,7 @@ std::string ProjectDocument::serialize(const Project& project,
             if (!clip.notes.empty()) {
                 // Stored clip-relative (0 = clip start) so notes stay on the clip even if the
                 // project is reopened at another sample rate.
-                const double offset = offsetBeats(project.tempo(), clip.sourceOffset);
+                const double offset = offsetBeats(project.tempo(), clip.start, clip.sourceOffset);
                 json notesJson = json::array();
                 for (const auto& n : clip.notes) {
                     notesJson.push_back({{"pitch", n.note}, {"start", n.startBeat - offset},
@@ -170,6 +171,12 @@ std::string ProjectDocument::serialize(const Project& project,
     projectJson["numerator"] = tempo.numerator();
     projectJson["denominator"] = tempo.denominator();
     projectJson["sampleRate"] = tempo.sampleRate();
+    if (tempo.hasChanges()) {                             // restMap G12; older projects have none
+        json changes = json::array();
+        for (const auto& c : tempo.changes())
+            changes.push_back({{"bar", c.bar}, {"bpm", c.bpm}, {"numerator", c.numerator}, {"denominator", c.denominator}});
+        projectJson["tempoChanges"] = std::move(changes);
+    }
     projectJson["masterVolume"] = project.masterVolume();
     projectJson["masterMuted"] = project.masterMuted();
     projectJson["master"] = effectstatejson::toJson(project.master());   // restMap G9
@@ -269,6 +276,23 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
     const double rate = (targetSampleRate > 1000.0) ? targetSampleRate : 48000.0;
     Project candidate;
     candidate.tempo().set(bpm, numerator, denominator, rate);
+    if (projectJson.contains("tempoChanges")) {
+        const auto& list = projectJson["tempoChanges"];
+        std::vector<TempoMap::Change> changes;
+        bool valid = list.is_array();
+        if (valid) {
+            for (const auto& c : list) {
+                if (!c.is_object() || !c.contains("bar") || !c["bar"].is_number_integer() || !c.contains("bpm")
+                    || !c["bpm"].is_number() || !c.contains("numerator") || !c["numerator"].is_number_integer()
+                    || !c.contains("denominator") || !c["denominator"].is_number_integer()) { valid = false; break; }
+                changes.push_back({c["bar"].get<int>(), c["bpm"].get<double>(), c["numerator"].get<int>(), c["denominator"].get<int>()});
+            }
+        }
+        if (!valid || !candidate.tempo().setChanges(std::move(changes))) {
+            error = "Invalid tempo changes.";
+            return false;
+        }
+    }
     candidate.setMasterVolume(projectJson.value("masterVolume", 1.0f));
     candidate.setMasterMuted(projectJson.value("masterMuted", false));
     // The master track's effects (restMap G9); projects saved before have none.
@@ -562,7 +586,7 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
                     error = "Invalid clip notes.";
                     return false;
                 }
-                const double offset = offsetBeats(candidate.tempo(), clip.sourceOffset);
+                const double offset = offsetBeats(candidate.tempo(), clip.start, clip.sourceOffset);
                 int nextNoteId = 1;
                 for (const auto& nj : notesJson) {
                     if (!nj.is_object() || !nj.contains("pitch") || !nj["pitch"].is_number_integer()

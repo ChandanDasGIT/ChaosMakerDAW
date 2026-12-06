@@ -671,3 +671,26 @@ TEST(projectdocument, clip_takes_round_trip_rescale_with_the_rate_and_are_option
     CHECK(ProjectDocument::deserialize(text.dump(), loaded, error, 48000.0));
     CHECK(loaded.project.tracks()[0]->audioClips[0].takes.list.empty());
 }
+
+TEST(projectdocument, tempo_changes_round_trip_and_older_files_have_none)
+{
+    Project project;
+    project.tempo().set(100.0, 4, 4, 48000.0);
+    CHECK(project.tempo().setChanges({{4, 140.0, 4, 4}, {8, 140.0, 7, 8}}));
+    project.addTrack(TrackKind::Audio, "Audio", "Audio");
+    const std::string text = ProjectDocument::serialize(project, {}, {""});
+    CHECK(text.find("tempoChanges") != std::string::npos);
+    ProjectFileContent loaded;
+    std::string error;
+    CHECK(ProjectDocument::deserialize(text, loaded, error, 48000.0));
+    CHECK(loaded.project.tempo().changes() == project.tempo().changes());
+    Project plain;
+    plain.tempo().set(100.0, 4, 4, 48000.0);
+    plain.addTrack(TrackKind::Audio, "Audio", "Audio");
+    const std::string old = ProjectDocument::serialize(plain, {}, {""});
+    CHECK(old.find("tempoChanges") == std::string::npos);
+    CHECK(ProjectDocument::deserialize(old, loaded, error, 48000.0) && !loaded.project.tempo().hasChanges());
+    auto bad = text;
+    bad.replace(bad.find("\"bar\":4"), 7, "\"bar\":0");
+    CHECK(!ProjectDocument::deserialize(bad, loaded, error, 48000.0) && error == "Invalid tempo changes.");
+}

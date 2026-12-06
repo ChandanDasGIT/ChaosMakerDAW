@@ -41,6 +41,20 @@ AudioEngine::MonitorLevels AudioEngine::takeMonitorLevels() noexcept
             m_rawMeter.clipped(), m_preFxMeter.clipped(), m_leftMeter.clipped(), m_rightMeter.clipped()};
 }
 
+
+namespace {
+// With tempo changes, the tempo and meter where context.beat is (the block's start).
+void sectionInto(ProcessContext& context, const TempoMap& tempo) noexcept
+{
+    if (!tempo.hasChanges()) return;
+    const auto& section = tempo.sectionAt(context.beat);
+    context.bpm = section.bpm;
+    context.beatsPerBar = section.beatsPerBar();
+    context.timeSigNumerator = section.numerator;
+    context.timeSigDenominator = section.denominator;
+}
+} // namespace
+
 void AudioEngine::clearMonitorClips() noexcept
 {
     m_rawMeter.clearClip(); m_preFxMeter.clearClip(); m_leftMeter.clearClip(); m_rightMeter.clearClip();
@@ -442,6 +456,32 @@ void AudioEngine::finishRecording() noexcept
 void AudioEngine::mixMetronome(const AudioIO& io, int offset, int frames, const TempoMap& tempo) noexcept
 {
     if (!m_playing || (!m_metronomeEnabled && m_countInTarget<0) || m_metronomeVolume<=0) return;
+    if (tempo.hasChanges()) {
+        // Each counted beat from its section's start (a section starts on a bar line).
+        // The count-in clicks in the tempo where recording starts, running back from there.
+        const bool countIn=m_countInTarget>=0;
+        const double target=double(m_countInTarget), targetBeat=countIn ? tempo.beatAt(m_countInTarget) : 0.0;
+        const auto& atTarget=tempo.sectionAt(targetBeat);
+        for (int i=0;i<frames;++i) {
+            const double position=double(m_position+i);
+            const bool before=countIn && position<target;
+            const double perSample=atTarget.bpm/(60.0*m_sampleRate);
+            const double near=before ? targetBeat-(target-position-0.5)*perSample : tempo.beatAtSample(position+0.5);
+            const auto& section=before ? atTarget : tempo.sectionAt(near);
+            const double unit=section.beatUnit();
+            const auto k=std::int64_t(std::floor((near-section.beat)/unit+1e-9));
+            const double tick=section.beat+double(k)*unit;
+            const double tickSample=before ? target-(targetBeat-tick)/perSample : tempo.exactSampleAt(tick);
+            const double age=position-std::round(tickSample);
+            if (age<0 || age>=m_sampleRate*0.02) continue;
+            const bool accent=((k%section.numerator)+section.numerator)%section.numerator==0;
+            const double time=age/m_sampleRate;
+            const float click=float((accent ? 0.35 : 0.22)*m_metronomeVolume
+                *std::exp(-time/0.004)*std::sin(6.283185307179586*(accent ? 1760 : 1100)*time));
+            for (int c=0;c<io.output.channelCount;++c) io.output.channel(c)[offset+i]+=click;
+        }
+        return;
+    }
     const double period=m_sampleRate*60/m_tempoBpm.load(std::memory_order_relaxed)*4/tempo.denominator();
     if (!std::isfinite(period) || period<=0 || tempo.numerator()<=0) return;
     for (int i=0;i<frames;++i) {
@@ -589,6 +629,7 @@ void AudioEngine::applyMasterEffects(const AudioIO& io, const EngineSnapshot& sn
     context.beatsPerBar = snapshot.tempo.beatsPerBar();
     context.timeSigNumerator = snapshot.tempo.numerator();
     context.timeSigDenominator = snapshot.tempo.denominator();
+    sectionInto(context, snapshot.tempo);
     context.playing = m_playing;
     for (auto* processor : snapshot.masterEffects) if (processor) processor->process(context);
 }
@@ -723,6 +764,7 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
                 context.beatsPerBar = snapshot ? snapshot->tempo.beatsPerBar() : 4.0;
                 context.timeSigNumerator = snapshot ? snapshot->tempo.numerator() : 4;
                 context.timeSigDenominator = snapshot ? snapshot->tempo.denominator() : 4;
+                if (snapshot) sectionInto(context, snapshot->tempo);
                 context.playing = m_playing;
                 for (auto* processor : track.chain) if (processor) processor->process(context);
             }
@@ -753,7 +795,8 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
             if (m_ringOut > 0) m_ringOut = std::max<std::int64_t>(0, m_ringOut - count);
         }
         if (snapshot) applyMasterEffects(io, *snapshot, offset, count);
-        mixMetronome(io,offset,count,snapshot ? snapshot->tempo : TempoMap{});
+        static const TempoMap noTempo;
+        mixMetronome(io,offset,count,snapshot ? snapshot->tempo : noTempo);
         if (m_playing) m_position=std::min<std::int64_t>(INT64_MAX/2,m_position+count);
         offset+=count;
         if (bounded && m_playing && m_position==snapshot->playbackEnd) endPlayback();
@@ -903,6 +946,7 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
                 context.beatsPerBar = snapshot.tempo.beatsPerBar();
                 context.timeSigNumerator = snapshot.tempo.numerator();
                 context.timeSigDenominator = snapshot.tempo.denominator();
+                sectionInto(context, snapshot.tempo);
                 context.playing = m_playing;
                 for(auto* processor:track.chain)if(processor)processor->process(context);
             }

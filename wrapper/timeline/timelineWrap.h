@@ -27,6 +27,10 @@ class TimelineWrap : public QObject {
     Q_PROPERTY(double secondsPerBeat READ secondsPerBeat NOTIFY stateChanged)
     Q_PROPERTY(double beatsPerBar READ beatsPerBar NOTIFY stateChanged)
     Q_PROPERTY(double contentEndBars READ contentEndBars NOTIFY stateChanged)
+    // restMap G12: the project has tempo or meter changes; the view then draws gridLines()
+    // instead of one bar width.
+    Q_PROPERTY(bool tempoChanging READ tempoChanging NOTIFY stateChanged)
+    Q_PROPERTY(double scrollEndBeat READ scrollEndBeat NOTIFY stateChanged)
     Q_PROPERTY(QVariantList selectedClipIds READ selectedClipIds NOTIFY stateChanged)
     Q_PROPERTY(int selectedClipId READ selectedClipId NOTIFY stateChanged)
     Q_PROPERTY(int selectedTrackId READ selectedTrackId NOTIFY stateChanged)
@@ -83,6 +87,10 @@ public:
     double secondsPerBeat() const { return m_timeline.secondsPerBeat(); }
     double beatsPerBar() const { return m_timeline.beatsPerBar(); }
     double contentEndBars() const { return m_timeline.contentEndBars(); }
+    bool tempoChanging() const { return m_timeline.changingTempo() != nullptr; }
+    // {beat, bar (0-based), isBar, label} for each line between two beats.
+    Q_INVOKABLE QVariantList gridLines(double fromBeat, double toBeat, double pixelsPerBeat) const;
+    double scrollEndBeat() const { return m_timeline.scrollEndBeat(); }
     QVariantList selectedClipIds() const;
     int selectedClipId() const { return m_timeline.selectedClipId(); }
     int selectedTrackId() const { return m_timeline.selectedTrackId(); }

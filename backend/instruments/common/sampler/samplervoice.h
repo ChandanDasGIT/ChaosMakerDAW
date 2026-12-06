@@ -15,8 +15,9 @@
 //   envelope   linear attack, `hold` seconds at full level, then exponential decay to
 //              sustain; release falls exponentially from wherever the level is, reaching
 //              -60 dB after the release time (which may change while it runs)
-//   filter     a zone with cutoffHz > 0 goes through a 2-pole low-pass (state-variable,
-//              resonance in dB over Butterworth), each channel on its own
+//   filter     a zone with cutoffHz > 0 goes through a 2-pole low-pass, or high-pass when
+//              highPass (state-variable, resonance in dB over Butterworth), each channel on
+//              its own
 //   pan        -1 (left) .. +1 (right); a mono sample is panned with equal power, unity in
 //              the centre; a stereo sample is balanced (the far channel is turned down)
 //   loops      loopEnd is the last frame of the loop (inclusive, like loop_end); a looping
@@ -77,8 +78,9 @@ private:
     bool m_looping = false;
     std::int64_t m_loopStart = 0, m_loopEnd = 0;           // checked against the sample length
 
-    struct Filter {                                        // TPT state-variable low-pass
+    struct Filter {                                        // TPT state-variable low- or high-pass
         float g = 0.0f, k = 1.4142f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        bool highPass = false;
         float ic1[2] = {0.0f, 0.0f}, ic2[2] = {0.0f, 0.0f};
         float process(int channel, float x) noexcept;
     };

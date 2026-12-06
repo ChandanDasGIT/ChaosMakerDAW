@@ -213,7 +213,12 @@ Item {
     readonly property real beatUnitWidth: beatWidth * editor.beatUnit
     readonly property real barWidth: beatWidth * editor.beatsPerBar
     readonly property real contentEndBars: editor.contentEndBars
-    readonly property real contentWidth: Math.max(width, (Math.ceil(contentEndBars) + 1) * barWidth, recordingTailX)
+    readonly property real contentWidth: Math.max(width, editor.scrollEndBeat * beatWidth, recordingTailX)
+    // restMap G12: with tempo or meter changes the bars differ in width, so the grid comes as a
+    // list of lines for what is on screen.
+    readonly property var tempoGridLines: editor.tempoChanging && beatWidth > 0
+        ? editor.gridLines(scroll.contentX / beatWidth - 1, (scroll.contentX + width) / beatWidth + 1, beatWidth) : []
+    readonly property var tempoChanges: root.trackModel ? root.trackModel.tempoChanges : []
     // Which bar labels and grid lines to draw: backend rules (MusicalGrid via TimelineWrap).
     readonly property real barLabelStride: editor.lineStride(barWidth, 48)
     readonly property real firstVisibleBar: editor.firstVisibleLine(scroll.contentX, barWidth, barLabelStride)
@@ -420,6 +425,33 @@ Item {
         recordDry: false
     }
 
+    // Right-click on the ruler: a tempo / meter change from the bar under the pointer (restMap G12).
+    function openRulerMenu(x, y) {
+        rulerMenu.bar = root.trackModel ? root.trackModel.tempoChangeBarAt(x / root.beatWidth) : 2
+        const point = scroll.contentItem.mapToItem(root, x, y)
+        rulerMenu.popup(point.x, point.y)
+    }
+    ThemedMenu {
+        id: rulerMenu
+        objectName: "rulerMenu"
+        parent: root
+        popupType: Popup.Item
+        width: 230
+        property int bar: 2
+        ThemedMenuItem {
+            objectName: "addTempoChangeAction"
+            text: "Tempo / meter change at bar " + rulerMenu.bar + "…"
+            enabled: !!root.trackModel
+            onTriggered: tempoChangeDialog.openAt(rulerMenu.bar)
+        }
+    }
+    TempoChangeDialog {
+        id: tempoChangeDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        trackModel: root.trackModel
+    }
+
     // The volume envelope's right-click menu (restMap G6).
     ThemedMenu {
         id: envelopeMenu
@@ -566,7 +598,7 @@ Item {
 
         Rectangle { x: 0; y: 0; width: root.contentWidth; height: root.rulerHeight; color: Theme.timeline.ruler }
         Repeater {
-            model: root.visibleBarCount
+            model: editor.tempoChanging ? 0 : root.visibleBarCount
             delegate: Item {
                 x: (root.firstVisibleBar + index * root.barLabelStride) * root.barWidth
                 y: 0
@@ -597,7 +629,7 @@ Item {
 
         // Beat ticks along the bottom of the ruler (the bar lines run through it already).
         Repeater {
-            model: root.visibleBeatCount
+            model: editor.tempoChanging ? 0 : root.visibleBeatCount
             delegate: Rectangle {
                 readonly property real beatNumber: root.firstVisibleBeat + index * root.beatGridStride
                 visible: !editor.isBarLine(beatNumber * root.gridStepBeats, editor.beatsPerBar)
@@ -621,8 +653,40 @@ Item {
                 z: 2
             }
         }
+        // The grid with tempo or meter changes: bar lines with their labels, ticks and lane lines.
         Repeater {
-            model: root.visibleBeatCount
+            objectName: "tempoGridLines"
+            model: root.tempoGridLines
+            delegate: Item {
+                required property var modelData
+                x: modelData.beat * root.beatWidth
+                y: 0; width: 1; height: scroll.contentHeight
+                z: 1
+                Rectangle {
+                    visible: parent.modelData.isBar
+                    width: 1; height: root.rulerHeight
+                    color: Theme.timeline.rulerBarLine
+                }
+                Rectangle {
+                    visible: !parent.modelData.isBar
+                    y: root.rulerHeight - height; width: 1; height: 6
+                    color: Theme.timeline.rulerBarLine
+                }
+                Text {
+                    visible: parent.modelData.label
+                    x: 7; y: 9
+                    text: editor.barLabel(parent.modelData.bar)
+                    color: Theme.timeline.rulerLabel
+                    font.pixelSize: Theme.bodySize
+                }
+                Rectangle {
+                    y: root.rulerHeight; width: 1; height: parent.height - root.rulerHeight
+                    color: parent.modelData.isBar ? Theme.timeline.gridBar : Theme.timeline.gridBeat
+                }
+            }
+        }
+        Repeater {
+            model: editor.tempoChanging ? 0 : root.visibleBeatCount
             delegate: Rectangle {
                 property real beatNumber: root.firstVisibleBeat + index * root.beatGridStride
                 x: beatNumber * root.gridUnitWidth
@@ -1037,11 +1101,49 @@ Item {
         }
 
         MouseArea {
+            objectName: "timelineRuler"
             x: 0; y: 0; width: root.contentWidth; height: root.rulerHeight; z: 3
-            acceptedButtons: Qt.LeftButton
-            onPressed: mouse => editor.seek(mouse.x / root.beatWidth)
-            onPositionChanged: mouse => { if (pressed) editor.seek(mouse.x / root.beatWidth) }
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onPressed: mouse => {
+                if (mouse.button === Qt.RightButton) { root.openRulerMenu(mouse.x, mouse.y); return }
+                editor.seek(mouse.x / root.beatWidth)
+            }
+            onPositionChanged: mouse => { if (pressed && (pressedButtons & Qt.LeftButton)) editor.seek(mouse.x / root.beatWidth) }
             cursorShape: Qt.PointingHandCursor
+        }
+        // Tempo and meter changes on the ruler (restMap G12): click one to edit or remove it.
+        Repeater {
+            model: root.tempoChanges
+            delegate: Rectangle {
+                id: marker
+                required property var modelData
+                objectName: "tempoChangeMarker" + modelData.bar
+                x: modelData.beat * root.beatWidth + 1
+                y: root.rulerHeight - 6 - height
+                z: 4
+                width: markerText.implicitWidth + 8
+                height: 14
+                radius: 3
+                color: Theme.accent
+                Text {
+                    id: markerText
+                    anchors.centerIn: parent
+                    text: Math.round(marker.modelData.bpm * 100) / 100 + "  " + marker.modelData.numerator + "/" + marker.modelData.denominator
+                    color: Theme.text
+                    font.pixelSize: Theme.microSize
+                    font.bold: true
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: tempoChangeDialog.openAt(marker.modelData.bar)
+                    ToolTip.visible: containsMouse
+                    ToolTip.text: "From bar " + marker.modelData.bar + ": " + marker.modelData.bpm + " BPM, "
+                                  + marker.modelData.numerator + "/" + marker.modelData.denominator + ". Click to edit"
+                    ToolTip.delay: 450
+                }
+            }
         }
 
         // Dragging selects a range, and the playhead follows the pointer (also while playing)

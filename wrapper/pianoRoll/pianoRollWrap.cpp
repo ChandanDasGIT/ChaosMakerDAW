@@ -75,11 +75,11 @@ double PianoRollWrap::clipLengthBeats() const {
 }
 
 double PianoRollWrap::beatsPerBar() const {
-    return m_trackList ? m_trackList->domain().project().tempo().beatsPerBar() : TempoMap{}.beatsPerBar();
+    return m_trackList ? m_trackList->domain().meterAtClip(m_trackId, m_clipId).beatsPerBar() : TempoMap{}.beatsPerBar();
 }
 
 double PianoRollWrap::beatUnit() const {
-    return m_trackList ? m_trackList->domain().project().tempo().beatUnit() : TempoMap{}.beatUnit();
+    return m_trackList ? m_trackList->domain().meterAtClip(m_trackId, m_clipId).beatUnit() : TempoMap{}.beatUnit();
 }
 
 QString PianoRollWrap::trackColour() const {

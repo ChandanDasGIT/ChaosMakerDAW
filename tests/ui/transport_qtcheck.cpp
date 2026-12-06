@@ -5175,6 +5175,84 @@ private slots:
         controller->setMeter(4,4); controller->setBpm(120);
         QCOMPARE(timeline->property("beatWidth").toDouble(),48.0);
     }
+    void timeline_tempo_and_meter_changes_show_on_the_ruler_and_are_edited_there() {
+        auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
+        TrackListModelWrap tracks; controller->attachProject(&tracks); controller->setMeter(4,4); controller->setBpm(120);
+        const int track=tracks.addAudioTrack();
+        auto audio=std::make_shared<AudioData>(); audio->path="tempo-change-wave.wav"; audio->frames=48000;
+        audio->channels={std::vector<float>(48000,0.25f)}; audio->buildWaveform();
+        QVERIFY(tracks.attachTake(track,5*48000,audio));                    // 5 s in: beat 10 at 120
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true);
+        QCoreApplication::processEvents();
+        // No changes: the old grid, nothing new on the ruler.
+        QCOMPARE(timeline->property("tempoGridLines").toList().size(),0);
+        QCOMPARE(timeline->property("barWidth").toDouble(),192.0);
+        QVERIFY(!visualItem(window->contentItem(),"tempoChangeMarker3"));
+        QCOMPARE(tracks.clips()[0].toMap()["startBeat"].toDouble(),10.0);
+
+        // From bar 3 (beat 8, 4 s): 60 BPM in 3/4. The clip stays at 5 s, which is now beat 9.
+        QVERIFY(tracks.setTempoChange(3,60.0,3,4));
+        QCoreApplication::processEvents();
+        QCOMPARE(tracks.clips()[0].toMap()["startBeat"].toDouble(),9.0);
+        QCOMPARE(tracks.project().findTrack(track)->audioClips[0].start,qint64(5*48000));
+        const auto lines=timeline->property("tempoGridLines").toList();
+        QVERIFY(lines.size()>4);
+        std::vector<double> bars;
+        for(const auto& l:lines) if(l.toMap()["isBar"].toBool()) bars.push_back(l.toMap()["beat"].toDouble());
+        QVERIFY(bars.size()>=4 && bars[0]==0 && bars[1]==4 && bars[2]==8 && bars[3]==11);   // 4, 4, then 3 beats
+        auto* marker=visualItem(window->contentItem(),"tempoChangeMarker3"); QVERIFY(marker && marker->isVisible());
+        QCOMPARE(marker->x(),8*48.0+1);
+
+        // Right-click the ruler over bar 5: add a change there through the dialog.
+        auto* ruler=visualItem(window->contentItem(),"timelineRuler"); QVERIFY(ruler);
+        const QPoint at=ruler->mapToScene(QPointF(15*48.0,20)).toPoint();
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,at);
+        auto* menu=window->findChild<QObject*>("rulerMenu"); QVERIFY(menu); QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("bar").toInt(),5);
+        auto* add=window->findChild<QObject*>("addTempoChangeAction"); QVERIFY(add);
+        QVERIFY(QMetaObject::invokeMethod(add,"triggered"));
+        auto* dialog=window->findChild<QObject*>("tempoChangeDialog"); QVERIFY(dialog); QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("editedBar").toInt(),-1);
+        auto* bpm=window->findChild<QObject*>("tempoChangeBpm"); QVERIFY(bpm);
+        QCOMPARE(bpm->property("text").toString(),QString("60"));                  // what holds there
+        bpm->setProperty("text","90");
+        QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));
+        QTRY_COMPARE(tracks.tempoChanges().size(),2);
+        QCOMPARE(tracks.tempoChanges()[1].toMap()["bar"].toInt(),5);
+        QCOMPARE(tracks.tempoChanges()[1].toMap()["bpm"].toDouble(),90.0);
+
+        // Click a marker: a refused edit says why (the backend's reason) and changes nothing; a
+        // new bar moves the change.
+        marker=visualItem(window->contentItem(),"tempoChangeMarker5"); QVERIFY(marker);
+        click(marker);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("editedBar").toInt(),5);
+        auto* barField=window->findChild<QObject*>("tempoChangeBar"); QVERIFY(barField);
+        bpm->setProperty("text","5000");
+        QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("problem").toString(),QString("The tempo must be 1 to 2000 BPM."));
+        QCOMPARE(tracks.tempoChanges()[1].toMap()["bpm"].toDouble(),90.0);
+        bpm->setProperty("text","95"); barField->setProperty("text","6");
+        QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));
+        QTRY_COMPARE(tracks.tempoChanges()[1].toMap()["bar"].toInt(),6);
+        QCOMPARE(tracks.tempoChanges().size(),2);
+        QCOMPARE(tracks.tempoChanges()[1].toMap()["bpm"].toDouble(),95.0);
+        QCoreApplication::processEvents();
+        marker=visualItem(window->contentItem(),"tempoChangeMarker6"); QVERIFY(marker);
+        click(marker);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("editedBar").toInt(),6);
+        auto* remove=visualItem(window->contentItem(),"tempoChangeRemove"); QVERIFY(remove && remove->isVisible());
+        click(remove);
+        QTRY_COMPARE(tracks.tempoChanges().size(),1);
+        QVERIFY(tracks.removeTempoChange(3));
+        QCoreApplication::processEvents();
+        QCOMPARE(timeline->property("tempoGridLines").toList().size(),0);
+        QCOMPARE(tracks.clips()[0].toMap()["startBeat"].toDouble(),10.0);
+        timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
+    }
     void timeline_drag_selects_snaps_and_undoes_as_one_edit() {
         TrackListModelWrap tracks; const int track=tracks.addAudioTrack(); const int clip=tracks.addClipAtBeat(track,1,4);
         auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);

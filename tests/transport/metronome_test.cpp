@@ -80,3 +80,20 @@ TEST(metronome, click_reaches_outputs_but_never_dry_or_wet_recordings) {
         engine.stop(); std::filesystem::remove(path);
     }
 }
+TEST(metronome, clicks_follow_tempo_and_meter_changes_and_the_count_in_the_tempo_it_lands_in) {
+    // 8 kHz, 120 BPM 4/4: a beat is 4000 samples. From bar 1 (sample 16000): 240 BPM 3/4, a beat
+    // every 2000 samples and an accent every third.
+    AudioEngine engine{nullptr}; engine.deviceChanged(8000,128);
+    auto snapshot=std::make_unique<EngineSnapshot>();
+    snapshot->tempo.set(120,4,4,8000); CHECK(snapshot->tempo.setChanges({{1,240.0,3,4}}));
+    engine.publishPlayback(std::move(snapshot));
+    click(engine,true,1); CHECK(engine.post({EngineCommand::Type::Play}));
+    const auto data=collect(engine,30000,257);
+    const auto sounds=[&](int at){ return energy(data,at)>0.01; };
+    for(int at:{0,4000,8000,12000,16000,18000,20000,22000,24000,26000,28000}) CHECK(sounds(at));
+    for(int at:{2000,6000,10000,14000,17000,19000}) CHECK(!sounds(at));
+    // Accents: bar 0 at 0, bar 1 at 16000, bar 2 three beats later at 22000, bar 3 at 28000.
+    for(int at:{16000,22000,28000}) CHECK(energy(data,at)>energy(data,18000)*1.7);
+    CHECK(energy(data,20000)<energy(data,16000)/1.7);
+    engine.stop();
+}

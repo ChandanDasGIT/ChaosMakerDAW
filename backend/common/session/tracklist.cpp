@@ -57,7 +57,7 @@ std::optional<std::string> cleaned(const std::string& text, bool name)
 TrackList::Change result(bool accepted) { return {accepted, accepted}; }
 std::optional<std::int64_t> sampleAtBeat(const TempoMap& tempo, double beat)
 {
-    const double sample = beat * 60.0 * tempo.sampleRate() / tempo.bpm();
+    const double sample = tempo.exactSampleAt(beat);
     // Reject the rounded double at 2^63 before calling llround.
     if (!std::isfinite(sample) || sample < 0 || sample >= std::ldexp(1.0, 63)) return std::nullopt;
     return std::llround(sample);
@@ -139,15 +139,15 @@ int TrackList::splitForRangeEffects(int trackId, double startBeat, double endBea
     if (!best) return -1;
     const int original = best->id;
     const std::int64_t clipStart = best->start, clipEnd = best->start + best->length;
-    const double beatsPerSample = m_project.tempo().bpm() / (60.0 * m_project.tempo().sampleRate());
+    const auto& tempo = m_project.tempo();
     int middle = original, splits = 0;
     if (*from > clipStart) {
-        middle = splitClipAtBeat(trackId, original, double(*from) * beatsPerSample);
+        middle = splitClipAtBeat(trackId, original, tempo.beatAt(*from));
         if (middle < 0) return -1;
         ++splits;
     }
     if (*to < clipEnd) {
-        if (splitClipAtBeat(trackId, middle, double(*to) * beatsPerSample) < 0) {
+        if (splitClipAtBeat(trackId, middle, tempo.beatAt(*to)) < 0) {
             if (splits) undo();
             return -1;
         }
@@ -656,8 +656,8 @@ bool TrackList::isPatternClip(const AudioClip& clip) const
 // Pattern clips have no media, so sourceOffset is in project samples (ratio 1).
 double TrackList::offsetBeats(const AudioClip& clip) const
 {
-    const auto& tempo = m_project.tempo();
-    return double(clip.sourceOffset) * tempo.bpm() / (60.0 * tempo.sampleRate());
+    // Notes follow the beats: the origin is where the pattern's beat 0 would be.
+    return m_project.tempo().beatsBetween(double(clip.start - clip.sourceOffset), double(clip.start));
 }
 
 std::vector<MidiNote> TrackList::clipNotes(int trackId, int clipId) const
@@ -760,7 +760,7 @@ int TrackList::addPatternClipAtBeat(int trackId, double startBeat, double length
 }
 
 bool TrackList::trimClipStartAtBeat(int trackId, int clipId, double startBeat) {
-    const double sample = startBeat * 60 * m_project.tempo().sampleRate() / m_project.tempo().bpm();
+    const double sample = m_project.tempo().exactSampleAt(startBeat);
     if (!m_recordingTracks.empty() || !std::isfinite(sample) || sample < 0 || sample >= double(INT64_MAX/4)) return false;
     const auto* track = m_project.findTrack(trackId); if (!track) return false;
     for (const auto& c : track->audioClips) if (c.id==clipId) {
@@ -776,7 +776,7 @@ bool TrackList::trimClipStartAtBeat(int trackId, int clipId, double startBeat) {
 }
 
 int TrackList::splitClipAtBeat(int trackId, int clipId, double beat) {
-    const double sample=beat*60*m_project.tempo().sampleRate()/m_project.tempo().bpm();
+    const double sample=m_project.tempo().exactSampleAt(beat);
     if (!m_recordingTracks.empty() || !std::isfinite(sample) || sample<0 || sample>=double(INT64_MAX/4)) return -1;
     const auto* track=m_project.findTrack(trackId); if (!track) return -1;
     for (const auto& c : track->audioClips) if(c.id==clipId) {
@@ -797,9 +797,9 @@ TrackList::Change TrackList::editClips(const std::vector<int>& ids, const std::s
         || (operation!="move" && operation!="delete" && operation!="trimStart" && operation!="resize")) return {};
     const double samples=deltaBeats*60*m_project.tempo().sampleRate()/m_project.tempo().bpm();
     if (!std::isfinite(samples) || std::abs(samples)>=double(INT64_MAX/4)) return {};
-    const std::int64_t delta=std::llround(samples);
+    const std::int64_t globalDelta=std::llround(samples);
     if (laneDelta!=0 && operation!="move") return {};
-    if (operation!="delete" && delta==0 && laneDelta==0) return {true, false};
+    if (operation!="delete" && globalDelta==0 && laneDelta==0) return {true, false};
     std::vector<Project::ClipChange> changes;
     for (int id:ids) {
         bool found=false;
@@ -809,6 +809,15 @@ TrackList::Change TrackList::editClips(const std::vector<int>& ids, const std::s
             if (clip.start >= INT64_MAX/2 || clip.length >= INT64_MAX/2) return {};
             const auto audio=audioFor(clip.poolId);
             const double ratio=audio ? audio->sampleRate/m_project.tempo().sampleRate() : 1.0;
+            // With tempo changes a beat is not the same length everywhere: each clip's edge moves
+            // by the beats asked for from where it is.
+            std::int64_t delta=globalDelta;
+            if (m_project.tempo().hasChanges() && operation!="delete") {
+                const double edge=double(operation=="resize" ? clip.start+clip.length : clip.start);
+                const double by=m_project.tempo().samplesFor(edge,deltaBeats);
+                if (!std::isfinite(by) || std::abs(by)>=double(INT64_MAX/4)) return {};
+                delta=std::llround(by);
+            }
             if (operation=="move" || operation=="trimStart") clip.start+=delta;
             if (operation=="resize") clip.length+=delta;
             if (operation=="trimStart") {
@@ -888,7 +897,7 @@ bool TrackList::mergeClips(int trackId, int first, int second) {
 }
 
 bool TrackList::moveClipAtBeat(int trackId, int clipId, double startBeat) {
-    const double samples = startBeat * 60.0 * m_project.tempo().sampleRate() / m_project.tempo().bpm();
+    const double samples = m_project.tempo().exactSampleAt(startBeat);
     if (!m_recordingTracks.empty() || !std::isfinite(samples) || samples < 0 || samples >= double(INT64_MAX / 4)) return false;
     if (!m_project.moveAudioClip(trackId, clipId, std::llround(samples))) return false;
      return true;
@@ -902,6 +911,11 @@ std::optional<std::int64_t> TrackList::alignClipToBars(int trackId, int clipId, 
     if (!m_recordingTracks.empty() || !clip || !std::isfinite(bar) || bar < 1.0) return std::nullopt;
     if (barLine <= -(INT64_MAX / 4) || barLine >= INT64_MAX / 4) return std::nullopt;
     double shift = std::round(double(barLine) / bar) * bar - double(barLine);
+    if (tempo.hasChanges()) {                              // the nearest bar line in the map
+        const double nearest = std::max(0.0, std::round(tempo.barAt(tempo.beatAt(barLine))));
+        shift = tempo.exactSampleAt(tempo.beatAtBar(nearest)) - double(barLine);
+        if (double(clip->start) + shift < 0.0) shift = tempo.exactSampleAt(tempo.beatAtBar(nearest + 1.0)) - double(barLine);
+    }
     if (double(clip->start) + shift < 0.0) shift += bar;
     const std::int64_t by = std::llround(shift);
     if (!m_project.moveAudioClip(trackId, clipId, clip->start + by)) return std::nullopt;
@@ -1293,6 +1307,43 @@ bool TrackList::setTempo(double bpm, int numerator, int denominator)
     return true;
 }
 
+bool TrackList::setTempoChange(int bar, double bpm, int numerator, int denominator)
+{
+    if (bar < 1) return false;
+    auto changes = m_project.tempo().changes();
+    std::erase_if(changes, [bar](const TempoMap::Change& c) { return c.bar == bar; });
+    changes.push_back({bar, bpm, numerator, denominator});
+    TempoMap check = m_project.tempo();
+    if (!check.setChanges(changes)) return false;
+    m_project.tempo().setChanges(std::move(changes));
+    return true;
+}
+
+std::string TrackList::saveTempoChange(int fromBar, const TempoMap::Change& change)
+{
+    if (auto problem = TempoMap::problemWith(change); !problem.empty()) return problem;
+    auto changes = m_project.tempo().changes();
+    std::erase_if(changes, [&](const TempoMap::Change& c) { return c.bar == change.bar || (fromBar >= 0 && c.bar == fromBar); });
+    changes.push_back(change);
+    m_project.tempo().setChanges(std::move(changes));
+    return {};
+}
+
+TempoMap::Section TrackList::meterAtClip(int trackId, int clipId) const
+{
+    const auto& tempo = m_project.tempo();
+    const auto* clip = findClip(trackId, clipId);
+    return tempo.sectionAt(clip ? tempo.beatAt(clip->start) : 0.0);
+}
+
+bool TrackList::removeTempoChange(int bar)
+{
+    auto changes = m_project.tempo().changes();
+    if (std::erase_if(changes, [bar](const TempoMap::Change& c) { return c.bar == bar; }) == 0) return false;
+    m_project.tempo().setChanges(std::move(changes));
+    return true;
+}
+
 void TrackList::setSampleRate(double rate)
 {
     if (std::isfinite(rate) && rate >= 1000 && rate <= 768000) {
@@ -1494,15 +1545,14 @@ bool TrackList::attachMidiTake(int trackId, std::int64_t start, std::int64_t len
     const auto layout = takeLayout(double(start), double(length), shape);
     if (layout.passFrom.empty()) return true;
     const auto& tempo = m_project.tempo();
-    const double samplesPerBeat = 60.0 * tempo.sampleRate() / tempo.bpm();
     std::vector<ClipTake> takes;
     for (const double from : layout.passFrom) {
         ClipTake take{clip.poolId, false, 0.0, {}};
         for (const auto& n : notes) {
-            const double on = double(start) + n.startBeat * samplesPerBeat;
+            const double on = double(start) + tempo.samplesFor(double(start), n.startBeat);
             if (shape.loops() && (on < from || on >= from + layout.length)) continue;   // another pass
             auto moved = n;
-            moved.startBeat = (on - from) / samplesPerBeat;
+            moved.startBeat = tempo.beatsBetween(from, on);
             take.notes.push_back(moved);
         }
         takes.push_back(std::move(take));
@@ -1627,7 +1677,7 @@ AudioClip TrackList::clipPiece(const AudioClip& clip, std::int64_t from, std::in
         // Notes are origin-relative (like a split): keep those that start inside the piece;
         // ones before the clip's own start stay with the piece at its start.
         const double first = offsetBeats(piece);
-        const double last = first + double(piece.length) * m_project.tempo().bpm() / (60.0 * m_project.tempo().sampleRate());
+        const double last = first + m_project.tempo().beatsBetween(double(piece.start), double(piece.start + piece.length));
         const bool keepsStart = from == clip.start, keepsEnd = to == end;
         piece.notes.clear();
         for (const auto& n : clip.notes)

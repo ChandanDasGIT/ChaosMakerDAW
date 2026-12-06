@@ -26,9 +26,11 @@ struct SampleZone {
     float hold = 0.0f;                                    // seconds at full level after the attack
     std::shared_ptr<const VelocityCurve> velocityCurve;   // none: gain is (velocity / 127)^2
 
-    // A 2-pole low-pass on the sample (SFZ cutoff with fil_type lpf_2p); 0 Hz: no filter.
+    // A 2-pole filter on the sample (SFZ cutoff with fil_type lpf_2p, or hpf_2p when highPass);
+    // 0 Hz: no filter.
     float cutoffHz = 0.0f;
     float resonanceDb = 0.0f;                             // peak at the cutoff, 0 dB = Butterworth
+    bool highPass = false;
 
     // Voices of one key: with notePolyphony n, a new voice of this zone's group on the same
     // key fades the older ones past n (a piano string struck again). 0: no limit.

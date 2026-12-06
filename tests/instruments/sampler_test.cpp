@@ -923,6 +923,17 @@ TEST(sampler, voice_low_pass_keeps_lows_and_cuts_highs)
     c.start(resonant, 60, 127, rate);
     // At the cutoff this low-pass passes Q: 0.707 (Butterworth) times +6 dB = 1.41.
     CHECK(std::abs(peakAfter(c) - 1.414f) < 0.05f);
+
+    // The high-pass (SFZ hpf_2p): the other way round; at the cutoff Butterworth is -3 dB.
+    auto lowHp = plainZone(makeAudio({sine(30.0)})), highHp = plainZone(makeAudio({sine(4000.0)})), atHp = plainZone(makeAudio({sine(150.0)}));
+    for (auto* z : {&lowHp, &highHp, &atHp}) { z->cutoffHz = 150.0f; z->highPass = true; }
+    SamplerVoice d, e, f;
+    d.start(lowHp, 60, 127, rate);
+    e.start(highHp, 60, 127, rate);
+    f.start(atHp, 60, 127, rate);
+    CHECK(peakAfter(d) < 0.06f);                                       // 30 Hz is ~-28 dB down
+    CHECK(std::abs(peakAfter(e) - 1.0f) < 0.02f);                      // 4 kHz passes
+    CHECK(std::abs(peakAfter(f) - 0.707f) < 0.03f);
 }
 
 TEST(sampler, sampler_note_polyphony_fades_the_last_strike_of_the_key_in_its_off_time)

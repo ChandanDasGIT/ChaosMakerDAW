@@ -313,6 +313,22 @@ public:
     Q_INVOKABLE bool cutRange(double startBeat, double endBeat, bool ripple);
     Q_INVOKABLE bool deleteRange(double startBeat, double endBeat, bool ripple);
     Q_INVOKABLE void setTempo(double bpm, int numerator, int denominator);
+    // Tempo and meter changes (restMap G12): {bar (1-based, as shown), beat, bpm, numerator,
+    // denominator} each, in bar order. A change on a bar that has one replaces it.
+    Q_PROPERTY(QVariantList tempoChanges READ tempoChanges NOTIFY tempoChangesChanged)
+    QVariantList tempoChanges() const;
+    Q_INVOKABLE bool setTempoChange(int bar, double bpm, int numerator, int denominator);
+    Q_INVOKABLE bool removeTempoChange(int bar);
+    // The bar (1-based) a change made at `beat` starts on, and {bar, bpm, numerator, denominator,
+    // exists} for editing the change on a bar (what holds there when it has none).
+    Q_INVOKABLE int tempoChangeBarAt(double beat) const;
+    Q_INVOKABLE QVariantMap tempoChangeOn(int bar) const;
+    // Saves the dialog's change; fromBar is the edited change's bar (-1 for a new one). "" when
+    // saved, otherwise why not.
+    Q_INVOKABLE QString saveTempoChange(int fromBar, int bar, double bpm, int numerator, int denominator);
+    // {firstBar (1-based), minBpm, maxBpm, maxNumerator, maxDenominator}, for the fields.
+    Q_PROPERTY(QVariantMap tempoChangeLimits READ tempoChangeLimits CONSTANT)
+    QVariantMap tempoChangeLimits() const;
 
     // Volume envelope (restMap G6), in project beats. Points, moves and bypass are undoable (one
     // drag = one undo step with continueEdit); shown and over clips are view state.
@@ -376,6 +392,7 @@ signals:
     void eqPresetErrorChanged();
     void countChanged();
     void contentEndBeatsChanged();
+    void tempoChangesChanged();
     void clipsChanged();
     void cleanMonitorChanged(bool enabled);
     void cleanMonitorInputChanged();
@@ -388,6 +405,7 @@ signals:
     void masterChanged();
 
 private:
+    void tempoEdited();
     void notifyContentEdit();   // clips and envelopes on any track (G15)
     void notifyClipEdit(int trackId);
     // Clip gain only: refresh the track's clip data, engine and history, but not the clip list,

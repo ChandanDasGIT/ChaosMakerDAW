@@ -248,11 +248,16 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildPlaybackSnapshot(
             // the transport stops (AudioEngine::endPlayback).
             snapshot->playbackEnd = std::max(snapshot->playbackEnd, clip.start + clip.length);
 
+            const std::int64_t origin = clip.start - clip.sourceOffset;
+            // Notes follow the beats from the clip's origin (with tempo changes a beat is not
+            // the same length everywhere).
+            const double originBeat = context.tempo.beatAt(origin);
+            const bool changes = context.tempo.hasChanges();
             const auto beatsToSamples = [&](double beats) -> std::int64_t {
                 if (context.tempo.bpm() <= 0.0 || context.tempo.sampleRate() <= 0.0) return 0;
+                if (changes) return context.tempo.sampleAt(originBeat + beats) - origin;
                 return context.tempo.sampleAt(beats);
             };
-            const std::int64_t origin = clip.start - clip.sourceOffset;
             const std::int64_t clipEnd = clip.start + clip.length;
 
             for (const auto& n : clip.notes) {

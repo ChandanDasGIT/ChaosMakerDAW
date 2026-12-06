@@ -420,10 +420,10 @@ int ChordsWrap::convertClipToPianoTrack(int clipId)
     const auto& tracks = m_trackModel->domain();
     const auto* clip = tracks.findClip(m_trackId, clipId);
     if (!clip || !tracks.isPatternClip(*clip)) { fail(QStringLiteral("Select a Chords clip on this track first.")); return -1; }
-    const auto& tempo = m_trackModel->project().tempo();
     const double start = tracks.clipStartBeat(m_trackId, clipId), length = tracks.clipLengthBeats(m_trackId, clipId);
+    const auto section = tracks.meterAtClip(m_trackId, clipId);
     const auto notes = chords::renderClip(m_s, tracks.clipNotes(m_trackId, clipId), start, length,
-                                          tempo.bpm(), tempo.numerator(), tempo.denominator());
+                                          section.bpm, section.numerator, section.denominator);
     if (notes.empty()) { fail(QStringLiteral("The clip plays no chords (no strip presses in it).")); return -1; }
     const auto pianoSettings = *m_trackModel->piano(m_trackId);
     const int piano = m_trackModel->addInstrumentTrackOfType(QStringLiteral("Piano"));

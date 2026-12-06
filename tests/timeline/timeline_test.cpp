@@ -120,3 +120,43 @@ TEST(timeline, the_playhead_and_the_time_selection_snap_only_with_their_magnets_
     // Clips keep snapping whatever the magnets say.
     CHECK(editor.snap(2.37) == 2.0);
 }
+
+TEST(timeline, the_grid_follows_meter_changes_after_their_bar)
+{
+    TrackList tracks; tracks.addAudioTrack();
+    CHECK(tracks.setTempoChange(2, 120.0, 3, 4));                 // bars 0-1: 4 beats, then 3
+    CHECK(!tracks.setTempoChange(0, 120.0, 3, 4) && !tracks.setTempoChange(3, 120.0, 3, 5));
+    Timeline editor; editor.setTracks(&tracks); editor.setMeter(4, 4);
+    editor.setSnapMode(0);                                         // bars
+    CHECK(editor.snap(9.2) == 8.0 && editor.snap(9.6) == 11.0 && editor.snap(12.4, "floor") == 11.0);
+    CHECK(editor.snapStepAt(1.0) == 4.0 && editor.snapStepAt(9.0) == 3.0);
+    CHECK(editor.isBarLine(8.0) && editor.isBarLine(11.0) && editor.isBarLine(14.0) && !editor.isBarLine(12.0));
+    editor.setSnapMode(1);                                         // beats
+    CHECK(editor.snap(8.4) == 8.0 && editor.snap(8.6) == 9.0);
+    CHECK(tracks.removeTempoChange(2) && !tracks.removeTempoChange(2));
+    CHECK(editor.isBarLine(12.0) && !editor.isBarLine(11.0));
+}
+
+TEST(timeline, a_saved_change_moves_replaces_or_says_why_not_and_clips_take_the_meter_where_they_start)
+{
+    TrackList tracks; const int track = tracks.addAudioTrack();
+    CHECK(tracks.saveTempoChange(-1, {2, 90.0, 3, 4}).empty());
+    CHECK(tracks.saveTempoChange(2, {4, 100.0, 7, 8}).empty());               // moved to bar 4
+    CHECK(tracks.project().tempo().changes().size() == 1 && tracks.project().tempo().changes()[0].bar == 4);
+    CHECK(tracks.saveTempoChange(-1, {4, 70.0, 4, 4}).empty());               // replaces the one there
+    CHECK(tracks.project().tempo().changes().size() == 1 && tracks.project().tempo().changes()[0].bpm == 70.0);
+    CHECK(tracks.saveTempoChange(4, {0, 70.0, 4, 4}) == "A change starts on bar 2 or later.");
+    CHECK(tracks.project().tempo().changes()[0].bar == 4);                    // nothing changed
+    CHECK(tracks.saveTempoChange(-1, {5, 70.0, 3, 4}).empty());
+    const int early = tracks.addClipAtBeat(track, 1, 2), late = tracks.addClipAtBeat(track, 21, 2);   // bar 5 is beat 20
+    CHECK(tracks.meterAtClip(track, early).numerator == 4 && tracks.meterAtClip(track, late).numerator == 3);
+}
+
+TEST(timeline, the_scroll_area_ends_one_bar_past_the_last_clips_bar_in_either_grid)
+{
+    TrackList tracks; const int track = tracks.addAudioTrack(); tracks.addClipAtBeat(track, 2, 4);   // ends at beat 6
+    Timeline editor; editor.setTracks(&tracks); editor.setMeter(4, 4);
+    CHECK(editor.scrollEndBeat() == 12.0 && editor.beatAtBar(2) == 8.0);       // bar 1 ends at 8, one more
+    CHECK(tracks.setTempoChange(1, 120.0, 3, 4));
+    CHECK(editor.beatAtBar(2) == 7.0 && editor.scrollEndBeat() == 10.0);      // 4 + 3, then 3 more
+}

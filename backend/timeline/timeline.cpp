@@ -22,8 +22,63 @@ double Timeline::snapStep() const
     if (m_snapMode == 6) return 0;
     return m_snapMode == 0 ? beatsPerBar() : beatUnit() / std::pow(2.0, m_snapMode - 1);
 }
+const TempoMap* Timeline::changingTempo() const
+{
+    return m_tracks && m_tracks->project().tempo().hasChanges() ? &m_tracks->project().tempo() : nullptr;
+}
+double Timeline::snapStepAt(double beat) const
+{
+    const auto* tempo = changingTempo();
+    if (!tempo) return snapStep();
+    if (m_snapMode == 6) return 0;
+    const auto& section = tempo->sectionAt(beat);
+    return m_snapMode == 0 ? section.beatsPerBar() : section.beatUnit() / std::pow(2.0, m_snapMode - 1);
+}
+std::vector<Timeline::GridLine> Timeline::gridLines(double fromBeat, double toBeat, double pixelsPerBeat, std::size_t limit) const
+{
+    std::vector<GridLine> lines;
+    const auto* tempo = changingTempo();
+    if (!tempo || !std::isfinite(fromBeat) || !std::isfinite(toBeat) || !(pixelsPerBeat > 0) || toBeat <= fromBeat) return lines;
+    fromBeat = std::max(0.0, fromBeat);
+    const auto& sections = tempo->sections();
+    for (std::size_t i = 0; i < sections.size() && lines.size() < limit; ++i) {
+        const auto& s = sections[i];
+        const double end = i + 1 < sections.size() ? sections[i + 1].beat : INFINITY;
+        if (end <= fromBeat || s.beat >= toBeat) continue;
+        const double barBeats = s.beatsPerBar();
+        MusicalGrid grid;
+        grid.setMeter(barBeats, s.beatUnit());
+        grid.setStep(snapStepAt(s.beat));
+        const double spacing = grid.lineSpacing(pixelsPerBeat, true, 8.0);
+        const int perBar = std::max(1, grid.linesPerBar(spacing));
+        const int labelEvery = MusicalGrid::lineStride(barBeats * pixelsPerBeat, 48.0);
+        const int firstBar = s.bar + std::max(0, int(std::floor((fromBeat - s.beat) / barBeats)));
+        for (int bar = firstBar; lines.size() < limit; ++bar) {
+            const double start = s.beat + double(bar - s.bar) * barBeats;
+            if (start >= end || start > toBeat) break;
+            lines.push_back({start, true, bar, (bar - s.bar) % labelEvery == 0});
+            for (int k = 1; k < perBar && lines.size() < limit; ++k) {
+                const double at = start + MusicalGrid::lineOffsetInBar(k, perBar, spacing);
+                if (at >= std::min(end, start + barBeats) - 1e-9 || at > toBeat) break;
+                if (at >= fromBeat) lines.push_back({at, false, bar, false});
+            }
+        }
+    }
+    return lines;
+}
 double Timeline::snap(double beat, std::string_view direction) const
 {
+    if (const auto* tempo = changingTempo(); tempo && std::isfinite(beat)) {
+        // The grid of the section the beat is in, from its first bar line.
+        const auto& section = tempo->sectionAt(beat);
+        MusicalGrid grid;
+        grid.setMeter(section.beatsPerBar(), section.beatUnit());
+        grid.setStep(snapStepAt(beat));
+        const auto rounding = direction == "floor" ? MusicalGrid::Rounding::Floor
+            : direction == "ceil" ? MusicalGrid::Rounding::Ceil : MusicalGrid::Rounding::Nearest;
+        if (beat < section.beat) return beat;
+        return section.beat + grid.snap(beat - section.beat, rounding);
+    }
     // Shared grid maths (MusicalGrid). Timeline steps always divide the bar, so the per-bar
     // grid gives the same positions as a plain grid from beat 0.
     MusicalGrid grid;
@@ -33,7 +88,16 @@ double Timeline::snap(double beat, std::string_view direction) const
         : direction == "ceil" ? MusicalGrid::Rounding::Ceil : MusicalGrid::Rounding::Nearest;
     return grid.snap(beat, rounding);
 }
-double Timeline::contentEndBars() const { return m_tracks ? m_tracks->project().contentEndBeats() / beatsPerBar() : 0; }
+double Timeline::contentEndBars() const
+{
+    if (const auto* tempo = changingTempo()) return tempo->barAt(m_tracks->project().contentEndBeats());
+    return m_tracks ? m_tracks->project().contentEndBeats() / beatsPerBar() : 0;
+}
+double Timeline::beatAtBar(double bar) const
+{
+    return changingTempo() ? changingTempo()->beatAtBar(bar) : bar * beatsPerBar();
+}
+double Timeline::scrollEndBeat() const { return beatAtBar(std::ceil(contentEndBars()) + 1); }
 double Timeline::clipEndBeat(int id, int clipId) const
 {
     const auto* clip = m_tracks ? m_tracks->findClip(id, clipId) : nullptr;
@@ -41,6 +105,10 @@ double Timeline::clipEndBeat(int id, int clipId) const
 }
 bool Timeline::isBarLine(double beat) const
 {
+    if (const auto* tempo = changingTempo()) {
+        const double bar = tempo->barAt(beat);
+        return std::abs(bar - std::round(bar)) * tempo->beatsPerBarAt(beat) < 1e-7;
+    }
     return isBarLine(beat, beatsPerBar());
 }
 bool Timeline::isBarLine(double beat, double beatsPerBar)
@@ -60,8 +128,9 @@ std::optional<Timeline::CreationRequest> Timeline::createClip(double beat, int l
     if (!m_tracks || m_busy || m_loading || m_recording || m_tracks->editsLocked() || !std::isfinite(beat)) return std::nullopt;
     const int id = m_tracks->trackIdAt(lane);
     const double start = snap(beat, "floor");
-    if (id < 0 || hasOverlap(id, start, beatsPerBar())) return std::nullopt;
-    return CreationRequest{id, start, beatsPerBar()};
+    const double length = changingTempo() ? changingTempo()->beatsPerBarAt(start) : beatsPerBar();
+    if (id < 0 || hasOverlap(id, start, length)) return std::nullopt;
+    return CreationRequest{id, start, length};
 }
 bool Timeline::canSplit(int id, int clipId, double beat) const
 {

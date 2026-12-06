@@ -72,6 +72,7 @@ TrackListModelWrap::TrackListModelWrap(QObject* parent)
     , m_notifiedClipId(m_state.selectedClipId())
 {
     connect(this, &QAbstractItemModel::dataChanged, this, &TrackListModelWrap::projectChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::tempoChangesChanged);   // a project opened
     connect(this, &TrackListModelWrap::countChanged, this, &TrackListModelWrap::projectChanged);
     connect(this, &TrackListModelWrap::clipsChanged, this, &TrackListModelWrap::projectChanged);
     connect(this, &TrackListModelWrap::clipsChanged, this, &TrackListModelWrap::historyChanged);
@@ -1322,6 +1323,65 @@ void TrackListModelWrap::setTempo(double bpm, int numerator, int denominator)
         // Envelope points stay in samples, so their beats follow the tempo (restMap G6).
         if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole});
     }
+}
+
+QVariantList TrackListModelWrap::tempoChanges() const
+{
+    QVariantList list;
+    const auto& tempo = m_state.project().tempo();
+    for (const auto& c : tempo.changes())
+        list.push_back(QVariantMap{{"bar", c.bar + 1}, {"beat", tempo.beatAtBar(c.bar)}, {"bpm", c.bpm},
+                                   {"numerator", c.numerator}, {"denominator", c.denominator}});
+    return list;
+}
+
+int TrackListModelWrap::tempoChangeBarAt(double beat) const
+{
+    return m_state.project().tempo().changeBarAt(beat) + 1;
+}
+
+QVariantMap TrackListModelWrap::tempoChangeOn(int bar) const
+{
+    const auto& tempo = m_state.project().tempo();
+    const auto c = tempo.changeOn(bar - 1);
+    return {{"bar", bar}, {"bpm", c.bpm}, {"numerator", c.numerator}, {"denominator", c.denominator},
+            {"exists", tempo.hasChangeOn(bar - 1)}};
+}
+
+QString TrackListModelWrap::saveTempoChange(int fromBar, int bar, double bpm, int numerator, int denominator)
+{
+    const auto problem = m_state.saveTempoChange(fromBar > 0 ? fromBar - 1 : -1, {bar - 1, bpm, numerator, denominator});
+    if (problem.empty()) tempoEdited();
+    return QString::fromStdString(problem);
+}
+
+QVariantMap TrackListModelWrap::tempoChangeLimits() const
+{
+    return {{"firstBar", TempoMap::FirstChangeBar + 1}, {"minBpm", TempoMap::MinBpm}, {"maxBpm", TempoMap::MaxBpm},
+            {"maxNumerator", TempoMap::MaxNumerator}, {"maxDenominator", TempoMap::MaxDenominator}};
+}
+
+bool TrackListModelWrap::setTempoChange(int bar, double bpm, int numerator, int denominator)
+{
+    if (!m_state.setTempoChange(bar - 1, bpm, numerator, denominator)) return false;
+    tempoEdited();
+    return true;
+}
+
+bool TrackListModelWrap::removeTempoChange(int bar)
+{
+    if (!m_state.removeTempoChange(bar - 1)) return false;
+    tempoEdited();
+    return true;
+}
+
+// Clips stay in time, so their beats move; pattern notes follow the beats.
+void TrackListModelWrap::tempoEdited()
+{
+    emit tempoChangesChanged();
+    emit contentEndBeatsChanged(); emit clipsChanged();
+    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole});
+    emit projectChanged();
 }
 
 void TrackListModelWrap::setEqPresetError(const QString& error) {

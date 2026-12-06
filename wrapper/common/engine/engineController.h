@@ -129,6 +129,9 @@ public:
     double positionSeconds() const;
     double recordingStartBeats() const { return m_recordingController.recordStartBeat(); }
     int recordingTrackId() const { return m_recordingController.primaryRecordingTrackId(); }
+    TempoMap::Section countInSection() const;
+    TempoMap transportTempo(double rate) const;
+    double engineRate() const;
     int numerator() const { return m_numerator; }
     int denominator() const { return m_denominator; }
     bool repeating() const { return m_repeating; }

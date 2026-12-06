@@ -290,8 +290,10 @@ ampeg_dynamic=1 ampeg_release=0.6 ampeg_releasecc64=15 ampeg_release_curvecc64=1
     const auto r = loadSfz(path, live);
     CHECK(r.report.problems.empty());
     CHECK(r.zones.size() == 5);
-    CHECK(r.report.unusedOpcodes.size() == 1 && r.report.unusedOpcodes.at("fil_type=hpf_2p") == 1);
+    CHECK(r.report.unusedOpcodes.empty());
     if (r.zones.size() != 5) return;
+    CHECK(r.zones[3].cutoffHz == 500.0f && r.zones[3].highPass);       // hpf_2p is played
+    CHECK(!r.zones[0].highPass);
     const auto& soft = r.zones[0];
     CHECK_NEAR(soft.hold, 8.0 - 6.0 * 60.0 / 127.0, 1e-4);          // keyed by cc133
     CHECK(soft.cutoffHz == 1000.0f && soft.resonanceDb == 3.0f);
@@ -305,7 +307,6 @@ ampeg_dynamic=1 ampeg_release=0.6 ampeg_releasecc64=15 ampeg_release_curvecc64=1
     CHECK(r.zones[1].velocityCurve && (*r.zones[1].velocityCurve)[1] == 1.0f && (*r.zones[1].velocityCurve)[127] == 1.0f);
     const float half = (*r.zones[2].velocityCurve)[64];              // 1 - 0.5 * (1 - (64/127)^2)
     CHECK_NEAR(half, 1.0 - 0.5 * (1.0 - (64.0 / 127.0) * (64.0 / 127.0)), 1e-5);
-    CHECK(r.zones[3].cutoffHz == 0.0f);                              // high-pass: not played yet
     CHECK(r.zones[4].liveCc == 64 && r.zones[4].liveLo == 65 && r.zones[4].liveHi == 127);
     CHECK(r.zones[0].liveCc == -1);
 

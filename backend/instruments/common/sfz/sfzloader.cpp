@@ -367,9 +367,10 @@ public:
         velTrack = std::clamp(velTrack, 0.0, 100.0);
         if (!velocityPoints.empty() || velTrack != 100.0) z.velocityCurve = velocityCurve(velocityPoints, velTrack);
         if (cutoff > 0.0) {
-            if (filterType.empty() || filterType == "lpf_2p") {
+            if (filterType.empty() || filterType == "lpf_2p" || filterType == "hpf_2p") {
                 z.cutoffHz = float(cutoff);
                 z.resonanceDb = float(resonance);
+                z.highPass = filterType == "hpf_2p";
             } else {
                 ++m_out.report.unusedOpcodes["fil_type=" + filterType];   // not played: no filter
             }
