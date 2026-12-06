@@ -73,7 +73,8 @@ std::vector<Pick> findPicks(const Layout& l, const std::string& folder)
 }
 
 std::vector<SampleZone> buildZones(const std::vector<Pick>& picks, const Settings& in,
-                                   const std::map<std::string, std::shared_ptr<const AudioData>>& audio)
+                                   const std::map<std::string, std::shared_ptr<const AudioData>>& audio,
+                                   bool stringGroups)
 {
     const Settings settings = sanitize(in);
     const double cutoff = brightnessCutoff(settings.brightness);
@@ -94,7 +95,7 @@ std::vector<SampleZone> buildZones(const std::vector<Pick>& picks, const Setting
         zone.loKey = zone.hiKey = zone.rootKey = pick.key;
         zone.loVelocity = pick.loVelocity;
         zone.hiVelocity = pick.hiVelocity;
-        zone.group = zone.offBy = pick.string + 1;          // one note at a time on each string
+        if (stringGroups) zone.group = zone.offBy = pick.string + 1;   // one note at a time on each string
         zone.release = release;
         zone.offSeconds = 0.03f;
         zone.velocityCurve = curve;
@@ -128,7 +129,7 @@ std::shared_ptr<Library> Library::shared(const Layout& layout)
     return library;
 }
 
-void Library::request(std::weak_ptr<Sampler> target, const Settings& settings)
+void Library::request(std::weak_ptr<Sampler> target, const Settings& settings, bool stringGroups)
 {
     {
         std::lock_guard lock(m_mutex);
@@ -136,7 +137,7 @@ void Library::request(std::weak_ptr<Sampler> target, const Settings& settings)
             return !job.target.owner_before(target) && !target.owner_before(job.target);
         };
         std::erase_if(m_jobs, same);
-        m_jobs.push_back({std::move(target), settings});
+        m_jobs.push_back({std::move(target), settings, stringGroups});
     }
     m_wake.notify_all();
 }
@@ -203,7 +204,7 @@ void Library::run()
             m_busy = true;
         }
         if ((m_loaded || load()) && !job.target.expired()) {
-            auto zones = buildZones(m_picks, job.settings, m_audio);
+            auto zones = buildZones(m_picks, job.settings, m_audio, job.stringGroups);
             if (auto sampler = job.target.lock()) {
                 sampler->stageZones(std::move(zones));
                 sampler->collectRetired();

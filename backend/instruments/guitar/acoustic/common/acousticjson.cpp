@@ -22,7 +22,8 @@ bool number(const json& object, const char* key, double min, double max, double&
 
 json toJson(const acousticguitar::Settings& s)
 {
-    return {{"volume", s.volumeDb}, {"brightness", s.brightness}, {"release", s.release}, {"dynamics", s.dynamics}};
+    return {{"volume", s.volumeDb}, {"brightness", s.brightness}, {"release", s.release}, {"dynamics", s.dynamics},
+            {"bendRange", s.bendSemitones}};
 }
 
 bool fromJson(const json& j, acousticguitar::Settings& settings, std::string& error)
@@ -34,6 +35,12 @@ bool fromJson(const json& j, acousticguitar::Settings& settings, std::string& er
         || !number(j, "brightness", 0.0, 1.0, r.brightness) || !number(j, "release", 0.0, 1.0, r.release)
         || !number(j, "dynamics", 0.0, 1.0, r.dynamics))
         return false;
+    if (j.contains("bendRange")) {                         // older files: the default
+        if (!j["bendRange"].is_number_integer()) return false;
+        const int range = j["bendRange"].get<int>();
+        if (range < 0 || range > acousticguitar::MaxBendSemitones) return false;
+        r.bendSemitones = range;
+    }
     settings = r;
     error.clear();
     return true;

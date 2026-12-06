@@ -22,13 +22,14 @@ Settings sanitize(const Settings& in) noexcept
     s.brightness = clampOr(s.brightness, 0.0, 1.0, d.brightness);
     s.release = clampOr(s.release, 0.0, 1.0, d.release);
     s.dynamics = clampOr(s.dynamics, 0.0, 1.0, d.dynamics);
+    s.bendSemitones = std::clamp(s.bendSemitones, 0, MaxBendSemitones);
     return s;
 }
 
 bool operator==(const Settings& a, const Settings& b) noexcept
 {
     return a.volumeDb == b.volumeDb && a.brightness == b.brightness && a.release == b.release
-        && a.dynamics == b.dynamics;
+        && a.dynamics == b.dynamics && a.bendSemitones == b.bendSemitones;
 }
 
 double releaseSeconds(double release) noexcept

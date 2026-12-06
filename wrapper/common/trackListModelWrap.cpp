@@ -751,7 +751,14 @@ bool TrackListModelWrap::setChords(int trackId, const chords::Settings& settings
     if (!chords(trackId)) return false;
     const auto before = *chords(trackId);
     const auto change = m_state.setChords(trackId, settings);
-    if (change.accepted && !(before == *chords(trackId))) emit chordsChanged(trackId);
+    if (change.accepted && !(before == *chords(trackId))) {
+        emit chordsChanged(trackId);
+        if (before.instrument != chords(trackId)->instrument) {
+            // Its instrument page is another one now, and the guitar page edits another guitar.
+            notifyTrackChanged(trackId, EffectsRole, {true, true});
+            emit acousticGuitarChanged(trackId);
+        }
+    }
     return change.accepted;
 }
 
@@ -812,7 +819,15 @@ bool TrackListModelWrap::setBass(int trackId, const bass::Settings& settings)
 const acousticguitar::Settings* TrackListModelWrap::acousticGuitar(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && (track->type == "Acoustic Guitar" || track->type == "Nylon Guitar") ? &track->acousticGuitar : nullptr;
+    return track ? track->playedGuitar() : nullptr;
+}
+
+QString TrackListModelWrap::guitarPageType(int trackId) const
+{
+    const auto* track = m_project.findTrack(trackId);
+    if (!track || !track->playedGuitar()) return {};
+    if (track->type != "Chords") return QString::fromStdString(track->type);
+    return track->chords.instrument == chords::InstrumentNylon ? QStringLiteral("Nylon Guitar") : QStringLiteral("Acoustic Guitar");
 }
 
 bool TrackListModelWrap::setAcousticGuitar(int trackId, const acousticguitar::Settings& settings)
@@ -821,6 +836,21 @@ bool TrackListModelWrap::setAcousticGuitar(int trackId, const acousticguitar::Se
     const auto before = *acousticGuitar(trackId);
     const auto change = m_state.setAcousticGuitar(trackId, settings);
     if (change.accepted && !(before == *acousticGuitar(trackId))) emit acousticGuitarChanged(trackId);
+    return change.accepted;
+}
+
+const strings::Settings* TrackListModelWrap::strings(int trackId) const
+{
+    const auto* track = m_project.findTrack(trackId);
+    return track && track->type == "Strings" ? &track->strings : nullptr;
+}
+
+bool TrackListModelWrap::setStrings(int trackId, const strings::Settings& settings)
+{
+    if (!strings(trackId)) return false;
+    const auto before = *strings(trackId);
+    const auto change = m_state.setStrings(trackId, settings);
+    if (change.accepted && !(before == *strings(trackId))) emit stringsChanged(trackId);
     return change.accepted;
 }
 

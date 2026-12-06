@@ -10,6 +10,7 @@
 #include "instruments/guitar/acoustic/common/acousticguitar.h"
 #include "instruments/guitar/acoustic/nylon/nylonguitar.h"
 #include "instruments/guitar/acoustic/steel/steelguitar.h"
+#include "instruments/strings/strings.h"
 #include "common/dsp/panlaw.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxfactory.h"
 
@@ -116,10 +117,15 @@ void SnapshotBuilder::syncTrackEq(const Project& project, const MutableEffectRes
             static_cast<BassGuitar&>(*fx->instrument).setSettings(track->bass);
         if (fx->instrument && (fx->instrument->typeId() == steelguitar::TypeId || fx->instrument->typeId() == nylonguitar::TypeId))
             static_cast<AcousticGuitar&>(*fx->instrument).setSettings(track->acousticGuitar);
+        if (fx->instrument && fx->instrument->typeId() == Strings::TypeId)
+            static_cast<Strings&>(*fx->instrument).setSettings(track->strings);
         if (fx->instrument && fx->instrument->typeId() == "chords") {
             auto& chordsTrack = static_cast<ChordsInstrument&>(*fx->instrument);
             chordsTrack.piano().setSettings(track->piano);
+            chordsTrack.setGuitarSettings(chords::InstrumentSteel, track->chordsGuitars[0]);
+            chordsTrack.setGuitarSettings(chords::InstrumentNylon, track->chordsGuitars[1]);
             chords::applyTo(chordsTrack.player(), track->chords);
+            chordsTrack.setInstrument(track->chords.instrument);   // loads a guitar the first time
         }
     }
 }

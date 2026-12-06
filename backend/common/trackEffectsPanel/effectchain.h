@@ -43,6 +43,8 @@ inline constexpr std::string_view BassGuitar = "bassguitar";
 // The sampled acoustic guitars' controls (tone, release, dynamics), one page each.
 inline constexpr std::string_view SteelGuitar = "steelguitar";
 inline constexpr std::string_view NylonGuitar = "nylonguitar";
+// The Strings' controls (sections, articulation, tone), a page like the guitars'.
+inline constexpr std::string_view Strings = "strings";
 // The mixing plugins (restMap G7) use their mixfx type names: "compressor", ...
 
 // Every effect type, in the order an "Add FX" picker lists them.

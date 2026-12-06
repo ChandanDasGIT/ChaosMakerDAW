@@ -154,6 +154,17 @@ Item {
                     valueText: (value > 0 ? "+" : "") + value.toFixed(1) + " dB"
                     onMoved: v => root.bridge.volume = v
                 }
+                ValueSlider {
+                    objectName: root.namePrefix + "BendRange"
+                    label: "Bend range"
+                    from: 0
+                    to: root.bridge.maxBendRange
+                    stepSize: 1
+                    value: root.bridge.bendRange
+                    valueText: value < 0.5 ? "Off" : "\u00b1" + Math.round(value) + (Math.round(value) === 1 ? " semitone" : " semitones")
+                    tooltip: "How far the pitch wheel bends the notes either way; Off ignores the wheel"
+                    onMoved: v => root.bridge.bendRange = Math.round(v)
+                }
             }
         }
     }

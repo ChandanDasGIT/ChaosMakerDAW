@@ -16,7 +16,7 @@ TEST(instrumentcatalog, existing_track_type_ids_names_and_choice_order_are_prese
     std::set<std::string_view> ids;
     for (std::size_t i = 0; i < entries.size() && i < expected.size(); ++i) {
         CHECK(entries[i].id == expected[i]);
-        CHECK(entries[i].name == expected[i]);
+        CHECK(entries[i].name == (expected[i] == "Chords" ? "Chords AutoPlay" : expected[i]));   // its id stays
         CHECK(instrumentcatalog::find(expected[i]) == &entries[i]);
         CHECK(ids.insert(entries[i].id).second);
     }
@@ -62,7 +62,7 @@ TEST(instrumentcatalog, instruments_with_controls_name_their_fx_page)
     CHECK(instrumentcatalog::find("Bass Guitar")->page == "bassguitar");
     CHECK(!instrumentcatalog::find("Bass Guitar")->ownKind && instrumentcatalog::find("Bass Guitar")->group == "Guitar");
     CHECK(instrumentcatalog::find("Piano")->page == "piano");
-    CHECK(instrumentcatalog::find("Strings")->page.empty());
+    CHECK(instrumentcatalog::find("Strings")->page == "strings");
     // The Chords track: its strips, then the grand piano it plays through; listed on its own.
     const auto* chordsTrack = instrumentcatalog::find("Chords");
     CHECK(chordsTrack && chordsTrack->page == "chords" && chordsTrack->extraPage == "piano" && chordsTrack->ownKind);

@@ -1062,3 +1062,53 @@ TEST(sampler, process_reads_controllers_from_midi)
     CHECK(sampler.controller(64) == 100);
     CHECK(voiceOn(sampler, 60) && voiceOn(sampler, 60)->pedalHeld());
 }
+
+TEST(sampler, the_pitch_wheel_bends_every_voice_within_the_bend_range)
+{
+    Sampler sampler;
+    sampler.setPolyphony(8);
+    sampler.setZones({keyZone(60), keyZone(64)});
+    sampler.prepare(rate, 256);
+    std::vector<float> l(256), r(256);
+    float* ch[2] = {l.data(), r.data()};
+    const auto run = [&](std::vector<MidiEvent> events) {
+        MidiBuffer midi;
+        for (const auto& e : events) midi.add(e);
+        ProcessContext context;
+        context.audio = {ch, 2, 256};
+        context.midi = &midi;
+        context.sampleRate = rate;
+        sampler.process(context);
+    };
+    // How far a voice moves through its sample in one block.
+    const auto step = [&](int key) {
+        const double before = voiceOn(sampler, key)->position();
+        run({});
+        return voiceOn(sampler, key)->position() - before;
+    };
+    run({{0, 0x90, 60, 100}, {0, 0x90, 64, 100}});
+    const double plain = step(60), plain64 = step(64);
+    CHECK(plain > 0.0 && plain64 > plain);
+
+    // Off by default: the wheel is ignored.
+    run({{0, 0xE0, 0x7F, 0x7F}});
+    CHECK_NEAR(step(60), plain, 1e-6);
+    CHECK(sampler.bend() > 0.99f);
+
+    // Two semitones: the wheel at the top raises both notes a whole tone, at the bottom lowers them.
+    sampler.setBendRange(2.0f);
+    CHECK_NEAR(step(60) / plain, std::exp2(2.0 / 12.0), 1e-3);
+    CHECK_NEAR(step(64) / plain64, std::exp2(2.0 / 12.0), 1e-3);
+    run({{0, 0xE0, 0x00, 0x00}});
+    CHECK_NEAR(step(60) / plain, std::exp2(-2.0 / 12.0), 1e-6);
+    // Centre (8192) is no bend; a wider range bends further.
+    run({{0, 0xE0, 0x00, 0x40}});
+    CHECK(sampler.bend() == 0.0f);
+    CHECK_NEAR(step(60), plain, 1e-6);
+    sampler.setBendRange(12.0f);
+    run({{0, 0xE0, 0x00, 0x60}});                                     // halfway up
+    CHECK_NEAR(step(60) / plain, std::exp2(6.0 / 12.0), 1e-6);
+    // A reset centres the wheel.
+    sampler.reset();
+    CHECK(sampler.bend() == 0.0f);
+}

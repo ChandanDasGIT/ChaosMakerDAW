@@ -42,6 +42,8 @@ public:
     // The acoustic guitars' pages, on Acoustic Guitar (steel) and Nylon Guitar tracks.
     bool supportsSteelGuitar() const;
     bool supportsNylonGuitar() const;
+    // The Strings' page, on Strings tracks.
+    bool supportsStrings() const;
 
     const std::string& selectedEffect() const { return m_selectedEffect; }
     void setSelectedEffect(std::string_view key);

@@ -1,6 +1,7 @@
 #include "instruments/common/sampler/sampler.h"
 
 #include <algorithm>
+#include <cmath>
 
 Sampler::Sampler()
 {
@@ -100,6 +101,7 @@ void Sampler::reset() noexcept
     m_velocity.fill(0);
     m_held.fill(false);
     m_cc.fill(0);
+    m_bend = 0.0f;
 }
 
 void Sampler::allSoundOff() noexcept
@@ -192,11 +194,18 @@ void Sampler::startZones(int key, int velocity, std::span<const int> zones) noex
     }
 }
 
+void Sampler::fadeReleased(float seconds) noexcept
+{
+    for (auto& voice : m_voices)
+        if (voice.active() && voice.releasing() && !voice.fading()) voice.fadeOut(seconds);
+}
+
 void Sampler::noteOn(int key, int velocity) noexcept
 {
     if (key < 0 || key > 127) return;
     if (velocity <= 0) { noteOff(key); return; }
     velocity = std::min(velocity, 127);
+    if (m_noteOnFade > 0.0f) fadeReleased(m_noteOnFade);
 
     std::array<int, maxZonesPerNote> found{};
     const int count = m_active->find(key, velocity, ZoneMap::Trigger::Attack, m_presses[std::size_t(key)], found);
@@ -261,7 +270,9 @@ void Sampler::controlChange(int controller, int value) noexcept
 
 void Sampler::render(float* left, float* right, int frames) noexcept
 {
-    for (auto& voice : m_voices) voice.render(left, right, frames);
+    const float range = m_bendRange.load(std::memory_order_relaxed);
+    const double pitch = range > 0.0f && m_bend != 0.0f ? std::exp2(double(m_bend * range) / 12.0) : 1.0;
+    for (auto& voice : m_voices) voice.render(left, right, frames, pitch);
 }
 
 void Sampler::handle(const MidiEvent& event) noexcept
@@ -269,6 +280,7 @@ void Sampler::handle(const MidiEvent& event) noexcept
     const int type = event.status & 0xF0;
     if (type == 0x90) noteOn(event.data1, event.data2);   // velocity 0 is a note-off there
     else if (type == 0x80) noteOff(event.data1);
+    else if (type == 0xE0) m_bend = std::clamp(float((event.data2 << 7 | event.data1) - 8192) / 8192.0f, -1.0f, 1.0f);
     else if (type == 0xB0 && event.data1 == 123) allNotesOff();
     else if (type == 0xB0 && event.data1 == 120) allSoundOff();
     else if (type == 0xB0) controlChange(event.data1, event.data2);

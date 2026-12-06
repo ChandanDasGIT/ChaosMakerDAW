@@ -37,7 +37,7 @@ target_link_libraries(dawengine PRIVATE nlohmann_json::nlohmann_json)
 
 # ---------------------------------------------------------------- the app
 if(DAW_BUILD_APP)
-    find_package(Qt6 REQUIRED COMPONENTS Quick Concurrent)
+    find_package(Qt6 REQUIRED COMPONENTS Quick Concurrent Network)
     qt_standard_project_setup(REQUIRES 6.10)
 
     # wrapper/  : QObject classes that connect the engine to QML (any subfolders)
@@ -78,7 +78,7 @@ if(DAW_BUILD_APP)
     list(REMOVE_DUPLICATES WRAPPER_DIRS)
     target_include_directories(appChaosMaker PRIVATE ${WRAPPER_DIRS})
 
-    target_link_libraries(appChaosMaker PRIVATE Qt6::Quick Qt6::Concurrent dawengine)
+    target_link_libraries(appChaosMaker PRIVATE Qt6::Quick Qt6::Concurrent Qt6::Network dawengine)
 
     # The window icon, from the app's resources (":/icons/icon.svg").
     qt_add_resources(appChaosMaker app_icon PREFIX "/icons" BASE "${CMAKE_CURRENT_LIST_DIR}/resources/icons"
@@ -136,7 +136,7 @@ endforeach()
 if(DAW_BUILD_APP)
     add_executable(wrappertests
         tests/backendtests.cpp tests/wrapper/presets_qtcheck.cpp tests/wrapper/recording_qtcheck.cpp tests/wrapper/clipediting_qtcheck.cpp
-        tests/wrapper/audioengine_qtcheck.cpp tests/wrapper/pianoroll_qtcheck.cpp tests/wrapper/harmonium_qtcheck.cpp tests/wrapper/drumkit_qtcheck.cpp tests/wrapper/electrodrums_qtcheck.cpp tests/wrapper/piano_qtcheck.cpp tests/wrapper/virtualkeyboard_qtcheck.cpp tests/wrapper/drumgroove_qtcheck.cpp tests/wrapper/effectchain_qtcheck.cpp tests/wrapper/chords_qtcheck.cpp tests/wrapper/volumeenvelope_qtcheck.cpp tests/wrapper/mixeffect_qtcheck.cpp tests/wrapper/importexport_qtcheck.cpp tests/wrapper/fileswrapper_qtcheck.cpp tests/wrapper/shortcuts_qtcheck.cpp tests/wrapper/denoise_qtcheck.cpp tests/wrapper/pitchmonitor_qtcheck.cpp tests/wrapper/synth_qtcheck.cpp tests/wrapper/bass_qtcheck.cpp tests/wrapper/drumanalyzer_qtcheck.cpp tests/wrapper/chordanalyzer_qtcheck.cpp tests/wrapper/samplekits_qtcheck.cpp tests/wrapper/acousticguitar_qtcheck.cpp
+        tests/wrapper/audioengine_qtcheck.cpp tests/wrapper/pianoroll_qtcheck.cpp tests/wrapper/harmonium_qtcheck.cpp tests/wrapper/drumkit_qtcheck.cpp tests/wrapper/electrodrums_qtcheck.cpp tests/wrapper/piano_qtcheck.cpp tests/wrapper/virtualkeyboard_qtcheck.cpp tests/wrapper/drumgroove_qtcheck.cpp tests/wrapper/effectchain_qtcheck.cpp tests/wrapper/chords_qtcheck.cpp tests/wrapper/volumeenvelope_qtcheck.cpp tests/wrapper/mixeffect_qtcheck.cpp tests/wrapper/importexport_qtcheck.cpp tests/wrapper/fileswrapper_qtcheck.cpp tests/wrapper/shortcuts_qtcheck.cpp tests/wrapper/denoise_qtcheck.cpp tests/wrapper/pitchmonitor_qtcheck.cpp tests/wrapper/synth_qtcheck.cpp tests/wrapper/bass_qtcheck.cpp tests/wrapper/drumanalyzer_qtcheck.cpp tests/wrapper/chordanalyzer_qtcheck.cpp tests/wrapper/samplekits_qtcheck.cpp tests/wrapper/acousticguitar_qtcheck.cpp tests/wrapper/strings_qtcheck.cpp tests/wrapper/appupdate_qtcheck.cpp
         wrapper/common/filePickerWrap.cpp wrapper/common/filePickerWrap.h
         wrapper/common/trackEffectsPanel/plugins/denoiseWrap.cpp wrapper/common/trackEffectsPanel/plugins/denoiseWrap.h
         wrapper/common/trackEffectsPanel/plugins/pitchMonitorWrap.cpp wrapper/common/trackEffectsPanel/plugins/pitchMonitorWrap.h
@@ -167,13 +167,16 @@ if(DAW_BUILD_APP)
         wrapper/instruments/drums/electronic/electronicWrap.cpp wrapper/instruments/drums/electronic/electronicWrap.h
         wrapper/instruments/piano/pianoWrap.cpp wrapper/instruments/piano/pianoWrap.h
         wrapper/instruments/common/sampleKitsWrap.cpp wrapper/instruments/common/sampleKitsWrap.h
+        wrapper/common/appRestart.cpp wrapper/common/appRestart.h
+        wrapper/topBar/appSettings/updateDialogWrap.cpp wrapper/topBar/appSettings/updateDialogWrap.h
         wrapper/instruments/guitar/acoustic/common/acousticGuitarWrap.cpp wrapper/instruments/guitar/acoustic/common/acousticGuitarWrap.h
         wrapper/instruments/guitar/acoustic/steel/steelWrap.cpp wrapper/instruments/guitar/acoustic/steel/steelWrap.h
         wrapper/instruments/guitar/acoustic/nylon/nylonWrap.cpp wrapper/instruments/guitar/acoustic/nylon/nylonWrap.h
+        wrapper/instruments/strings/stringsWrap.cpp wrapper/instruments/strings/stringsWrap.h
         wrapper/transportBar/virtualKeyboardWrap.cpp wrapper/transportBar/virtualKeyboardWrap.h)
     target_include_directories(wrappertests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/tests" ${WRAPPER_DIRS})
     target_compile_options(wrappertests PRIVATE -Wall -Wextra)
-    target_link_libraries(wrappertests PRIVATE Qt6::Qml Qt6::Gui Qt6::Concurrent dawengine)
+    target_link_libraries(wrappertests PRIVATE Qt6::Qml Qt6::Gui Qt6::Concurrent Qt6::Network dawengine)
     add_test(NAME qtpresets COMMAND wrappertests qtpresets)
     add_test(NAME qtshortcuts COMMAND wrappertests qtshortcuts)
     add_test(NAME qtdenoise COMMAND wrappertests qtdenoise)
@@ -205,6 +208,8 @@ if(DAW_BUILD_APP)
     add_test(NAME qtfiles COMMAND wrappertests qtfiles)
     add_test(NAME qtsamplekits COMMAND wrappertests qtsamplekits)
     add_test(NAME qtacousticguitar COMMAND wrappertests qtacousticguitar)
+    add_test(NAME qtstrings COMMAND wrappertests qtstrings)
+    add_test(NAME qtappupdate COMMAND wrappertests qtappupdate)
 endif()
 
 # Exercise actual mouse/keyboard tempo editing when Qt Test is available.
@@ -221,7 +226,7 @@ if(DAW_BUILD_APP)
                       frontend/common/themed/ThemedMenuItem.qml frontend/common/themed/ThemedMenu.qml frontend/common/themed/ThemedMenuSeparator.qml frontend/common/ToggleChip.qml frontend/common/PanelButton.qml frontend/common/themed/ThemedComboBox.qml frontend/common/CloseButton.qml frontend/common/themed/ThemedSlider.qml frontend/common/HardwareSlider.qml frontend/common/themed/ThemedDialog.qml frontend/common/themed/ThemedMenuButton.qml frontend/common/ToolWindow.qml frontend/common/themed/ThemedCheckBox.qml frontend/common/themed/ThemedRadioButton.qml frontend/common/themed/ThemedSwitch.qml
                       frontend/transportBar/PlaybackControls.qml
                       frontend/topBar/projectActions/ProjectActions.qml frontend/topBar/projectActions/ImportExport.qml frontend/topBar/projectActions/RecentProjects.qml frontend/ExportDialog.qml frontend/common/FilePicker.qml frontend/topBar/appSettings/DeviceSettings.qml
-                      frontend/topBar/appSettings/AppSettings.qml frontend/transportBar/QuickSettings.qml frontend/topBar/appSettings/ShortcutEditor.qml
+                      frontend/topBar/appSettings/AppSettings.qml frontend/transportBar/QuickSettings.qml frontend/topBar/appSettings/ShortcutEditor.qml frontend/topBar/appSettings/UpdateDialog.qml
                       frontend/transportBar/TempoEditor.qml frontend/transportBar/MeterEditor.qml
                       frontend/icons/MetronomeIcon.qml frontend/icons/MagnetIcon.qml
                       frontend/instruments/guitar/electric/GuitarSuiteEditor.qml frontend/instruments/guitar/electric/Tuner.qml frontend/instruments/guitar/electric/SignalChainBar.qml
@@ -229,6 +234,7 @@ if(DAW_BUILD_APP)
                       frontend/instruments/synth/SynthEditor.qml
                       frontend/instruments/guitar/bass/BassEditor.qml
                       frontend/instruments/guitar/acoustic/common/AcousticGuitarPage.qml frontend/instruments/guitar/acoustic/steel/SteelEditor.qml frontend/instruments/guitar/acoustic/nylon/NylonEditor.qml
+                      frontend/instruments/strings/StringsEditor.qml
                       frontend/instruments/drums/acoustic/DrumKitEditor.qml
                       frontend/instruments/drums/acoustic/DrumKitPicture.qml frontend/instruments/drums/GroovePanel.qml frontend/common/NameDialog.qml
                       frontend/instruments/drums/electronic/ElectroDrumsEditor.qml
@@ -249,7 +255,7 @@ if(DAW_BUILD_APP)
         target_include_directories(transporttests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" ${WRAPPER_DIRS})
         # Source-tree checks (e.g. icons live only in frontend/icons/Icons.qml).
         target_compile_definitions(transporttests PRIVATE CHAOSMAKER_SOURCE_DIR="${CMAKE_CURRENT_LIST_DIR}")
-        target_link_libraries(transporttests PRIVATE Qt6::Quick Qt6::Test Qt6::Concurrent dawengine)
+        target_link_libraries(transporttests PRIVATE Qt6::Quick Qt6::Test Qt6::Concurrent Qt6::Network dawengine)
         add_test(NAME transport_ui COMMAND transporttests)
         set_tests_properties(transport_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;PIPEWIRE_REMOTE=chaosmaker-test-no-server;PULSE_SERVER=unix:/tmp/chaosmaker-test-no-server")
 
@@ -260,7 +266,7 @@ if(DAW_BUILD_APP)
             SOURCES ${WRAPPER_SOURCES})
         target_include_directories(uishots PRIVATE "${CMAKE_CURRENT_LIST_DIR}" ${WRAPPER_DIRS})
         target_compile_definitions(uishots PRIVATE CHAOSMAKER_SOURCE_DIR="${CMAKE_CURRENT_LIST_DIR}")
-        target_link_libraries(uishots PRIVATE Qt6::Quick Qt6::Test Qt6::Concurrent dawengine)
+        target_link_libraries(uishots PRIVATE Qt6::Quick Qt6::Test Qt6::Concurrent Qt6::Network dawengine)
     endif()
 endif()
 

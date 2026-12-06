@@ -52,6 +52,10 @@ enum class Kind : std::uint8_t {
     Tone,                                 // right-hand chord tone `degree`, `octave` octaves up
     Bass,                                 // the bass note, `octave` octaves up
     Low,                                  // left hand: chord tone `degree` just above the bass, `octave` up
+    // The guitar's (guitarpattern.h), on the strings of the chord's shape:
+    StrumDown,                            // low string to high, `spreadMs` apart; `degree` low strings left out
+    StrumUp,                              // high string to low over the top `degree` strings
+    String,                               // one string by its role (guitarpattern.h: StringRole)
 };
 
 struct PatternStep {

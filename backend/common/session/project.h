@@ -14,6 +14,7 @@
 #include "instruments/synth/synthsettings.h"
 #include "instruments/guitar/bass/basssettings.h"
 #include "instruments/guitar/acoustic/common/acousticsettings.h"
+#include "instruments/strings/stringssettings.h"
 #include "instruments/chords/chordsettings.h"
 #include "timeline/volumeenvelope.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxspec.h"
@@ -100,11 +101,23 @@ struct Track : EffectState {
     bass::Settings bass;
     // Acoustic Guitar (steel) and Nylon Guitar tracks: tone, release, dynamics (the sampled guitar).
     acousticguitar::Settings acousticGuitar;
+    // Chords tracks: the steel-string and the nylon-string guitar's (chords.instrument picks one).
+    std::array<acousticguitar::Settings, 2> chordsGuitars;
+    // Strings tracks: sections, articulation, tone and level (the sampled string section).
+    strings::Settings strings;
     std::vector<AudioClip> audioClips;
     // Volume envelope (restMap G6): multiplies the fader; no points = no effect.
     automation::VolumeEnvelope volumeEnvelope;
 
     bool hasLiveInput() const;
+    // The guitar settings the track plays and its guitar page edits: an Acoustic or Nylon Guitar
+    // track's, a Chords track's chosen guitar's; null for anything else.
+    const acousticguitar::Settings* playedGuitar() const;
+    acousticguitar::Settings* playedGuitar() { return const_cast<acousticguitar::Settings*>(std::as_const(*this).playedGuitar()); }
+    // Its fixed pages (instrument pages the user cannot remove), in order: the track type's
+    // (effectchain::initialEffects), with a Chords track's instrument page following its instrument.
+    std::vector<std::string> fixedPages() const;
+    static std::string chordsPage(int instrument);        // a Chords instrument's page type
     // MON is offered for a live audio input (guitar, vocal) and for every instrument track,
     // whose live input is MIDI (a keyboard plays it).
     bool canMonitor() const { return hasLiveInput() || kind == TrackKind::Instrument; }
@@ -168,7 +181,11 @@ public:
     bool setTrackChords(int id, const chords::Settings& settings);
     bool setTrackSynth(int id, const synth::Settings& settings);
     bool setTrackBass(int id, const bass::Settings& settings);
+    // An Acoustic or Nylon Guitar track's, a Chords track's chosen guitar's (false on the piano).
     bool setTrackAcousticGuitar(int id, const acousticguitar::Settings& settings);
+    // A Chords track's guitar `instrument` (chords::InstrumentSteel / Nylon), chosen or not.
+    bool setTrackChordsGuitar(int id, int instrument, const acousticguitar::Settings& settings);
+    bool setTrackStrings(int id, const strings::Settings& settings);
     // Insert effects. Not undoable by design (the user removes an effect by hand); undoing a
     // track removal still brings the track back with its effects.
     int addTrackEffect(int trackId, const std::string& type); // new effect id, or -1

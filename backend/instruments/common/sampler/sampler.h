@@ -3,6 +3,7 @@
 #include "instruments/common/sampler/zonemap.h"
 #include "common/processor/processor.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -68,6 +69,16 @@ public:
 
     void noteOn(int key, int velocity) noexcept;           // velocity 0 is a note-off
     void noteOff(int key) noexcept;
+    // Every voice dying away after its key was let go (and not held by the pedal) fades out
+    // over `seconds`: a new note cuts the old notes' long tails short.
+    void fadeReleased(float seconds) noexcept;
+    // Above 0: every note-on does fadeReleased(seconds) first, at its own moment in the block.
+    void setNoteOnFadesReleased(float seconds) noexcept { m_noteOnFade = seconds; }
+    // The pitch wheel (0xE0) bends every voice by up to this many semitones either way; 0
+    // ignores the wheel (the default). Any thread.
+    void setBendRange(float semitones) noexcept { m_bendRange.store(std::max(semitones, 0.0f), std::memory_order_relaxed); }
+    float bendRange() const noexcept { return m_bendRange.load(std::memory_order_relaxed); }
+    float bend() const noexcept { return m_bend; }                 // -1 .. 1, the wheel's last position
     void allNotesOff() noexcept;                           // releases every held note, pedal or not
     void controlChange(int controller, int value) noexcept;
     int controller(int number) const noexcept { return number >= 0 && number < 128 ? m_cc[std::size_t(number)] : 0; }
@@ -99,6 +110,9 @@ private:
     std::atomic<ZoneMap*> m_retired{nullptr};              // done, for collectRetired()
     double m_sampleRate = 48000.0;
     int m_polyphony = 64;
+    float m_noteOnFade = 0.0f;
+    std::atomic<float> m_bendRange{0.0f};
+    float m_bend = 0.0f;
     std::vector<SamplerVoice> m_voices;
     std::vector<std::uint64_t> m_started;                  // when each voice started, for stealing
     std::uint64_t m_clock = 0;

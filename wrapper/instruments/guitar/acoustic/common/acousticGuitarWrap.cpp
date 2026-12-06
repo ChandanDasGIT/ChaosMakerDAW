@@ -45,9 +45,8 @@ void AcousticGuitarWrap::setTrackId(int id)
 
 bool AcousticGuitarWrap::valid() const
 {
-    if (!m_trackModel || !m_trackModel->acousticGuitar(m_trackId)) return false;
-    const auto* track = m_trackModel->domain().project().findTrack(m_trackId);
-    return track && QString::fromStdString(track->type) == m_trackType;
+    // Its own track type's, or a Chords track's playing this guitar.
+    return m_trackModel && m_trackModel->guitarPageType(m_trackId) == m_trackType;
 }
 
 void AcousticGuitarWrap::reload()

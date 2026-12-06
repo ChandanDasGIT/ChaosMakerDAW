@@ -121,6 +121,11 @@ Window {
         target: SampleKits
         function onRestartAsked() { window.close() }
     }
+    // "Restart now" once an update is installed.
+    Connections {
+        target: AppUpdater
+        function onRestartAsked() { window.close() }
+    }
 
     ColumnLayout {
         anchors.fill: parent

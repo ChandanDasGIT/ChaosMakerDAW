@@ -3,7 +3,8 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 
-#include "sampleKitsWrap.h"
+#include "appRestart.h"
+#include "updateDialogWrap.h"
 
 int main(int argc, char *argv[])
 {
@@ -22,9 +23,10 @@ int main(int argc, char *argv[])
         []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
     engine.loadFromModule("ChaosMaker", "Main");
+    if (auto* updater = engine.singletonInstance<UpdateDialogWrap*>("ChaosMaker", "AppUpdater")) updater->check();
 
     const int result = QGuiApplication::exec();
-    // "Restart Chaos Maker" after the sample kits were downloaded: the window has closed.
-    if (result == 0 && SampleKitsWrap::restartRequested()) SampleKitsWrap::launchRestart();
+    // "Restart" after the sample kits were downloaded or an update installed: the window has closed.
+    if (result == 0 && appRestart::requested()) appRestart::launch();
     return result;
 }

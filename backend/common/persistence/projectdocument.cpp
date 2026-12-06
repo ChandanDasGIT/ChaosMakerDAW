@@ -5,6 +5,7 @@
 #include "instruments/drums/acoustic/drumkitjson.h"
 #include "instruments/drums/electronic/electrodrumsjson.h"
 #include "instruments/piano/pianojson.h"
+#include "instruments/strings/stringsjson.h"
 #include "instruments/chords/chordsjson.h"
 #include "instruments/harmonium/harmoniumjson.h"
 #include "instruments/synth/synthjson.h"
@@ -136,11 +137,16 @@ std::string ProjectDocument::serialize(const Project& project,
         if (track->type == "Electronic Drums")
             trackObj["electrodrums"] = electrodrumsjson::toJson(track->electrodrums);
         if (track->type == "Piano" || track->type == "Chords") trackObj["piano"] = pianojson::toJson(track->piano);
-        if (track->type == "Chords") trackObj["chords"] = chordsjson::toJson(track->chords);
+        if (track->type == "Chords") {
+            trackObj["chords"] = chordsjson::toJson(track->chords);
+            trackObj["chordsGuitars"] = {{"steel", acousticjson::toJson(track->chordsGuitars[0])},
+                                         {"nylon", acousticjson::toJson(track->chordsGuitars[1])}};
+        }
         if (track->type == "Synth") trackObj["synth"] = synthjson::toJson(track->synth);
         if (track->type == "Bass Guitar") trackObj["bass"] = bassjson::toJson(track->bass);
         if (track->type == "Acoustic Guitar" || track->type == "Nylon Guitar")
             trackObj["acousticGuitar"] = acousticjson::toJson(track->acousticGuitar);
+        if (track->type == "Strings") trackObj["strings"] = stringsjson::toJson(track->strings);
         json effectsList = json::array();
         for (const auto& slot : track->effects) effectsList.push_back(slot.type);
         trackObj["effects"] = std::move(effectsList);   // insert effects in chain order (plan 6.1)
@@ -335,6 +341,13 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
             return false;
         }
 
+        // Before the effects: a Chords track's instrument decides its instrument page.
+        if (item.contains("chords")) {
+            chords::Settings settings;
+            if (!chordsjson::fromJson(item["chords"], settings, error)) return false;
+            candidate.setTrackChords(track.id, settings);
+        }
+
         // Optional: files without it (saved before plan 6.1) keep the track type's defaults.
         if (item.contains("effects")) {
             std::vector<std::string> types;
@@ -398,15 +411,27 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
             if (!acousticjson::fromJson(item["acousticGuitar"], settings, error)) return false;
             candidate.setTrackAcousticGuitar(track.id, settings);
         }
+        // Optional: files saved before the sampled strings keep the defaults.
+        if (item.contains("strings")) {
+            strings::Settings settings;
+            if (!stringsjson::fromJson(item["strings"], settings, error)) return false;
+            candidate.setTrackStrings(track.id, settings);
+        }
         if (item.contains("piano")) {
             piano::Settings settings;
             if (!pianojson::fromJson(item["piano"], settings, error)) return false;
             candidate.setTrackPiano(track.id, settings);
         }
-        if (item.contains("chords")) {
-            chords::Settings settings;
-            if (!chordsjson::fromJson(item["chords"], settings, error)) return false;
-            candidate.setTrackChords(track.id, settings);
+        // Optional: Chords tracks saved before the guitars keep the guitars' defaults.
+        if (item.contains("chordsGuitars")) {
+            const auto& guitars = item["chordsGuitars"];
+            if (!guitars.is_object()) { error = "Invalid Chords guitar settings."; return false; }
+            for (const auto& [name, instrument] : {std::pair{"steel", chords::InstrumentSteel}, std::pair{"nylon", chords::InstrumentNylon}}) {
+                if (!guitars.contains(name)) continue;
+                acousticguitar::Settings settings;
+                if (!acousticjson::fromJson(guitars[name], settings, error)) return false;
+                candidate.setTrackChordsGuitar(track.id, instrument, settings);
+            }
         }
 
         // Optional: projects saved before G6 load without an envelope. Points are rescaled like

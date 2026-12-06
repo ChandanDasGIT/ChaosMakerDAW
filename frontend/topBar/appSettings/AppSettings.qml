@@ -93,10 +93,34 @@ ToolButton {
                 shortcutEditor.open()
             }
         }
+
+        ThemedMenuSeparator {}
+
+        ThemedMenuItem {
+            objectName: "updateCheckSetting"
+            text: "Check for updates at startup"
+            checkable: true
+            checked: AppUpdater.checkAtStartup
+            onTriggered: AppUpdater.checkAtStartup = checked
+            Binding on checked { value: AppUpdater.checkAtStartup }
+        }
+
+        ThemedMenuItem {
+            objectName: "updateCheckNow"
+            text: "Check for updates now…"
+            onTriggered: {
+                settingsMenu.close()
+                updateDialog.checkNow()
+            }
+        }
     }
 
     ShortcutEditor {
         id: shortcutEditor
+    }
+
+    UpdateDialog {
+        id: updateDialog
     }
 
     Popup {

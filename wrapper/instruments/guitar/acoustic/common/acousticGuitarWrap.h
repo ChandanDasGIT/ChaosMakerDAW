@@ -28,6 +28,9 @@ class AcousticGuitarWrap : public QObject {
     Q_PROPERTY(double brightness READ brightness WRITE setBrightness NOTIFY settingsChanged)  // 0..1
     Q_PROPERTY(double release READ release WRITE setRelease NOTIFY settingsChanged)       // 0..1
     Q_PROPERTY(double dynamics READ dynamics WRITE setDynamics NOTIFY settingsChanged)    // 0..1
+    // Semitones the pitch wheel reaches either way; 0 ignores the wheel.
+    Q_PROPERTY(int bendRange READ bendRange WRITE setBendRange NOTIFY settingsChanged)
+    Q_PROPERTY(int maxBendRange READ maxBendRange CONSTANT)
 
     // "" when the guitar is ready (or not asked for yet); otherwise what the user should know.
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
@@ -54,6 +57,9 @@ public:
     void setRelease(double v) { edit([v](auto& s) { s.release = v; }); }
     double dynamics() const { return m_s.dynamics; }
     void setDynamics(double v) { edit([v](auto& s) { s.dynamics = v; }); }
+    int bendRange() const { return m_s.bendSemitones; }
+    void setBendRange(int v) { edit([v](auto& s) { s.bendSemitones = v; }); }
+    int maxBendRange() const { return acousticguitar::MaxBendSemitones; }
 
     QString status() const { return m_status; }
     bool missing() const { return m_missing; }

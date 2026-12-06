@@ -10,7 +10,10 @@ json toJson(const chords::Settings& s)
     for (const auto& n : s.chords) names.push_back(n);
     return {{"chords", std::move(names)}, {"autoplay", s.autoplay}, {"variation", s.variation},
             {"dynamics", s.dynamics == chords::DynamicsTopNote ? "top" : s.dynamics == chords::DynamicsMeter ? "accents" : "even"}, {"bassWithChords", s.bassWithChords},
-            {"key", s.key.tonic}, {"minor", s.key.minor}};
+            {"key", s.key.tonic}, {"minor", s.key.minor},
+            {"instrument", s.instrument == chords::InstrumentSteel ? "steel" : s.instrument == chords::InstrumentNylon ? "nylon" : "piano"},
+            {"guitarAutoplay", s.guitarAutoplay}, {"guitarVariation", s.guitarVariation},
+            {"clickVelocity", s.fixedClickVelocity ? "fixed" : "height"}};
 }
 
 bool fromJson(const json& j, chords::Settings& settings, std::string& error)
@@ -57,6 +60,29 @@ bool fromJson(const json& j, chords::Settings& settings, std::string& error)
     if (j.contains("minor")) {
         if (!j["minor"].is_boolean()) return false;
         r.key.minor = j["minor"].get<bool>();
+    }
+    // Older projects have none of these: the piano, the guitars' strum, loudness by click height.
+    if (j.contains("instrument")) {
+        if (!j["instrument"].is_string()) return false;
+        const auto i = j["instrument"].get<std::string>();
+        if (i != "piano" && i != "steel" && i != "nylon") return false;
+        r.instrument = i == "steel" ? chords::InstrumentSteel : i == "nylon" ? chords::InstrumentNylon : chords::InstrumentPiano;
+    }
+    if (j.contains("guitarAutoplay")) {
+        if (!j["guitarAutoplay"].is_number_integer()) return false;
+        r.guitarAutoplay = j["guitarAutoplay"].get<int>();
+        if (r.guitarAutoplay < 0 || r.guitarAutoplay >= chords::GuitarModes) return false;
+    }
+    if (j.contains("guitarVariation")) {
+        if (!j["guitarVariation"].is_number_integer()) return false;
+        r.guitarVariation = j["guitarVariation"].get<int>();
+        if (r.guitarVariation < 0 || r.guitarVariation >= chords::Variations) return false;
+    }
+    if (j.contains("clickVelocity")) {
+        if (!j["clickVelocity"].is_string()) return false;
+        const auto c = j["clickVelocity"].get<std::string>();
+        if (c != "fixed" && c != "height") return false;
+        r.fixedClickVelocity = c == "fixed";
     }
     settings = chords::sanitize(r);
     error.clear();

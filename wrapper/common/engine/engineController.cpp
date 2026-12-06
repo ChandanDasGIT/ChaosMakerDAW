@@ -16,6 +16,7 @@
 #include "instruments/guitar/bass/bassguitar.h"
 #include "instruments/guitar/acoustic/nylon/nylonguitar.h"
 #include "instruments/guitar/acoustic/steel/steelguitar.h"
+#include "instruments/strings/strings.h"
 #include "instruments/piano/piano.h"
 #include "instruments/chords/chordsinstrument.h"
 #include "common/persistence/projectdocument.h"
@@ -1020,7 +1021,9 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
         if (it->second.instrument && it->second.instrument->typeId() == "chords") {
-            chords::applyTo(static_cast<ChordsInstrument&>(*it->second.instrument).player(), *settings);
+            auto& chordsTrack = static_cast<ChordsInstrument&>(*it->second.instrument);
+            chords::applyTo(chordsTrack.player(), *settings);
+            chordsTrack.setInstrument(settings->instrument);   // loads a guitar the first time
         }
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
@@ -1053,6 +1056,19 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto& instrument = it->second.instrument;
         if (instrument && (instrument->typeId() == steelguitar::TypeId || instrument->typeId() == nylonguitar::TypeId))
             static_cast<AcousticGuitar&>(*instrument).setSettings(*settings);
+        if (const auto* track = m_project->project().findTrack(trackId); instrument && instrument->typeId() == "chords" && track)
+            static_cast<ChordsInstrument&>(*instrument).setGuitarSettings(track->chords.instrument, *settings);
+        if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
+    });
+    // Strings edits: the strings rebuild their zones in the background; no playback rebuild.
+    connect(model, &TrackListModelWrap::stringsChanged, this, [this](int trackId) {
+        if (!m_project) return;
+        const auto* settings = m_project->strings(trackId);
+        const auto it = m_trackEffects.find(trackId);
+        if (!settings || it == m_trackEffects.end()) return;
+        const auto& instrument = it->second.instrument;
+        if (instrument && instrument->typeId() == Strings::TypeId)
+            static_cast<Strings&>(*instrument).setSettings(*settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Electronic drum edits: straight into the track's kit (atomic parameters); no rebuild.
@@ -1541,6 +1557,8 @@ QVariantMap EngineController::importEffectChain(int trackId, const QUrl& file)
     auto* pedals = plan.guitarSuite ? qobject_cast<GuitarSuiteModel*>(trackEffects(trackId)) : nullptr;
     if (pedals && pedals->busy()) return chainResult(false, QStringLiteral("GuitarSuite is still loading; try again in a moment."));
 
+    // A Chords track's instrument first: its page in the chain follows it.
+    if (plan.chords) m_project->setChords(trackId, *plan.chords);
     // The chain: the effects the user can add go, the file's come in, then the order.
     std::vector<int> removable;
     for (const auto& slot : track->effects) if (effectchain::canRemove(slot.type)) removable.push_back(slot.id);
@@ -1562,10 +1580,10 @@ QVariantMap EngineController::importEffectChain(int trackId, const QUrl& file)
     if (plan.drumkit) m_project->setDrumKit(trackId, *plan.drumkit);
     if (plan.electrodrums) m_project->setElectroDrums(trackId, *plan.electrodrums);
     if (plan.piano) m_project->setPiano(trackId, *plan.piano);
-    if (plan.chords) m_project->setChords(trackId, *plan.chords);
     if (plan.synth) m_project->setSynth(trackId, *plan.synth);
     if (plan.bass) m_project->setBass(trackId, *plan.bass);
     if (plan.acousticGuitar) m_project->setAcousticGuitar(trackId, *plan.acousticGuitar);
+    if (plan.strings) m_project->setStrings(trackId, *plan.strings);
     for (const auto& [type, settings] : plan.mixEffects) m_project->setMixEffect(trackId, QString::fromStdString(type), settings);
     if (pedals && plan.guitarSuite && !pedals->restoreSessionData(QByteArray::fromStdString(plan.guitarSuite->dump())))
         return chainResult(false, QStringLiteral("The effects were replaced, but the GuitarSuite pedalboard in the file did not load."),

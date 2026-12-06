@@ -1,15 +1,10 @@
 #include "sampleKitsWrap.h"
 
+#include "appRestart.h"
 #include "instruments/common/samplekits.h"
 
-#include <QCoreApplication>
-#include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
-
-namespace {
-bool s_restart = false;
-}
 
 SampleKitsWrap::SampleKitsWrap(QObject* parent)
     : QObject(parent), m_script(QString::fromStdString(samplekits::downloadScript())) {}
@@ -99,21 +94,8 @@ void SampleKitsWrap::finish(int exitCode, QProcess::ExitStatus status)
 
 void SampleKitsWrap::requestRestart()
 {
-    s_restart = true;
+    appRestart::request();
     emit restartAsked();
 }
 
-void SampleKitsWrap::cancelRestart() { s_restart = false; }
-
-bool SampleKitsWrap::restartRequested() { return s_restart; }
-
-bool SampleKitsWrap::launchRestart()
-{
-    const QStringList arguments = QCoreApplication::arguments().mid(1);
-    const QString appImage = qEnvironmentVariable("APPIMAGE");
-    if (!appImage.isEmpty() && QFileInfo(appImage).isExecutable())
-        return QProcess::startDetached(appImage, arguments);
-    const QString appRun = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(QStringLiteral("../../AppRun"));
-    if (QFileInfo(appRun).isExecutable()) return QProcess::startDetached(QFileInfo(appRun).canonicalFilePath(), arguments);
-    return QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments);
-}
+void SampleKitsWrap::cancelRestart() { appRestart::cancel(); }

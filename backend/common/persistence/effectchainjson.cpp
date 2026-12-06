@@ -8,6 +8,7 @@
 #include "instruments/synth/synthjson.h"
 #include "instruments/guitar/bass/bassjson.h"
 #include "instruments/guitar/acoustic/common/acousticjson.h"
+#include "instruments/strings/stringsjson.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxjson.h"
 #include "instruments/piano/pianojson.h"
 #include "common/trackEffectsPanel/effectchain.h"
@@ -104,7 +105,10 @@ ChainFile capture(const Track& track, const json& guitarSuite)
         } else if (slot.type == effectchain::BassGuitar) {
             e.settings = bassjson::toJson(track.bass);
         } else if (slot.type == effectchain::SteelGuitar || slot.type == effectchain::NylonGuitar) {
-            e.settings = acousticjson::toJson(track.acousticGuitar);
+            const auto* guitar = track.playedGuitar();
+            e.settings = acousticjson::toJson(guitar ? *guitar : track.acousticGuitar);
+        } else if (slot.type == effectchain::Strings) {
+            e.settings = stringsjson::toJson(track.strings);
         } else if (slot.type == effectchain::GuitarSuite) {
             e.settings = guitarSuite.is_object() ? guitarSuite : json::object();
         }
@@ -123,6 +127,15 @@ bool planImport(const Track& target, const ChainFile& chain, ImportPlan& plan, s
     std::vector<std::string> fixed;
     for (const auto& slot : target.effects)
         if (!effectchain::canRemove(slot.type)) fixed.push_back(slot.type);
+    // A Chords track takes the file's instrument with its settings, and that instrument's page.
+    if (target.type == "Chords")
+        for (const auto& e : chain.effects) {
+            chords::Settings v;
+            std::string why;
+            if (e.type != effectchain::Chords || !chordsjson::fromJson(e.settings, v, why)) continue;
+            for (auto& page : fixed)
+                if (page == Track::chordsPage(target.chords.instrument)) page = Track::chordsPage(v.instrument);
+        }
 
     std::vector<std::string> fromFile;                       // the file's effects that apply, in order
     for (const auto& e : chain.effects) {
@@ -187,6 +200,10 @@ bool planImport(const Track& target, const ChainFile& chain, ImportPlan& plan, s
             acousticguitar::Settings v;
             if (!acousticjson::fromJson(s, v, why)) return bad(why);
             p.acousticGuitar = v;
+        } else if (e.type == effectchain::Strings) {
+            strings::Settings v;
+            if (!stringsjson::fromJson(s, v, why)) return bad(why);
+            p.strings = v;
         } else if (e.type == effectchain::GuitarSuite) {
             if (!s.empty()) p.guitarSuite = s;               // the pedalboard checks itself on load
         }

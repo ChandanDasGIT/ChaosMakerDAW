@@ -7,6 +7,7 @@
 #include "instruments/synth/synthsettings.h"
 #include "instruments/guitar/bass/basssettings.h"
 #include "instruments/guitar/acoustic/common/acousticsettings.h"
+#include "instruments/strings/stringssettings.h"
 #include "common/trackEffectsPanel/plugins/chaosEq/chaoseqsettings.h"
 #include "instruments/chords/chordsettings.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxspec.h"
@@ -73,6 +74,7 @@ struct ImportPlan {
     std::optional<synth::Settings> synth;
     std::optional<bass::Settings> bass;
     std::optional<acousticguitar::Settings> acousticGuitar;   // either acoustic guitar's page
+    std::optional<strings::Settings> strings;
     std::optional<nlohmann::json> guitarSuite;
     std::map<std::string, mixfx::Settings> mixEffects;   // restMap G7, by type
 };

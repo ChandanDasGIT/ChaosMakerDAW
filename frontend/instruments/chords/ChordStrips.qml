@@ -50,7 +50,8 @@ Item {
             hoverEnabled: true
             enabled: !area.empty
             onPressed: mouse => area.bridge.press(area.stripIndex, area.bass,
-                                                  Math.round(50 + 77 * Math.max(0, Math.min(1, mouse.y / height))),
+                                                  area.bridge.fixedClickVelocity ? 100
+                                                      : Math.round(50 + 77 * Math.max(0, Math.min(1, mouse.y / height))),
                                                   area.bass ? 1 : area.zone)
             onReleased: area.bridge.release(area.stripIndex, area.bass)
             onCanceled: area.bridge.release(area.stripIndex, area.bass)

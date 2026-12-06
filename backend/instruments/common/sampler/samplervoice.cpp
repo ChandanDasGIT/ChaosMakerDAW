@@ -187,7 +187,7 @@ float SamplerVoice::nextEnvelope() noexcept
     return m_level;
 }
 
-void SamplerVoice::render(float* left, float* right, int frames) noexcept
+void SamplerVoice::render(float* left, float* right, int frames, double pitch) noexcept
 {
     if (m_stage == Stage::Off || !m_zone) return;
     const bool stereo = m_zone->audio->channels.size() >= 2;
@@ -217,7 +217,7 @@ void SamplerVoice::render(float* left, float* right, int frames) noexcept
         left[i] += l * level * m_gainLeft;
         right[i] += r * level * m_gainRight;
 
-        m_position += m_increment;
+        m_position += m_increment * pitch;
         if (m_looping && m_position >= double(m_loopEnd) + 1.0)
             m_position = double(m_loopStart)
                        + std::fmod(m_position - double(m_loopStart), double(m_loopEnd - m_loopStart + 1));

@@ -213,10 +213,16 @@ public:
     // Bass Guitar tracks, for BassWrap, the same way: bassChanged.
     const bass::Settings* bass(int trackId) const;               // null unless a Bass Guitar track
     bool setBass(int trackId, const bass::Settings& settings);
-    // Acoustic Guitar (steel) and Nylon Guitar tracks, for SteelWrap / NylonWrap, the same way:
-    // acousticGuitarChanged.
+    // Acoustic Guitar (steel) and Nylon Guitar tracks, and a Chords track's chosen guitar, for
+    // SteelWrap / NylonWrap, the same way: acousticGuitarChanged.
     const acousticguitar::Settings* acousticGuitar(int trackId) const;   // null on other tracks
+    // Which guitar page edits a track's guitar: "Acoustic Guitar" or "Nylon Guitar" (a Chords
+    // track's chosen guitar's), "" for a track without one.
+    QString guitarPageType(int trackId) const;
     bool setAcousticGuitar(int trackId, const acousticguitar::Settings& settings);
+    // Strings tracks, for StringsWrap, the same way: stringsChanged.
+    const strings::Settings* strings(int trackId) const;         // null unless a Strings track
+    bool setStrings(int trackId, const strings::Settings& settings);
     // Mixing plugins (restMap G7), for MixEffectWrap the same way: mixEffectChanged, not
     // dataChanged. Not undoable.
     std::optional<mixfx::Settings> mixEffect(int trackId, std::string_view type) const;
@@ -365,6 +371,7 @@ signals:
     void synthChanged(int trackId);
     void bassChanged(int trackId);
     void acousticGuitarChanged(int trackId);
+    void stringsChanged(int trackId);
     void mixEffectChanged(int trackId, const QString& type);
     void eqPresetErrorChanged();
     void countChanged();

@@ -34,15 +34,10 @@ public:
     QString message() const { return m_message; }
 
     Q_INVOKABLE void download();
-    // The restart is wanted: the window closes (asking about unsaved changes as usual), then
-    // main() starts the app again. cancelRestart(): the close was called off.
+    // The restart is wanted (appRestart): the window closes, then main() starts the app again.
+    // cancelRestart(): the close was called off.
     Q_INVOKABLE void requestRestart();
     Q_INVOKABLE void cancelRestart();
-
-    static bool restartRequested();
-    // Starts a new copy of the app: the AppImage itself when running from one (its mount goes
-    // away with this process), else the installed AppRun, else this program.
-    static bool launchRestart();
 
 signals:
     void scriptChanged();

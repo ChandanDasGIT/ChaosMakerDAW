@@ -76,7 +76,8 @@ for p in libqwayland.so libqwayland-generic.so libqwayland-egl.so libqoffscreen.
 done
 export EXTRA_PLATFORM_PLUGINS="$platforms"
 extra=""
-for d in wayland-decoration-client wayland-graphics-integration-client wayland-shell-integration iconengines imageformats; do
+# (tls: the update check reaches GitHub over HTTPS, through the system's OpenSSL)
+for d in wayland-decoration-client wayland-graphics-integration-client wayland-shell-integration iconengines imageformats tls; do
     [ -d "$qtPlugins/$d" ] && extra="${extra:+$extra;}$d"
 done
 export EXTRA_QT_PLUGINS="$extra"

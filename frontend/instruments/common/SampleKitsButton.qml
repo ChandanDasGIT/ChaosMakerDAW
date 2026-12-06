@@ -15,7 +15,7 @@ RowLayout {
         visible: root.state === "idle" || root.state === "failed"
         text: root.state === "failed" ? "Try again" : "Download sample kits"
         primary: true
-        tooltip: "Downloads the drum kit, the piano, the acoustic guitars and the other sampled instruments (about 490 MB)"
+        tooltip: "Downloads the drum kit, the piano, the acoustic guitars and the strings (about 900 MB)"
         onClicked: SampleKits.download()
     }
     PanelButton {

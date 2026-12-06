@@ -2,6 +2,7 @@
 
 #include "instruments/chords/chordplayer.h"
 #include "instruments/chords/chordsymbol.h"
+#include "instruments/chords/guitarpattern.h"
 
 #include <array>
 #include <string>
@@ -12,6 +13,9 @@
 // whether the chord area plays the bass too, and the key the degree buttons and progressions
 // use. Saved with the project (persistence/chordsjson). A new track starts on the key chords
 // of C major with the Comping autoplay (3, its first variation), the same volume for every note, bass with chords.
+// The instrument (piano, steel or nylon guitar) has its own page on the track; the guitars have
+// their own autoplay (guitarpattern.h), so switching back keeps each one's. A click on a strip
+// plays at velocity 100 with a fixed click velocity, else by the click's height.
 namespace chords {
 
 struct Settings {
@@ -21,18 +25,22 @@ struct Settings {
     int dynamics = DynamicsEven;
     bool bassWithChords = true;
     Key key{0, false};
+    int instrument = InstrumentPiano;
+    int guitarAutoplay = 1;               // Strum
+    int guitarVariation = 0;
+    bool fixedClickVelocity = false;
 
     bool operator==(const Settings&) const = default;
 };
 
-// Autoplay into 0 .. 4, the dynamics into range, the tonic into 0 .. 11, and every chord name rewritten in its one
+// Autoplay into 0 .. 4 (the guitars' into 0 .. GuitarModes-1), the instrument into range, the dynamics into range, the tonic into 0 .. 11, and every chord name rewritten in its one
 // spelling ("Amin7" -> "Am7"); a name that does not read becomes an empty strip.
 Settings sanitize(const Settings& settings);
 
 // The strips as the player takes them (an empty or unreadable name: an empty strip).
 std::array<ChordPlayer::Strip, 8> playerStrips(const Settings& settings);
 
-// Everything a track's settings set on its player (strips, autoplay, dynamics, bass with
+// Everything a track's settings set on its player (strips, instrument, autoplay, dynamics, bass with
 // chords): the one place that does it, for live edits, a loaded project and offline renders.
 void applyTo(ChordPlayer& player, const Settings& settings);
 

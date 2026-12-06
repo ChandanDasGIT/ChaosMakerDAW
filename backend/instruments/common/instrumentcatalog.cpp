@@ -13,13 +13,13 @@ std::span<const InstrumentDefinition> instrumentcatalog::instruments()
         entries.push_back({"Piano", "Piano", false, false, "piano"});
         const auto guitars = guitardefinition::variants();
         entries.insert(entries.end(), guitars.begin(), guitars.end());
-        entries.push_back({"Strings", "Strings", false, false});
+        entries.push_back({"Strings", "Strings", false, false, "strings"});
         entries.push_back({"Drums", "Drums", false, false, "drumkit", "Drums", "Acoustic"});
         entries.push_back({"Harmonium", "Harmonium", false, false, "harmonium"});
         entries.push_back({"Electronic Drums", "Electronic Drums", false, false, "electrodrums", "Drums", "Electronic"});
         entries.push_back({"Synth", "Synth", false, false, "synth"});
         entries.push_back({"Bass Guitar", "Bass Guitar", false, false, "bassguitar", "Guitar", "Bass"});
-        entries.push_back({"Chords", "Chords", false, false, "chords", {}, {}, "piano", true});
+        entries.push_back({"Chords", "Chords AutoPlay", false, false, "chords", {}, {}, "piano", true});
         return entries;
     }();
     return catalog;

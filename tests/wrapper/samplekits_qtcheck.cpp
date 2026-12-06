@@ -1,4 +1,5 @@
 #include "testkit.h"
+#include "wrapper/common/appRestart.h"
 #include "wrapper/instruments/common/sampleKitsWrap.h"
 
 #include <QCoreApplication>
@@ -85,11 +86,11 @@ TEST(qtsamplekits, the_button_downloads_the_kits_reports_failures_and_asks_for_a
 
         int asked = 0;
         QObject::connect(&kits, &SampleKitsWrap::restartAsked, [&asked] { ++asked; });
-        CHECK(!SampleKitsWrap::restartRequested());
+        CHECK(!appRestart::requested());
         kits.requestRestart();
-        CHECK(asked == 1 && SampleKitsWrap::restartRequested());
+        CHECK(asked == 1 && appRestart::requested());
         kits.cancelRestart();   // the unsaved-changes question was called off
-        CHECK(!SampleKitsWrap::restartRequested());
+        CHECK(!appRestart::requested());
     }
     {   // A damaged download: nothing installed, the script's reason shown, it can be tried again.
         qputenv("XDG_DATA_HOME", (dir.path() + QStringLiteral("/bad")).toUtf8());

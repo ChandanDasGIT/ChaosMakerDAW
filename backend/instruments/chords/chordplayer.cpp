@@ -1,4 +1,5 @@
 #include "instruments/chords/chordplayer.h"
+#include "instruments/chords/guitarpattern.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,7 @@ constexpr double EntryGuard = 0.12;       // beats around a press in which it jo
 constexpr double PedalLagMs = 30.0;       // the pedal goes down this long after a press
 constexpr int SustainPedal = 64;
 constexpr double Forever = 1e12;
+constexpr double HeldStrumMs = 11.0;      // between the strings of autoplay off's strum
 
 bool isNoteOn(const MidiEvent& e) { return (e.status & 0xF0) == 0x90 && e.data2 > 0; }
 bool isNoteOff(const MidiEvent& e) { return (e.status & 0xF0) == 0x80 || ((e.status & 0xF0) == 0x90 && e.data2 == 0); }
@@ -101,6 +103,26 @@ void ChordPlayer::setBassWithChords(bool on) noexcept
     m_bassWithChords.store(on, std::memory_order_relaxed);
 }
 
+void ChordPlayer::setInstrument(int instrument) noexcept
+{
+    m_instrument.store(std::clamp(instrument, 0, chords::Instruments - 1), std::memory_order_relaxed);
+}
+
+void ChordPlayer::setGuitarAutoplay(int mode) noexcept
+{
+    m_guitarAutoplay.store(std::clamp(mode, 0, chords::GuitarModes - 1), std::memory_order_relaxed);
+}
+
+void ChordPlayer::setGuitarVariation(int variation) noexcept
+{
+    m_guitarVariation.store(std::clamp(variation, 0, chords::Variations - 1), std::memory_order_relaxed);
+}
+
+int ChordPlayer::mode() const noexcept
+{
+    return guitar() ? m_guitarAutoplay.load(std::memory_order_relaxed) : m_autoplay.load(std::memory_order_relaxed);
+}
+
 void ChordPlayer::prepare(double sampleRate) noexcept
 {
     m_sampleRate = sampleRate > 1000 ? sampleRate : 48000.0;
@@ -122,6 +144,8 @@ void ChordPlayer::reset() noexcept
     m_pedalDown = m_pedalPending = false;
     m_changePending = false;
     m_rootPending = false;
+    m_shape = {};
+    m_strumAt = -1;
     m_outCount = 0;
     publishActive();
 }
@@ -148,19 +172,21 @@ void ChordPlayer::pullSettings() noexcept
 
 void ChordPlayer::rebuildPattern(int numerator, int denominator) noexcept
 {
-    const int mode = m_autoplay.load(std::memory_order_relaxed);
+    const int mode = this->mode();
     const chords::Part part = m_bass ? chords::Part::Bass
                             : m_bassWithChords.load(std::memory_order_relaxed) ? chords::Part::Chord : chords::Part::RightHand;
-    const int variation = m_variation.load(std::memory_order_relaxed);
+    const int variation = guitar() ? m_guitarVariation.load(std::memory_order_relaxed) : m_variation.load(std::memory_order_relaxed);
     if (mode == m_patternMode && variation == m_patternVariation && numerator == m_patternNumerator
-        && denominator == m_patternDenominator && part == m_patternPart)
+        && denominator == m_patternDenominator && part == m_patternPart && m_playing == m_patternInstrument)
         return;
+    m_patternInstrument = m_playing;
     m_patternMode = mode;
     m_patternVariation = variation;
     m_patternNumerator = numerator;
     m_patternDenominator = denominator;
     m_patternPart = part;
-    chords::buildPattern(mode, variation, numerator, denominator, part, m_pattern);
+    if (guitar()) chords::buildGuitarPattern(mode, variation, numerator, denominator, part, m_pattern);
+    else chords::buildPattern(mode, variation, numerator, denominator, part, m_pattern);
 }
 
 int ChordPlayer::offsetAt(double beat) const noexcept
@@ -176,15 +202,19 @@ void ChordPlayer::send(int offset, std::uint8_t status, int key, int velocity) n
     m_out[std::size_t(m_outCount++)] = MidiEvent{offset, status, std::uint8_t(key), std::uint8_t(std::clamp(velocity, 0, 127))};
 }
 
-void ChordPlayer::noteOn(int key, int velocity, double beat, double lengthBeats) noexcept
+void ChordPlayer::noteOn(int key, int velocity, double beat, double lengthBeats, int string) noexcept
 {
     if (key < 0 || key > 127) return;
     const int offset = offsetAt(beat);
     for (auto& s : m_sounding)
-        if (s.key == key) { send(offset, 0x80, key, 0); s.key = -1; }   // struck again: end it first
+        if (s.key >= 0 && (s.key == key || (string >= 0 && s.string == string))) {   // struck again: end it first
+            send(offset, 0x80, s.key, 0);
+            s.key = -1;
+        }
     for (auto& s : m_sounding) {
         if (s.key >= 0) continue;
         s.key = key;
+        s.string = string;
         s.offBeat = beat + lengthBeats;
         send(offset, 0x90, key, std::clamp(velocity, 1, 127));
         return;
@@ -202,6 +232,55 @@ void ChordPlayer::stopAll(int offset) noexcept
     m_pedalDown = m_pedalPending = false;
     m_changePending = false;
     m_rootPending = false;
+}
+
+void ChordPlayer::dampChanged(int offset) noexcept
+{
+    for (auto& s : m_sounding) {
+        if (s.key < 0 || (s.string >= 0 && m_shape.key(s.string) == s.key)) continue;   // the same note rings on
+        send(offset, 0x80, s.key, 0);
+        s.key = -1;
+    }
+    m_changePending = false;
+    m_rootPending = false;
+}
+
+int ChordPlayer::guitarVelocity(const chords::PatternStep& step, bool top) const noexcept
+{
+    // The stroke's own weight (down-strokes heavier than up-strokes), then the dynamics.
+    const int dynamics = m_dynamics.load(std::memory_order_relaxed);
+    double v = step.velocity;
+    if (dynamics == chords::DynamicsTopNote) v += top ? 12 : -4;
+    else if (dynamics == chords::DynamicsMeter) v = v * step.accent / chords::AccentBeat;
+    return std::clamp(int(std::lround(v * m_velocity / 100.0)), 1, 127);
+}
+
+int ChordPlayer::stringFor(int role) const noexcept
+{
+    const int lo = m_shape.lowest(), hi = m_shape.highest();
+    if (lo < 0) return -1;
+    switch (role) {
+    case chords::RoleBass: return lo;
+    case chords::RoleAltBass: return std::min(hi, lo + (hi - lo + 1 >= 5 ? 2 : 1));
+    case chords::RoleThird: return std::max(lo, hi - 2);
+    case chords::RoleSecond: return std::max(lo, hi - 1);
+    default: return hi;
+    }
+}
+
+void ChordPlayer::strum(int first, int last, int velocity, double at, double spreadMs, double length,
+                        double fromBeat, double toBeat) noexcept
+{
+    const int step = first <= last ? 1 : -1;
+    int n = 0;
+    for (int string = first; ; string += step, ++n) {
+        const double beat = at + n * spreadMs * m_beatsPerMs;
+        const int key = m_shape.key(string);
+        // Each string a touch softer than the one before: the pick slows through the strum.
+        if (key >= 0 && beat >= fromBeat && beat < toBeat)
+            noteOn(key, std::max(velocity - n, 1), beat, length, string);
+        if (string == last) break;
+    }
 }
 
 int ChordPlayer::velocityOf(bool top, int accent) const noexcept
@@ -236,6 +315,10 @@ void ChordPlayer::placeChord() noexcept
     }
     // Arpeggios and top lines count up from the zone's root (middle: the root in octave 4).
     m_rootNote = m_toneCount > 0 ? range.low : -1;
+    if (guitar()) {
+        const auto shape = chords::guitar::shapeFor(std::span<const int>(s.tones.data(), std::size_t(m_toneCount)), s.bass, m_zone, m_shape);
+        if (shape.valid()) m_shape = shape;
+    }
 }
 
 void ChordPlayer::releaseDue(double fromBeat, double toBeat) noexcept
@@ -325,10 +408,38 @@ void ChordPlayer::playStep(const chords::PatternStep& step, double at, double fr
         noteOn(key, velocityOf(top >= 0 && key >= 0 && key % 12 == m_voicing.notes[std::size_t(top)] % 12, step.accent), at, step.length);
         return;
     }
+    case chords::Kind::StrumDown: {
+        const int lo = m_shape.lowest(), hi = m_shape.highest();
+        if (lo < 0) return;
+        // Leaving the low strings out keeps at least the top three.
+        const int first = std::min(lo + std::max(step.degree, 0), std::max(lo, hi - 2));
+        strum(first, hi, guitarVelocity(step, false), at, step.spreadMs, step.length, fromBeat, toBeat);
+        return;
+    }
+    case chords::Kind::StrumUp: {
+        const int lo = m_shape.lowest(), hi = m_shape.highest();
+        if (lo < 0) return;
+        strum(hi, std::max(lo, hi - std::max(step.degree, 1) + 1), guitarVelocity(step, false), at, step.spreadMs,
+              step.length, fromBeat, toBeat);
+        return;
+    }
+    case chords::Kind::String: {
+        if (!inside(at)) return;
+        const int string = stringFor(step.degree);
+        if (string >= 0) noteOn(m_shape.key(string), guitarVelocity(step, string == m_shape.highest()), at, step.length, string);
+        return;
+    }
     default:
         if (inside(at)) noteOn(keyFor(step), velocityOf(false, step.accent), at, step.length);
         return;
     }
+}
+
+void ChordPlayer::heldStrumDue(double fromBeat, double toBeat) noexcept
+{
+    if (m_strumAt < 0 || !m_held || m_strip < 0) { m_strumAt = -1; return; }
+    strum(m_strumFirst, m_strumLast, m_strumVelocity, m_strumAt, HeldStrumMs, Forever, fromBeat, toBeat);
+    if (toBeat > m_strumAt + (chords::guitar::Strings + 1) * HeldStrumMs * m_beatsPerMs) m_strumAt = -1;
 }
 
 void ChordPlayer::playSteps(double fromBeat, double toBeat) noexcept
@@ -349,7 +460,8 @@ void ChordPlayer::playSteps(double fromBeat, double toBeat) noexcept
             if (m_changePending && at >= fromBeat) {
                 // A seamless change: the old chord rings until the pattern's next note, then ends.
                 const bool root = m_rootPending;
-                stopAll(offsetAt(at));
+                if (guitar()) dampChanged(offsetAt(at));
+                else stopAll(offsetAt(at));
                 m_rootPending = root;
                 if (m_pattern.pedal) { m_pedalPending = true; m_pedalAt = at + PedalLagMs * m_beatsPerMs; }
             }
@@ -381,7 +493,7 @@ void ChordPlayer::press(int strip, bool bass, int zone, int key, int velocity, d
 {
     const auto& s = m_strips[std::size_t(strip)];
     if (s.count == 0) return;                                          // an empty strip
-    const int mode = m_autoplay.load(std::memory_order_relaxed);
+    const int mode = this->mode();
     const bool latched = m_strip >= 0 && !m_held;
     zone = bass ? m_zone : std::clamp(zone, 0, 2);                     // the bass keeps the hand where it was
     if (mode != chords::AutoplayOff && latched && m_strip == strip && m_bass == bass && (bass || m_zone == zone)) {
@@ -406,6 +518,20 @@ void ChordPlayer::press(int strip, bool bass, int zone, int key, int velocity, d
     m_entryBeat = beat;
     const double loop = m_pattern.lengthBeats();
 
+    if (m_held && guitar()) {                                          // autoplay off: one strum, ringing while held
+        const int lo = m_shape.lowest(), hi = m_shape.highest();
+        if (lo < 0) return;
+        const bool withBass = m_bassWithChords.load(std::memory_order_relaxed);
+        chords::PatternStep step;
+        step.velocity = 92;
+        step.accent = chords::AccentOne;
+        const int velocity = guitarVelocity(step, false);
+        m_strumFirst = bass ? lo : withBass ? lo : std::min(lo + 2, std::max(lo, hi - 2));
+        m_strumLast = bass ? lo : hi;
+        m_strumVelocity = velocity;
+        m_strumAt = beat;                                              // played out by heldStrumDue
+        return;
+    }
     if (m_held) {                                                      // autoplay off: the chord while held
         const bool withBass = bass || m_bassWithChords.load(std::memory_order_relaxed);
         if (!bass)
@@ -418,7 +544,7 @@ void ChordPlayer::press(int strip, bool bass, int zone, int key, int velocity, d
 
     if (change) {
         m_changePending = true;
-        m_rootPending = m_patternPart != chords::Part::RightHand;      // when the bass part plays
+        m_rootPending = !guitar() && m_patternPart != chords::Part::RightHand;   // when the bass part plays
         // A press a hair late for a note of the pattern: that note again, now, with the new chord.
         const double k = std::floor((beat - m_gridOrigin) / loop);
         double best = Forever;
@@ -456,7 +582,7 @@ void ChordPlayer::releaseTrigger(int key, int offset) noexcept
 
 void ChordPlayer::publishActive() noexcept
 {
-    const int mode = m_autoplay.load(std::memory_order_relaxed);
+    const int mode = this->mode();
     m_activeStrip.store(m_strip, std::memory_order_relaxed);
     m_activeBass.store(m_strip >= 0 && m_bass, std::memory_order_relaxed);
     m_activeZone.store(m_zone, std::memory_order_relaxed);
@@ -468,7 +594,15 @@ void ChordPlayer::process(ProcessContext& context) noexcept
     m_outCount = 0;
     if (!context.midi) return;
     pullSettings();
-    const int mode = m_autoplay.load(std::memory_order_relaxed);
+    if (const int instrument = m_instrument.load(std::memory_order_relaxed); instrument != m_playing) {
+        // Another instrument: what played stops, and the strip is let go.
+        stopAll(0);
+        m_strip = -1;
+        m_held = false;
+        m_shape = {};
+        m_playing = instrument;
+    }
+    const int mode = this->mode();
     const int numerator = context.timeSigNumerator > 0 ? context.timeSigNumerator : 4;
     const int denominator = context.timeSigDenominator > 0 ? context.timeSigDenominator : 4;
     const double bpm = context.bpm > 1 ? context.bpm : 120.0;
@@ -515,6 +649,7 @@ void ChordPlayer::process(ProcessContext& context) noexcept
         releaseDue(cursor, before);
         pedalDue(cursor, before);
         playSteps(cursor, before);
+        heldStrumDue(cursor, before);
         cursor = before;
         bool bass = false;
         int zone = -1;
@@ -535,6 +670,7 @@ void ChordPlayer::process(ProcessContext& context) noexcept
     releaseDue(cursor, end);
     pedalDue(cursor, end);
     playSteps(cursor, end);
+    heldStrumDue(cursor, end);
 
     for (int i = 0; i < m_outCount; ++i) context.midi->add(m_out[std::size_t(i)]);
     context.midi->sort();

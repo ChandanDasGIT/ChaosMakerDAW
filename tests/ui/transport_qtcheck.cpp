@@ -8,6 +8,9 @@
 #include "instruments/synth/synthpresets.h"
 #include "instruments/guitar/bass/basspresets.h"
 #include "instruments/guitar/acoustic/common/acousticsettings.h"
+#include "instruments/strings/stringssettings.h"
+#include "topBar/appSettings/appsettings.h"
+#include "wrapper/topBar/appSettings/updateDialogWrap.h"
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QSignalSpy>
@@ -1086,6 +1089,43 @@ private slots:
         toggle(); QTRY_VERIFY(controller->stopPlaybackAtEnd());
         QCOMPARE(QSettings().value("playback/stopAtEnd").toBool(),true);
         QCOMPARE(changed.count(),2);
+    }
+    void settings_menu_offers_the_update_check_and_check_now_reports_back() {
+        auto* updater=engine->singletonInstance<UpdateDialogWrap*>("TransportTests","AppUpdater"); QVERIFY(updater);
+        updater->setLatestUrl("http://127.0.0.1:1/latest");   // a closed port: never the internet
+        const auto open=[&](const char* name) -> QQuickItem* {   // the settings menu's item, or nullptr
+            click(visualItem(window->contentItem(),"settingsButton"));
+            QQuickItem* option=nullptr;
+            return QTest::qWaitFor([&] { return (option=visualItem(window->contentItem(),name))!=nullptr; },5000) ? option : nullptr;
+        };
+        // The menu's earlier items are still there, the new ones after a separator.
+        auto* toggle=open("updateCheckSetting"); QVERIFY(toggle);
+        for(const char* name:{"restoreSessionSetting","stopAtEndSetting","preferencesSetting","shortcutsSetting"})
+            QVERIFY2(visualItem(window->contentItem(),name),name);
+        QCOMPARE(toggle->property("text").toString(),QString("Check for updates at startup"));
+        QVERIFY(updater->checkAtStartup() && toggle->property("checked").toBool());   // on by default
+        click(toggle);
+        QTRY_VERIFY(!updater->checkAtStartup());
+        QCOMPARE(QSettings().value(AppSettings::KeyUpdateCheck).toBool(),false);
+        toggle=open("updateCheckSetting"); QVERIFY(toggle); click(toggle);
+        QTRY_VERIFY(updater->checkAtStartup());
+
+        auto* now=open("updateCheckNow"); QVERIFY(now);
+        QCOMPARE(now->property("text").toString(),QString("Check for updates now…"));
+        click(now);
+        auto* dialog=window->findChild<QObject*>("updateDialog"); QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QTRY_COMPARE(updater->checkState(),QString("failed"));
+        auto* text=visualItem(window->contentItem(),"updateText"); QVERIFY(text);
+        QTRY_VERIFY(text->property("text").toString().contains("Could not reach GitHub"));
+        auto* again=visualItem(window->contentItem(),"updateAction"); QVERIFY(again && again->isVisible());
+        QCOMPARE(again->property("text").toString(),QString("Try again"));
+        QVERIFY(!visualItem(window->contentItem(),"updateSkip")->isVisible());
+        auto* close=visualItem(window->contentItem(),"updateLater"); QVERIFY(close);
+        QCOMPARE(close->property("text").toString(),QString("Close"));
+        click(close);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(updater->checkState(),QString());
     }
     void track_popups_are_shared_and_follow_the_card_that_opened_them() {
         auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
@@ -2257,6 +2297,44 @@ private slots:
         QCOMPARE(tracks.chords(id)->chords[1],std::string("G"));
         QTRY_COMPARE(box->property("currentIndex").toInt(),andalusian);
 
+        // Its name in the chain is Chords AutoPlay (the type stays Chords).
+        const auto chain=[&]{ return tracks.data(tracks.index(tracks.indexOfTrack(id)),TrackListModelWrap::EffectsRole).toList(); };
+        QCOMPARE(chain()[0].toMap().value("title").toString(),QString("Chords AutoPlay"));
+        QCOMPARE(QString::fromStdString(tracks.project().findTrack(id)->name),QString("Chords AutoPlay 1"));
+        // A click's loudness: by its height by default; Fixed is saved on the track.
+        QVERIFY(visualItem(window->contentItem(),"chordsClickHeight")->property("active").toBool());
+        QVERIFY(!visualItem(window->contentItem(),"chordsClickFixed")->property("active").toBool());
+        press("chordsClickFixed");
+        QTRY_VERIFY(tracks.chords(id)->fixedClickVelocity);
+        QVERIFY(visualItem(window->contentItem(),"chordsClickFixed")->property("active").toBool());
+        press("chordsClickHeight");
+        QTRY_VERIFY(!tracks.chords(id)->fixedClickVelocity);
+        // The instrument: the steel guitar brings its page after the strips, and the guitars' autoplay.
+        auto* instrument=visualItem(window->contentItem(),"chordsInstrument"); QVERIFY(instrument);
+        QCOMPARE(instrument->property("currentIndex").toInt(),0);
+        QMetaObject::invokeMethod(instrument,"activated",Q_ARG(int,1));
+        QTRY_COMPARE(tracks.chords(id)->instrument,1);
+        QTRY_VERIFY(panel->property("supportsSteelGuitar").toBool());
+        QVERIFY(!panel->property("supportsPiano").toBool());
+        QCOMPARE(chain()[1].toMap().value("type").toString(),QString("steelguitar"));
+        QTRY_COMPARE(autoplayButton->property("displayText").toString(),QString::fromUtf8("Strum \u00b7 Down-up"));
+        QMetaObject::invokeMethod(autoplayButton,"click");
+        QTRY_VERIFY(autoplayMenu->property("visible").toBool());
+        QTRY_COMPARE(autoplayMenu->property("count").toInt(),8);                     // Off, a line, six styles
+        QMetaObject::invokeMethod(autoplayMenu,"close");
+        QTRY_VERIFY(!autoplayMenu->property("visible").toBool());
+        QTRY_VERIFY(visualItem(window->contentItem(),"selectEffect_steelguitar"));
+        panel->setProperty("selectedEffect","steelguitar");
+        QTRY_VERIFY(visualObject(window->contentItem(),"trackSteelGuitar"+QString::number(id)));
+        panel->setProperty("selectedEffect","chords");
+        QTRY_VERIFY(visualItem(window->contentItem(),"chordsInstrument"));
+        instrument=visualItem(window->contentItem(),"chordsInstrument");
+        QMetaObject::invokeMethod(instrument,"activated",Q_ARG(int,0));
+        QTRY_COMPARE(tracks.chords(id)->instrument,0);
+        QTRY_VERIFY(panel->property("supportsPiano").toBool());
+        QVERIFY(!panel->property("supportsSteelGuitar").toBool());
+        QTRY_COMPARE(autoplayButton->property("displayText").toString(),QString::fromUtf8("Flowing \u00b7 Open"));   // the piano's kept
+
         // The grand piano's page is the second page.
         QVERIFY(visualItem(window->contentItem(),"selectEffect_piano"));
         panel->setProperty("selectedEffect","piano");
@@ -2604,8 +2682,12 @@ private slots:
             QVERIFY(!visualItem(window->contentItem(),"sampleKitsRestart")->isVisible());
 
             const auto settings=[&]{ return tracks.project().findTrack(page.id)->acousticGuitar; };
-            for(const char* name:{"Brightness","Dynamics","Release","Volume"})
+            for(const char* name:{"Brightness","Dynamics","Release","Volume","BendRange"})
                 QVERIFY2(visualItem(window->contentItem(),prefix+name)->isVisible(),name);
+            auto* bend=visualItem(window->contentItem(),prefix+"BendRange");
+            QCOMPARE(bend->property("valueText").toString(),QString("\u00b12 semitones"));
+            QVERIFY(bridge->setProperty("bendRange",0)); QTRY_COMPARE(settings().bendSemitones,0);
+            QTRY_COMPARE(bend->property("valueText").toString(),QString("Off"));
             QVERIFY(bridge->setProperty("release",0.8)); QTRY_COMPARE(settings().release,0.8);
             QVERIFY(bridge->setProperty("brightness",0.4)); QTRY_COMPARE(settings().brightness,0.4);
             QVERIFY(tracks.setAcousticGuitar(page.id,[&]{ auto s=settings(); s.dynamics=0.2; return s; }()));
@@ -2619,6 +2701,85 @@ private slots:
             auto* close=visualItem(window->contentItem(),"closeTrackEffects"); QVERIFY(close); click(close);
             QTRY_VERIFY(!panel->property("visible").toBool());
         }
+        list->setVisible(false); list->setProperty("trackModel",QVariant());
+    }
+    void strings_have_their_own_page_with_articulations_and_sections() {
+        auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
+        TrackListModelWrap tracks; controller->attachProject(&tracks);
+        const int id=tracks.addInstrumentTrackOfType("Strings");
+        auto* list=window->findChild<QQuickItem*>("testTrackList"); QVERIFY(list);
+        list->setProperty("trackModel",QVariant::fromValue(&tracks)); list->setVisible(true);
+        QTest::qWait(30);
+        QCOMPARE(tracks.project().findTrack(id)->effects.size(),std::size_t(1));
+        QCOMPARE(QString::fromStdString(tracks.project().findTrack(id)->effects[0].type),QString("strings"));
+        auto* fx=visualItem(list,"trackFxButton"+QString::number(id)); QVERIFY(fx); click(fx);
+        auto* panel=visualObject(window->contentItem(),"trackEffectsPanel"+QString::number(id)); QVERIFY(panel);
+        QTRY_VERIFY(panel->property("visible").toBool());
+        QCOMPARE(panel->property("selectedEffect").toString(),QString("strings"));   // opens on its page
+        QVERIFY(panel->property("supportsStrings").toBool());
+        QVERIFY(!panel->property("supportsSteelGuitar").toBool() && !panel->property("supportsPiano").toBool());
+        QVERIFY(!visualItem(window->contentItem(),"removeEffect_strings")->isVisible());   // fixed
+        QVERIFY(!visualItem(window->contentItem(),"addEffect_strings"));
+        auto* bridge=visualObject(window->contentItem(),"stringsBridge"); QVERIFY(bridge);
+        // The tests point the samples at a folder that does not exist: the page says where, and
+        // offers the download.
+        QTRY_VERIFY(bridge->property("missing").toBool());
+        auto* status=visualItem(window->contentItem(),"stringsStatus"); QVERIFY(status);
+        QVERIFY(status->isVisible() && status->property("text").toString().contains("no-sample-kits"));
+        auto* download=visualItem(window->contentItem(),"sampleKitsDownload"); QVERIFY(download);
+        QVERIFY(download->isVisible());
+
+        const auto settings=[&]{ return tracks.project().findTrack(id)->strings; };
+        for(const char* name:{"stringsBrightness","stringsDynamics","stringsAttack","stringsRelease","stringsVolume",
+                              "stringsKeyswitches","stringsModWheel","stringsArticulation_Sustain","stringsSection_0","stringsSectionLevel_4",
+                              "stringsSustain","stringsSustainTime","stringsBendRange"})
+            QVERIFY2(visualItem(window->contentItem(),name) && visualItem(window->contentItem(),name)->isVisible(),name);
+        auto* sustain=visualItem(window->contentItem(),"stringsArticulation_Sustain");
+        auto* pizzicato=visualItem(window->contentItem(),"stringsArticulation_Pizzicato"); QVERIFY(pizzicato);
+        QVERIFY(sustain->property("active").toBool() && !pizzicato->property("active").toBool());
+        QVERIFY(pizzicato->property("text").toString().contains("E0"));            // its key switch
+        click(pizzicato);
+        QTRY_COMPARE(settings().articulation,2);
+        QTRY_VERIFY(pizzicato->property("active").toBool() && !sustain->property("active").toBool());
+        // Sections: the solo violin starts off and its level slider with it.
+        auto* solo=visualItem(window->contentItem(),"stringsSection_4");
+        auto* soloLevel=visualItem(window->contentItem(),"stringsSectionLevel_4");
+        QVERIFY(!solo->property("active").toBool() && !soloLevel->isEnabled());
+        auto* violas=visualItem(window->contentItem(),"stringsSection_1"); QVERIFY(violas->property("active").toBool());
+        click(violas);
+        QTRY_VERIFY(!settings().sections[1].on);
+        QTRY_VERIFY(!violas->property("active").toBool());
+        click(solo);
+        QTRY_VERIFY(settings().sections[4].on);
+        QTRY_VERIFY(soloLevel->isEnabled());
+        auto* modWheel=visualItem(window->contentItem(),"stringsModWheel"); click(modWheel);
+        QTRY_VERIFY(settings().modWheel);
+        auto* keyswitches=visualItem(window->contentItem(),"stringsKeyswitches"); click(keyswitches);
+        QTRY_VERIFY(!settings().keyswitches);
+        QTRY_VERIFY(!pizzicato->property("text").toString().contains("E0"));      // no key switch shown
+        // Sustain: off, its time dimmed until it is on.
+        auto* sustainSwitch=visualItem(window->contentItem(),"stringsSustain");
+        auto* sustainTime=visualItem(window->contentItem(),"stringsSustainTime");
+        QVERIFY(!sustainSwitch->property("checked").toBool() && !sustainTime->isEnabled());
+        click(sustainSwitch);
+        QTRY_VERIFY(settings().sustain);
+        QTRY_VERIFY(sustainTime->isEnabled());
+        QVERIFY(bridge->setProperty("sustainTime",9.0)); QTRY_COMPARE(settings().sustainSeconds,9.0);
+        QVERIFY(sustainTime->property("valueText").toString()=="9.0 s");
+        QVERIFY(visualItem(window->contentItem(),"stringsRelease")->isEnabled());   // Release left as it was
+        auto* bend=visualItem(window->contentItem(),"stringsBendRange");
+        QCOMPARE(bend->property("valueText").toString(),QString("\u00b12 semitones"));
+        QVERIFY(bridge->setProperty("bendRange",1)); QTRY_COMPARE(settings().bendSemitones,1);
+        QTRY_COMPARE(bend->property("valueText").toString(),QString("\u00b11 semitone"));
+        QVERIFY(bridge->setProperty("attack",0.5)); QTRY_COMPARE(settings().attack,0.5);
+        QVERIFY(tracks.setStrings(id,[&]{ auto s=settings(); s.release=0.2; return s; }()));
+        QTRY_COMPARE(bridge->property("release").toDouble(),0.2);                // follows other edits
+        auto* reset=visualItem(window->contentItem(),"stringsReset"); QVERIFY(reset); click(reset);
+        QTRY_VERIFY(settings()==strings::Settings{});
+        QTRY_VERIFY(sustain->property("active").toBool() && violas->property("active").toBool());
+
+        auto* close=visualItem(window->contentItem(),"closeTrackEffects"); QVERIFY(close); click(close);
+        QTRY_VERIFY(!panel->property("visible").toBool());
         list->setVisible(false); list->setProperty("trackModel",QVariant());
     }
     void harmonium_lives_in_fx_like_guitarsuite_and_edits_its_settings() {

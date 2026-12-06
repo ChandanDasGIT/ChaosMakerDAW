@@ -8,6 +8,7 @@
 #include "instruments/guitar/bass/bassguitar.h"
 #include "instruments/guitar/acoustic/steel/steelguitar.h"
 #include "instruments/guitar/acoustic/nylon/nylonguitar.h"
+#include "instruments/strings/strings.h"
 #include "instruments/common/instrumentcatalog.h"
 #include "instruments/common/testsynth.h"
 
@@ -22,6 +23,7 @@ std::shared_ptr<Processor> createInstrument(std::string_view typeId)
     if (typeId == "Bass Guitar") return std::make_shared<BassGuitar>();
     if (typeId == "Acoustic Guitar") return steelguitar::create();
     if (typeId == "Nylon Guitar") return nylonguitar::create();
+    if (typeId == "Strings") return std::make_shared<Strings>();
     // The other instrument types play through TestSynth until their real instruments exist.
     return std::make_shared<TestSynth>();
 }

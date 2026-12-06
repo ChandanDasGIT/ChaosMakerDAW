@@ -59,9 +59,11 @@ int firstPositionString(int key) noexcept;
 std::vector<Pick> findPicks(const Layout& layout, const std::string& folder);
 
 // The zones for these picks and settings; `audio` gives each pick's decoded sample (null: the
-// pick is left out).
+// pick is left out). Without `stringGroups` a note does not stop the one on its sample's string:
+// for a player that knows its own strings (the Chords track's shapes).
 std::vector<SampleZone> buildZones(const std::vector<Pick>& picks, const Settings& settings,
-                                   const std::map<std::string, std::shared_ptr<const AudioData>>& audio);
+                                   const std::map<std::string, std::shared_ptr<const AudioData>>& audio,
+                                   bool stringGroups = true);
 
 class Library {
 public:
@@ -78,7 +80,7 @@ public:
 
     // Builds zones for `settings` in the background and stages them on `target` if it still
     // exists. A newer request for the same target replaces one not started yet.
-    void request(std::weak_ptr<Sampler> target, const Settings& settings);
+    void request(std::weak_ptr<Sampler> target, const Settings& settings, bool stringGroups = true);
 
     State state() const;
     std::string message() const;          // loading, or where the samples were looked for
@@ -90,6 +92,7 @@ private:
     struct Job {
         std::weak_ptr<Sampler> target;
         Settings settings;
+        bool stringGroups = true;
     };
     void run();
     bool load();                          // worker thread, once

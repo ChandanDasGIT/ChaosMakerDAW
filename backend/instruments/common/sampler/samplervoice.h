@@ -49,8 +49,9 @@ public:
     void stop() noexcept;
 
     // Adds up to `frames` frames to left and right. Stops by itself at the end of a sample
-    // that does not loop, or when the release has faded out.
-    void render(float* left, float* right, int frames) noexcept;
+    // that does not loop, or when the release has faded out. `pitch` scales the playback
+    // speed (the pitch wheel: 2^(semitones / 12)).
+    void render(float* left, float* right, int frames, double pitch = 1.0) noexcept;
 
     bool active() const noexcept { return m_stage != Stage::Off; }
     bool releasing() const noexcept { return m_stage == Stage::Release; }

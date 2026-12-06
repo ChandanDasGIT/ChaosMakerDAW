@@ -43,7 +43,7 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 3
-                Text { text: "Chords"; color: Theme.text; font.pixelSize: Theme.headingSize; font.bold: true }
+                Text { text: "Chords AutoPlay"; color: Theme.text; font.pixelSize: Theme.headingSize; font.bold: true }
                 Text {
                     text: "Press a strip: it plays at the project's tempo until you press another, or the same one again"
                     color: Theme.textMuted; font.pixelSize: Theme.smallSize
@@ -58,10 +58,23 @@ Item {
             }
         }
 
-        // Autoplay, key, progressions.
+        // Instrument, autoplay, key, progressions.
         Flow {
             Layout.fillWidth: true
             spacing: 18
+            RowLayout {
+                spacing: 6
+                SectionTitle { text: "INSTRUMENT" }
+                ThemedComboBox {
+                    objectName: "chordsInstrument"
+                    implicitWidth: 130
+                    model: bridge.instrumentNames
+                    currentIndex: bridge.instrument
+                    onActivated: index => bridge.instrument = index
+                    ToolTip.visible: hovered
+                    ToolTip.text: "What the strips play. The guitars strum and pick; each instrument keeps its own settings and its page after this one"
+                }
+            }
             RowLayout {
                 spacing: 6
                 SectionTitle { text: "AUTOPLAY" }
@@ -170,6 +183,22 @@ Item {
                     tooltip: bridge.bassWithChords ? "On: a chord (or its name) plays its bass part too. Click for the right hand only"
                                                    : "Off: a chord plays the right hand only. Click to add its bass part"
                     onClicked: bridge.bassWithChords = !bridge.bassWithChords
+                }
+                ToggleChip {
+                    objectName: "chordsClickFixed"
+                    text: "Fixed click"; textSize: Theme.smallSize; leftPadding: 10; rightPadding: 10; implicitHeight: 28
+                    hoverHighlight: true
+                    active: bridge.fixedClickVelocity
+                    tooltip: "A mouse click on a strip plays at the same loudness wherever you click (a MIDI keyboard keeps its own)"
+                    onClicked: bridge.fixedClickVelocity = true
+                }
+                ToggleChip {
+                    objectName: "chordsClickHeight"
+                    text: "By click height"; textSize: Theme.smallSize; leftPadding: 10; rightPadding: 10; implicitHeight: 28
+                    hoverHighlight: true
+                    active: !bridge.fixedClickVelocity
+                    tooltip: "A mouse click on a strip plays softer near its top and louder near its bottom"
+                    onClicked: bridge.fixedClickVelocity = false
                 }
             }
             RowLayout {

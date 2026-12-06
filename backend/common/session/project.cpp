@@ -9,6 +9,31 @@
 #include <cmath>
 #include <limits>
 
+const acousticguitar::Settings* Track::playedGuitar() const
+{
+    if (type == "Acoustic Guitar" || type == "Nylon Guitar") return &acousticGuitar;
+    if (type != "Chords") return nullptr;
+    if (chords.instrument == chords::InstrumentSteel) return &chordsGuitars[0];
+    if (chords.instrument == chords::InstrumentNylon) return &chordsGuitars[1];
+    return nullptr;
+}
+
+std::string Track::chordsPage(int instrument)
+{
+    return std::string(instrument == chords::InstrumentSteel ? effectchain::SteelGuitar
+         : instrument == chords::InstrumentNylon ? effectchain::NylonGuitar
+         : effectchain::Piano);
+}
+
+std::vector<std::string> Track::fixedPages() const
+{
+    auto pages = effectchain::initialEffects(type);
+    if (type == "Chords")
+        for (auto& page : pages)
+            if (page == effectchain::Piano) page = chordsPage(chords.instrument);
+    return pages;
+}
+
 bool Track::hasLiveInput() const
 {
     if (kind == TrackKind::Audio) return true;
@@ -367,7 +392,30 @@ bool Project::setTrackAcousticGuitar(int id, const acousticguitar::Settings& set
 {
     auto* track = findTrack(id);
     if (!track) return false;
+    if (track->type == "Chords") {
+        auto* guitar = track->playedGuitar();
+        if (!guitar) return false;
+        *guitar = acousticguitar::sanitize(settings);
+        return true;
+    }
     track->acousticGuitar = acousticguitar::sanitize(settings);
+    return true;
+}
+
+bool Project::setTrackChordsGuitar(int id, int instrument, const acousticguitar::Settings& settings)
+{
+    auto* track = findTrack(id);
+    if (!track || track->type != "Chords" || (instrument != chords::InstrumentSteel && instrument != chords::InstrumentNylon))
+        return false;
+    track->chordsGuitars[instrument == chords::InstrumentNylon ? 1 : 0] = acousticguitar::sanitize(settings);
+    return true;
+}
+
+bool Project::setTrackStrings(int id, const strings::Settings& settings)
+{
+    auto* track = findTrack(id);
+    if (!track) return false;
+    track->strings = strings::sanitize(settings);
     return true;
 }
 
@@ -375,7 +423,12 @@ bool Project::setTrackChords(int id, const chords::Settings& settings)
 {
     auto* track = findTrack(id);
     if (!track) return false;
+    const auto before = Track::chordsPage(track->chords.instrument);
     track->chords = chords::sanitize(settings);
+    const auto after = Track::chordsPage(track->chords.instrument);
+    if (before != after)                                   // the instrument's page follows it
+        for (auto& slot : track->effects)
+            if (slot.type == before) { slot = {m_nextEffectId++, after}; break; }
     return true;
 }
 
@@ -426,7 +479,8 @@ bool Project::setTrackEffects(int trackId, const std::vector<std::string>& types
 {
     auto* track = effects(trackId);   // a track, the master or a clip
     if (!track) return false;
-    const auto initial = effectchain::initialEffects(effectOwnerType(trackId));
+    const auto* owner = isClipEffectsId(trackId) ? nullptr : findTrack(trackId);
+    const auto initial = owner ? owner->fixedPages() : effectchain::initialEffects(effectOwnerType(trackId));
     const auto isInitial = [&initial](const std::string& type) {
         return std::find(initial.begin(), initial.end(), type) != initial.end();
     };

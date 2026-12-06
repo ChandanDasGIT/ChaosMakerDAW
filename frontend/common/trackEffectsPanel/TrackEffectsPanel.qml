@@ -32,6 +32,7 @@ Window {
     readonly property bool supportsBassGuitar: panelBridge.supportsBassGuitar
     readonly property bool supportsSteelGuitar: panelBridge.supportsSteelGuitar
     readonly property bool supportsNylonGuitar: panelBridge.supportsNylonGuitar
+    readonly property bool supportsStrings: panelBridge.supportsStrings
     // What "+ Add FX" offers; re-read whenever the chain changes.
     readonly property var addableEffects: (root.effects, root.trackModel && root.trackId >= 0
                                            ? root.trackModel.addableEffects(root.trackId) : [])
@@ -371,7 +372,8 @@ Window {
                             : root.selectedEffect === "bassguitar" ? 12
                             : root.selectedEffect === "steelguitar" ? 13
                             : root.selectedEffect === "nylonguitar" ? 14
-                            : root.trackModel && root.trackModel.isMixEffect(root.selectedEffect) ? 8 : 15
+                            : root.selectedEffect === "strings" ? 15
+                            : root.trackModel && root.trackModel.isMixEffect(root.selectedEffect) ? 8 : 16
                 Tenbandeq {
                     trackModel: root.trackModel
                     trackId: root.trackId
@@ -504,6 +506,15 @@ Window {
                     active: root.supportsNylonGuitar
                     sourceComponent: NylonEditor {
                         objectName: "trackNylonGuitar" + root.trackId
+                        trackModel: root.trackModel
+                        trackId: root.trackId
+                        trackName: root.trackName
+                    }
+                }
+                Loader {
+                    active: root.supportsStrings
+                    sourceComponent: StringsEditor {
+                        objectName: "trackStrings" + root.trackId
                         trackModel: root.trackModel
                         trackId: root.trackId
                         trackName: root.trackName

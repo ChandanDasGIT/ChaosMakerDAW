@@ -25,6 +25,12 @@ public:
     static constexpr const char* KeySnapPlayhead = "timeline/snapPlayhead";
     static constexpr const char* KeySnapSelection = "timeline/snapSelection";
     static constexpr const char* KeyRippleEditing = "timeline/ripple";   // restMap G15
+    // Owned by the updater (updateDialogWrap): look for a new version at startup (default on),
+    // the version the user chose to skip, and the one an update was installing (to tell, at the
+    // next start, whether it took).
+    static constexpr const char* KeyUpdateCheck = "update/checkAtStartup";
+    static constexpr const char* KeyUpdateSkipped = "update/skippedVersion";
+    static constexpr const char* KeyUpdatePending = "update/pendingVersion";
 
     // Main window layout (pixels). Setters clamp into these ranges; non-finite values are ignored.
     struct SizeLimits { double min, max, fallback; };

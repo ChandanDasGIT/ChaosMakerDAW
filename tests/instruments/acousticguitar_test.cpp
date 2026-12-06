@@ -168,6 +168,19 @@ TEST(acousticguitar, settings_stay_in_range_and_round_trip_through_json)
     CHECK(!persistence::acousticjson::fromJson({{"release", 2.0}}, back, error) && !error.empty());
     CHECK(!persistence::acousticjson::fromJson({{"volume", "loud"}}, back, error));
     CHECK(!persistence::acousticjson::fromJson(nlohmann::json::array(), back, error));
+
+    // The bend range: 2 semitones in older files, 0 to 12, saved.
+    CHECK(acousticguitar::Settings{}.bendSemitones == 2);
+    s = {};
+    s.bendSemitones = 40;
+    CHECK(acousticguitar::sanitize(s).bendSemitones == 12);
+    s.bendSemitones = -3;
+    CHECK(acousticguitar::sanitize(s).bendSemitones == 0);
+    t.bendSemitones = 0;
+    CHECK(persistence::acousticjson::toJson(t)["bendRange"] == 0);
+    CHECK(persistence::acousticjson::fromJson(persistence::acousticjson::toJson(t), back, error) && back == t && back.bendSemitones == 0);
+    CHECK(!persistence::acousticjson::fromJson({{"bendRange", 13}}, back, error));
+    CHECK(!persistence::acousticjson::fromJson({{"bendRange", 1.5}}, back, error));
 }
 
 TEST(acousticguitar, the_instrument_loads_plays_and_a_new_note_on_a_string_stops_the_old_one)
@@ -195,6 +208,17 @@ TEST(acousticguitar, the_instrument_loads_plays_and_a_new_note_on_a_string_stops
     block(g, {});
     CHECK(g.settings().volumeDb == -12.0);
     CHECK_NEAR(g.sampler().zones().zone(0).volumeDb, acousticguitar::TrimDb - 12.0, 1e-5);
+
+    // The bend range reaches the sampler at once, without new zones; the wheel then bends.
+    CHECK(g.sampler().bendRange() == 2.0f);
+    s.bendSemitones = 5;
+    g.setSettings(s);
+    CHECK(g.sampler().bendRange() == 5.0f && g.settings().bendSemitones == 5);
+    block(g, {{0, 0xE0, 0x7F, 0x7F}});
+    CHECK(g.sampler().bend() > 0.99f);
+    s.bendSemitones = 0;
+    g.setSettings(s);
+    CHECK(g.sampler().bendRange() == 0.0f);
 }
 
 TEST(acousticguitar, a_missing_guitar_says_where_it_looked_and_stays_silent)

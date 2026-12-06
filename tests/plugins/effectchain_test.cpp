@@ -26,7 +26,8 @@ TEST(effectchain, only_instrument_tracks_start_with_their_instrument_fx)
     CHECK(effectchain::initialEffects("Piano") == List{"piano"});
     CHECK(effectchain::initialEffects("Synth") == List{"synth"});
     CHECK(effectchain::initialEffects("Bass Guitar") == List{"bassguitar"});
-    for (const char* type : {"Vocal", "Audio", "Instrument", "Strings", "Unknown"})
+    CHECK(effectchain::initialEffects("Strings") == List{"strings"});
+    for (const char* type : {"Vocal", "Audio", "Instrument", "Unknown"})
         CHECK(effectchain::initialEffects(type).empty());
 }
 

@@ -27,6 +27,7 @@ class TrackEffectsPanelWrap : public QObject {
     Q_PROPERTY(bool supportsBassGuitar READ supportsBassGuitar NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool supportsSteelGuitar READ supportsSteelGuitar NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool supportsNylonGuitar READ supportsNylonGuitar NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool supportsStrings READ supportsStrings NOTIFY capabilitiesChanged)
     Q_PROPERTY(QString selectedEffect READ selectedEffect WRITE setSelectedEffect NOTIFY selectedEffectChanged)
     // The track's chain as the TrackListModelWrap "effects" role gives it ([{id, type, ...}]).
     Q_PROPERTY(QVariantList chain READ chain WRITE setChain NOTIFY capabilitiesChanged)
@@ -61,6 +62,7 @@ public:
     bool supportsBassGuitar() const { return m_panel.supportsBassGuitar(); }
     bool supportsSteelGuitar() const { return m_panel.supportsSteelGuitar(); }
     bool supportsNylonGuitar() const { return m_panel.supportsNylonGuitar(); }
+    bool supportsStrings() const { return m_panel.supportsStrings(); }
     QString selectedEffect() const { return QString::fromStdString(m_panel.selectedEffect()); }
     void setSelectedEffect(const QString& key);
 

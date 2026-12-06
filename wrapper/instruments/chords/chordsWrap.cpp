@@ -1,6 +1,8 @@
 #include "chordsWrap.h"
 #include "instruments/chords/chordsinstrument.h"
 #include "instruments/chords/chordrender.h"
+#include "instruments/chords/guitarpattern.h"
+#include "instruments/chords/guitarvoicer.h"
 #include "wrapper/topBar/appSettings/appSettingsWrap.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/common/trackListModelWrap.h"
@@ -8,6 +10,25 @@
 #include <QVariantMap>
 
 #include <algorithm>
+
+namespace {
+
+QString text(std::string_view v) { return QString::fromUtf8(v.data(), qsizetype(v.size())); }
+
+// The autoplay names of the piano or the guitars.
+struct Styles {
+    bool guitar;
+    int modes() const { return guitar ? chords::GuitarModes : chords::AutoplayModes; }
+    QString name(int mode) const { return text(guitar ? chords::guitarAutoplayName(mode) : chords::autoplayName(mode)); }
+    QString description(int mode) const { return text(guitar ? chords::guitarAutoplayDescription(mode) : chords::autoplayDescription(mode)); }
+    QString variation(int mode, int v) const { return text(guitar ? chords::guitarVariationName(mode, v) : chords::variationName(mode, v)); }
+    QString variationText(int mode, int v) const
+    {
+        return text(guitar ? chords::guitarVariationDescription(mode, v) : chords::variationDescription(mode, v));
+    }
+};
+
+} // namespace
 
 ChordsWrap::ChordsWrap(QObject* parent)
     : QObject(parent)
@@ -96,25 +117,49 @@ QStringList ChordsWrap::chords() const
 
 void ChordsWrap::setAutoplay(int mode)
 {
-    if (mode < 0 || mode >= chords::AutoplayModes || mode == m_s.autoplay) return;
+    const Styles styles{guitar()};
+    if (mode < 0 || mode >= styles.modes() || mode == autoplay()) return;
     auto s = m_s;
-    s.autoplay = mode;
-    s.variation = 0;
+    (guitar() ? s.guitarAutoplay : s.autoplay) = mode;
+    (guitar() ? s.guitarVariation : s.variation) = 0;
     commit(s);
 }
 
 // Entry 0 is Off, then Variations entries per style.
 int ChordsWrap::autoplayChoice() const
 {
-    return m_s.autoplay == chords::AutoplayOff ? 0 : 1 + (m_s.autoplay - 1) * chords::Variations + m_s.variation;
+    return autoplay() == chords::AutoplayOff ? 0 : 1 + (autoplay() - 1) * chords::Variations + variation();
 }
 
 void ChordsWrap::setAutoplayChoice(int index)
 {
-    if (!valid() || index < 0 || index >= 1 + (chords::AutoplayModes - 1) * chords::Variations || index == autoplayChoice()) return;
+    const Styles styles{guitar()};
+    if (!valid() || index < 0 || index >= 1 + (styles.modes() - 1) * chords::Variations || index == autoplayChoice()) return;
     auto s = m_s;
-    s.autoplay = index == 0 ? chords::AutoplayOff : 1 + (index - 1) / chords::Variations;
-    s.variation = index == 0 ? 0 : (index - 1) % chords::Variations;
+    (guitar() ? s.guitarAutoplay : s.autoplay) = index == 0 ? chords::AutoplayOff : 1 + (index - 1) / chords::Variations;
+    (guitar() ? s.guitarVariation : s.variation) = index == 0 ? 0 : (index - 1) % chords::Variations;
+    commit(s);
+}
+
+void ChordsWrap::setInstrument(int instrument)
+{
+    if (instrument < 0 || instrument >= chords::Instruments || instrument == m_s.instrument) return;
+    for (int i = 0; i < 16; ++i) if (m_down[std::size_t(i)] >= 0) release(i % 8, i >= 8);   // let go first
+    auto s = m_s;
+    s.instrument = instrument;
+    commit(s);
+}
+
+QStringList ChordsWrap::instrumentNames() const
+{
+    return {QStringLiteral("Piano"), QStringLiteral("Steel guitar"), QStringLiteral("Nylon guitar")};
+}
+
+void ChordsWrap::setFixedClickVelocity(bool fixed)
+{
+    if (fixed == m_s.fixedClickVelocity) return;
+    auto s = m_s;
+    s.fixedClickVelocity = fixed;
     commit(s);
 }
 
@@ -152,37 +197,37 @@ QStringList ChordsWrap::degreeLabels() const
 
 QVariantList ChordsWrap::autoplayModes() const
 {
-    const auto text = [](std::string_view v) { return QString::fromUtf8(v.data(), qsizetype(v.size())); };
+    const Styles styles{guitar()};
     QVariantList out;
-    const auto off = text(chords::autoplayName(chords::AutoplayOff));
+    const auto off = styles.name(chords::AutoplayOff);
     out.append(QVariantMap{{QStringLiteral("index"), 0}, {QStringLiteral("mode"), chords::AutoplayOff},
                            {QStringLiteral("variation"), 0}, {QStringLiteral("style"), off}, {QStringLiteral("name"), off},
                            {QStringLiteral("title"), off},
-                           {QStringLiteral("description"), text(chords::autoplayDescription(chords::AutoplayOff))}});
-    for (int mode = 1; mode < chords::AutoplayModes; ++mode)
+                           {QStringLiteral("description"), styles.description(chords::AutoplayOff)}});
+    for (int mode = 1; mode < styles.modes(); ++mode)
         for (int v = 0; v < chords::Variations; ++v) {
-            const auto style = text(chords::autoplayName(mode));
-            const auto name = text(chords::variationName(mode, v));
+            const auto style = styles.name(mode);
+            const auto name = styles.variation(mode, v);
             out.append(QVariantMap{{QStringLiteral("index"), int(out.size())}, {QStringLiteral("mode"), mode},
                                    {QStringLiteral("variation"), v}, {QStringLiteral("style"), style},
                                    {QStringLiteral("name"), name},
                                    {QStringLiteral("title"), style + QStringLiteral(" \u00b7 ") + name},
-                                   {QStringLiteral("description"), text(chords::variationDescription(mode, v))}});
+                                   {QStringLiteral("description"), styles.variationText(mode, v)}});
         }
     return out;
 }
 
 QVariantList ChordsWrap::autoplayStyles() const
 {
-    const auto text = [](std::string_view v) { return QString::fromUtf8(v.data(), qsizetype(v.size())); };
+    const Styles styles{guitar()};
     QVariantList out;
-    for (int mode = 1; mode < chords::AutoplayModes; ++mode) {
+    for (int mode = 1; mode < styles.modes(); ++mode) {
         QVariantList variations;
         for (int v = 0; v < chords::Variations; ++v)
             variations.append(QVariantMap{{QStringLiteral("index"), 1 + (mode - 1) * chords::Variations + v},
-                                          {QStringLiteral("name"), text(chords::variationName(mode, v))},
-                                          {QStringLiteral("description"), text(chords::variationDescription(mode, v))}});
-        out.append(QVariantMap{{QStringLiteral("mode"), mode}, {QStringLiteral("title"), text(chords::autoplayName(mode))},
+                                          {QStringLiteral("name"), styles.variation(mode, v)},
+                                          {QStringLiteral("description"), styles.variationText(mode, v)}});
+        out.append(QVariantMap{{QStringLiteral("mode"), mode}, {QStringLiteral("title"), styles.name(mode)},
                                {QStringLiteral("variations"), variations}});
     }
     return out;
@@ -198,6 +243,13 @@ QVariantList ChordsWrap::zoneRanges() const
         QStringList zones;
         if (const auto chord = chords::parse(text)) {
             const auto tones = chords::chordTones(*chord);
+            if (guitar() && !tones.empty()) {
+                const std::span<const int> four(tones.data(), std::min<std::size_t>(tones.size(), 4));
+                for (int zone = 0; zone < 3; ++zone)
+                    zones << QString::fromStdString(chords::guitar::tab(chords::guitar::shapeFor(four, chord->bassClass(), zone, {})));
+                out.append(zones);
+                continue;
+            }
             for (int zone = 0; zone < 3 && !tones.empty(); ++zone) {
                 const auto range = chords::zoneRange(zone, tones.front());
                 zones << name(range.low) + QStringLiteral("\u2013") + name(range.high);

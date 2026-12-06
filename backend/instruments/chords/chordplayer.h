@@ -1,12 +1,23 @@
 #pragma once
 
 #include "instruments/chords/chordvoicer.h"
+#include "instruments/chords/guitarvoicer.h"
 #include "instruments/chords/rhythmpattern.h"
 #include "common/processor/processor.h"
 
 #include <array>
 #include <atomic>
 #include <cstdint>
+
+namespace chords {
+
+// What the Chords track plays its strips on.
+constexpr int InstrumentPiano = 0;
+constexpr int InstrumentSteel = 1;        // the steel-string acoustic guitar
+constexpr int InstrumentNylon = 2;        // the nylon-string guitar
+constexpr int Instruments = 3;
+
+} // namespace chords
 
 // The Chords track's player: it turns "strip N pressed" into a pianist's notes, in time.
 //
@@ -38,6 +49,11 @@
 // its name) louder. Bass with chords off: the chord area plays the right hand only. Chord changes are
 // voice-led. The pedalled patterns lift the sustain pedal (CC 64) at each press and put it down
 // again just after.
+//
+// On a guitar (setInstrument) the chord is a shape on the six strings (guitarvoicer.h) and the
+// autoplay is the guitar's (guitarpattern.h: strums and fingerpicking, its own style and
+// variation). A note rings until its string is struck again; at a chord change the strings
+// whose note changes stop and the others ring on. Autoplay off strums the chord once.
 //
 // process() runs on the audio thread: no allocation, no locks. setStrips() / setAutoplay() may
 // be called from any thread; the player takes them at its next block.
@@ -76,6 +92,13 @@ public:
     void setVariation(int variation) noexcept;            // 0 .. Variations-1, of the autoplay's style
     void setDynamics(int dynamics) noexcept;              // chords::DynamicsEven / DynamicsTopNote
     void setBassWithChords(bool on) noexcept;
+    void setInstrument(int instrument) noexcept;          // chords::InstrumentPiano / Steel / Nylon
+    void setGuitarAutoplay(int mode) noexcept;            // 0 .. chords::GuitarModes-1
+    void setGuitarVariation(int variation) noexcept;
+    int instrument() const noexcept { return m_instrument.load(std::memory_order_relaxed); }
+    int guitarAutoplay() const noexcept { return m_guitarAutoplay.load(std::memory_order_relaxed); }
+    int guitarVariation() const noexcept { return m_guitarVariation.load(std::memory_order_relaxed); }
+    int playingInstrument() const noexcept { return m_playing; }   // audio thread: the one this block plays
     int autoplay() const noexcept { return m_autoplay.load(std::memory_order_relaxed); }
     int variation() const noexcept { return m_variation.load(std::memory_order_relaxed); }
     int dynamics() const noexcept { return m_dynamics.load(std::memory_order_relaxed); }
@@ -105,7 +128,7 @@ public:
     static int zoneOfKey(int key) noexcept;               // a zone key's zone, or -1
 
 private:
-    struct Sounding { int key = -1; double offBeat = 0; };
+    struct Sounding { int key = -1; double offBeat = 0; int string = -1; };
     static constexpr int MaxSounding = 48;
     static constexpr int MaxEvents = 1024;
 
@@ -120,7 +143,15 @@ private:
     void playStep(const chords::PatternStep& step, double at, double fromBeat, double toBeat) noexcept;
     int velocityOf(bool top, int accent = chords::AccentBeat) const noexcept;   // the dynamics, scaled by the press
     void placeChord() noexcept;                           // the voicing, bass and tones for the strip
-    void noteOn(int key, int velocity, double beat, double lengthBeats) noexcept;
+    void noteOn(int key, int velocity, double beat, double lengthBeats, int string = -1) noexcept;
+    int mode() const noexcept;                            // the autoplay of the instrument playing
+    bool guitar() const noexcept { return m_playing != chords::InstrumentPiano; }
+    int stringFor(int role) const noexcept;               // a guitar step's string in the shape
+    void strum(int first, int last, int velocity, double at, double spreadMs, double length,
+               double fromBeat, double toBeat) noexcept;  // strings first .. last, in that order
+    int guitarVelocity(const chords::PatternStep& step, bool top) const noexcept;
+    void dampChanged(int offset) noexcept;
+    void heldStrumDue(double fromBeat, double toBeat) noexcept;   // autoplay off's strum, as its strings come due                // a chord change: strings whose note moves stop
     void send(int offset, std::uint8_t status, int key, int velocity) noexcept;
     int offsetAt(double beat) const noexcept;
     int keyFor(const chords::PatternStep& step) const noexcept;
@@ -136,6 +167,9 @@ private:
     std::atomic<int> m_variation{0};
     std::atomic<int> m_dynamics{0};
     std::atomic<bool> m_bassWithChords{true};
+    std::atomic<int> m_instrument{chords::InstrumentPiano};
+    std::atomic<int> m_guitarAutoplay{1};
+    std::atomic<int> m_guitarVariation{0};
     // Settings in use (audio thread).
     std::array<Strip, Strips> m_strips{};
     std::uint32_t m_seenGeneration = 0;
@@ -143,6 +177,8 @@ private:
     // Pattern for the current meter, autoplay and area.
     chords::Pattern m_pattern{};
     int m_patternMode = -1, m_patternVariation = -1, m_patternNumerator = 0, m_patternDenominator = 0;
+    int m_patternInstrument = -1;
+    int m_playing = chords::InstrumentPiano;              // the instrument this block (audio thread)
     chords::Part m_patternPart = chords::Part::Chord;
     int m_numerator = 4, m_denominator = 4;               // the meter of this block
 
@@ -165,6 +201,9 @@ private:
     double m_entryShift = 0;                              // the press's beat minus that step's
     double m_entryBeat = 0;                               // the press's beat
     chords::Voicing m_voicing{};
+    chords::guitar::Shape m_shape{};                      // on a guitar
+    double m_strumAt = -1;                                // autoplay off: the strum's start, -1 when done
+    int m_strumFirst = 0, m_strumLast = 0, m_strumVelocity = 0;
     int m_bassNote = -1;
     int m_rootNote = -1;                                  // the root at the bottom of the voicing
     std::array<int, 4> m_toneOffsets{};                   // each chord tone above the root, rising

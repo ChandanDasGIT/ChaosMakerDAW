@@ -1,9 +1,11 @@
 #!/bin/bash
 # Makes ChaosMaker-sample-kits.tar.xz (a sample-kits folder: the acoustic drum kit, the grand
-# piano and the steel- and nylon-string guitars, each with its own licence file) and prints its
-# SHA-256 for get-sample-kits.sh. It is uploaded once per kit release ("sample-kits-2" holds the
-# guitars). Of each guitar only the samples the app plays go in: every note on the string a hand
-# in first position plays it on, all three strengths.
+# piano, the steel- and nylon-string guitars and the strings, each with its own licence file) and
+# ChaosMaker-sample-kits.tar.xz.sha256 next to it. Both go in the repository's "sample-kits"
+# release, replacing what is there; get-sample-kits.sh reads the checksum from it. Of each guitar
+# only the samples the app plays go in: every note on the string a hand in first position plays
+# it on, all three strengths. Of the strings, the sets the app plays (not the bass's sustain
+# without vibrato).
 # Usage: packaging/linux/make-sample-kits.sh <output folder>
 set -euo pipefail
 
@@ -14,12 +16,13 @@ out="$(cd "$1" && pwd)"
 kits="$project/resources/sample-kits"
 guitars="AcousticGuitar/MetaSteelGuitar AcousticGuitar/MetaNylonGuitar"
 
-for folder in "AccousticDrums/Gogodze_Phu_vol_II" "GrandPiano/SplendidGrandPiano" $guitars; do
+strings="Strings/VSCO2CE"
+for folder in "AccousticDrums/Gogodze_Phu_vol_II" "GrandPiano/SplendidGrandPiano" $guitars "$strings"; do
     [ -d "$kits/$folder" ] || { echo "Missing: $kits/$folder" >&2; exit 1; }
 done
 [ -f "$kits/AccousticDrums/Gogodze_Phu_vol_II/LICENSE" ] || { echo "The drum kit's licence file is missing." >&2; exit 1; }
 [ -f "$kits/GrandPiano/SplendidGrandPiano/README.md" ] || { echo "The piano's README (its licence note) is missing." >&2; exit 1; }
-for folder in $guitars; do
+for folder in $guitars "$strings"; do
     [ -f "$kits/$folder/LICENSE" ] || { echo "The licence file of $folder is missing." >&2; exit 1; }
 done
 
@@ -46,11 +49,23 @@ first_position() {
 list="$(mktemp)"
 trap 'rm -f "$list"' EXIT
 cd "$project/resources"
-find sample-kits -type f ! -path 'sample-kits/AcousticGuitar/*' ! -path '*/.git/*' ! -name '.git*' | sort > "$list"
+find sample-kits -type f ! -path 'sample-kits/AcousticGuitar/*' ! -path 'sample-kits/Strings/*' ! -path '*/.git/*' ! -name '.git*' | sort > "$list"
 for folder in $guitars; do
     echo "sample-kits/$folder/LICENSE" >> "$list"
     picked="$(find "sample-kits/$folder" -maxdepth 1 -name '*.wav' | first_position | sort)"
     [ "$(printf '%s\n' "$picked" | grep -c .)" -ge 100 ] || { echo "Too few samples picked in $folder." >&2; exit 1; }
+    printf '%s\n' "$picked" >> "$list"
+done
+
+# The strings: the folders backend/instruments/strings/stringslibrary.cpp reads.
+echo "sample-kits/$strings/LICENSE" >> "$list"
+for set in "Violin Section/susVib" "Violin Section/Spic" "Violin Section/Pizz" "Violin Section/Trem" \
+           "Viola Section/susvib" "Viola Section/spic" "Viola Section/pizz" "Viola Section/trem" \
+           "Cello Section/susvib" "Cello Section/spic" "Cello Section/pizzT" "Cello Section/trem" \
+           "Solo Contrabass/SusVib" "Solo Contrabass/Spic" "Solo Contrabass/Pizz" "Solo Contrabass/Trem" \
+           "Solo Violin/Arco Vib" "Solo Violin/spic" "Solo Violin/Pizz" "Solo Violin/Trem"; do
+    picked="$(find "sample-kits/$strings/Strings/$set" -maxdepth 1 -name '*.wav' | sort)"
+    [ "$(printf '%s\n' "$picked" | grep -c .)" -ge 10 ] || { echo "Too few samples in $strings/Strings/$set." >&2; exit 1; }
     printf '%s\n' "$picked" >> "$list"
 done
 

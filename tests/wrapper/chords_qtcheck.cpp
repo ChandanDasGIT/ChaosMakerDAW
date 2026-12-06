@@ -1,6 +1,8 @@
 #include "testkit.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/instruments/chords/chordsWrap.h"
+#include "wrapper/instruments/guitar/acoustic/nylon/nylonWrap.h"
+#include "wrapper/instruments/guitar/acoustic/steel/steelWrap.h"
 #include "wrapper/common/trackListModelWrap.h"
 #include "wrapper/topBar/appSettings/appSettingsWrap.h"
 #include "wrapper/pianoRoll/pianoRollWrap.h"
@@ -411,4 +413,67 @@ TEST(qtchords, volume_and_bass_with_chords_are_saved_on_the_track_and_reach_the_
     page.setBassWithChords(true);
     CHECK(player->dynamics() == chords::DynamicsEven && player->bassWithChords());
     controller.shutdownSession();
+}
+
+TEST(qtchords, the_instrument_brings_its_page_its_autoplay_and_its_own_guitar_settings)
+{
+    Storage storage;
+    EngineController controller(std::make_unique<OfflineDevice>(), false);
+    TrackListModelWrap tracks;
+    controller.attachProject(&tracks);
+    const int id = tracks.addTrackChoice("Chords");
+    ChordsWrap page;
+    page.setTrackModel(&tracks); page.setTrackId(id); page.setEngine(&controller);
+    SteelWrap steel;
+    steel.setTrackModel(&tracks); steel.setTrackId(id);
+    NylonWrap nylon;
+    nylon.setTrackModel(&tracks); nylon.setTrackId(id);
+    const auto pages = [&] {
+        QStringList out;
+        for (const auto& e : tracks.data(tracks.index(tracks.indexOfTrack(id)), TrackListModelWrap::EffectsRole).toList())
+            out << e.toMap().value("type").toString();
+        return out;
+    };
+    CHECK(tracks.project().findTrack(id)->name == "Chords AutoPlay 1");
+    CHECK((page.instrumentNames() == QStringList{"Piano", "Steel guitar", "Nylon guitar"}));
+    CHECK(page.instrument() == 0 && !page.guitar() && !steel.valid() && !nylon.valid());
+    CHECK((pages() == QStringList{"chords", "piano"}));
+
+    int chainChanges = 0;
+    QObject::connect(&tracks, &QAbstractItemModel::dataChanged, &tracks, [&](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
+        if (roles.contains(TrackListModelWrap::EffectsRole)) ++chainChanges;
+    });
+    page.setInstrument(1);
+    CHECK(page.instrument() == 1 && page.guitar() && chainChanges == 1);
+    CHECK((pages() == QStringList{"chords", "steelguitar"}));
+    CHECK(steel.valid() && !nylon.valid());
+    const auto* player = playerOf(controller, id);
+    CHECK(player && player->instrument() == chords::InstrumentSteel);
+    // The guitars' autoplay: Off and six styles of four, its own choice (Strum · Down-up).
+    CHECK(page.autoplayModes().size() == 25 && page.autoplayStyles().size() == 6);
+    CHECK(page.autoplay() == 1 && page.autoplayChoice() == 1);
+    CHECK(page.autoplayStyles()[3].toMap().value("title").toString() == "Travis");
+    page.setAutoplayChoice(14);                                            // Travis · Pinch
+    CHECK(page.autoplay() == 4 && page.variation() == 1 && player->guitarAutoplay() == 4 && player->guitarVariation() == 1);
+    CHECK(player->autoplay() == 3);                                        // the piano's Comping is untouched
+    // Each strip shows its shapes: C in the low, middle and high zones.
+    const auto shapes = page.zoneRanges()[0].toStringList();
+    CHECK(shapes.size() == 3 && shapes[1] == "x32010" && shapes[0].endsWith('x'));
+
+    steel.setVolume(-6.0);
+    CHECK(tracks.acousticGuitar(id)->volumeDb == -6.0);
+    page.setInstrument(2);
+    CHECK((pages() == QStringList{"chords", "nylonguitar"}));
+    CHECK(nylon.valid() && !steel.valid() && nylon.volume() != -6.0);
+    nylon.setVolume(2.0);
+    page.setInstrument(1);
+    CHECK(steel.volume() == -6.0);                                         // each guitar kept its own
+    page.setInstrument(0);
+    CHECK((pages() == QStringList{"chords", "piano"}) && page.autoplay() == 3 && page.autoplayModes().size() == 17);
+    CHECK(tracks.project().findTrack(id)->chordsGuitars[1].volumeDb == 2.0);
+
+    // The mouse's loudness: by click height unless fixed; saved on the track.
+    CHECK(!page.fixedClickVelocity());
+    page.setFixedClickVelocity(true);
+    CHECK(page.fixedClickVelocity() && tracks.chords(id)->fixedClickVelocity);
 }

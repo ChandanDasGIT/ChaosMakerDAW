@@ -312,7 +312,9 @@ int TrackList::addInstrumentTrack()
 int TrackList::addInstrumentTrackOfType(const std::string& type)
 {
     if (!isInstrumentType(type)) return -1;
-    const int id = startTrack(m_project.addTrack(TrackKind::Instrument, type + ' ' + std::to_string(++m_instrumentNumbers[type]), type));
+    const auto* definition = instrumentcatalog::find(type);
+    const std::string name = definition ? std::string(definition->name) : type;   // "Chords AutoPlay 1"
+    const int id = startTrack(m_project.addTrack(TrackKind::Instrument, name + ' ' + std::to_string(++m_instrumentNumbers[type]), type));
     if (m_selectedTrackId < 0) m_selectedTrackId = id;
     return id;
 }
@@ -544,6 +546,11 @@ TrackList::Change TrackList::setBass(int id, const bass::Settings& settings)
 TrackList::Change TrackList::setAcousticGuitar(int id, const acousticguitar::Settings& settings)
 {
     return result(m_project.setTrackAcousticGuitar(id, settings));
+}
+
+TrackList::Change TrackList::setStrings(int id, const strings::Settings& settings)
+{
+    return result(m_project.setTrackStrings(id, settings));
 }
 int TrackList::addTrackEffect(int trackId, const std::string& type)
 {
