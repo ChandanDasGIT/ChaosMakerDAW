@@ -46,7 +46,7 @@ first_position() {
 list="$(mktemp)"
 trap 'rm -f "$list"' EXIT
 cd "$project/resources"
-find sample-kits -type f ! -path 'sample-kits/AcousticGuitar/*' ! -name '.git*' | sort > "$list"
+find sample-kits -type f ! -path 'sample-kits/AcousticGuitar/*' ! -path '*/.git/*' ! -name '.git*' | sort > "$list"
 for folder in $guitars; do
     echo "sample-kits/$folder/LICENSE" >> "$list"
     picked="$(find "sample-kits/$folder" -maxdepth 1 -name '*.wav' | first_position | sort)"
