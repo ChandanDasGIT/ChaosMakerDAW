@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "common/session/project.h"
+#include "common/session/takelanes.h"
 
 namespace persistence::chainjson { struct ImportPlan; }
 #include "common/core/audiodata.h"
@@ -21,6 +22,7 @@ public:
     struct Change {
         bool accepted = false;
         bool changed = false;
+        bool needsRebuild = false;   // the playback must be rebuilt (an effect's delay changed)
         explicit operator bool() const { return accepted; }
     };
     struct ClipInfo {
@@ -229,6 +231,7 @@ public:
     // setting. What changed, for the views and the engine.
     struct ChainImport {
         bool chords = false, chordsInstrument = false, effects = false, eq = false, chaosEq = false;
+        bool needsRebuild = false;   // an effect's delay changed
         bool harmonium = false, drumkit = false, electrodrums = false, piano = false, synth = false;
         bool bass = false, acousticGuitar = false, strings = false;
         std::vector<std::string> mixEffects;
@@ -299,6 +302,21 @@ public:
     Change setEnvelopeBypassed(int trackId, bool bypassed);
     Change setEnvelopeShown(int trackId, bool shown);
     Change setEnvelopeOverClips(int trackId, bool overClips);
+    // Take lanes: one lane per take under the track, each showing where that take
+    // has audio inside its clips. compTake plays take `take` over [fromBeat, toBeat) of every clip
+    // under the range that has it: each clip is split at the range's edges (clamped to where the
+    // take has audio) and the piece inside plays the take. One undo step; refused when nothing
+    // changes or while recording.
+    Change setTakeLanesShown(int trackId, bool shown);
+    Change toggleTakeLanes(int trackId);
+    std::vector<takelanes::Block> takeBlocks(int trackId) const;
+    int takeLaneCount(int trackId) const;
+    // Take `take` of a clip as a clip of its own over its lane block (to draw its waveform).
+    std::optional<AudioClip> takeClip(int trackId, int clipId, int take) const;
+    Change compTake(int trackId, int take, double fromBeat, double toBeat);
+    // A take lane gesture on clip `clipId`'s take: a click (not dragged) plays the take for the
+    // whole clip; a drag over [fromBeat, toBeat) comps it in there.
+    Change pickTake(int trackId, int clipId, int take, double fromBeat, double toBeat, bool dragged);
     // The same edits in project beats (what the timeline draws); the points stay in samples.
     // A nonfinite beat is refused; so is a negative one when adding (a move stops at 0).
     int addEnvelopePointAtBeat(int trackId, double beat, double level);
@@ -419,6 +437,7 @@ private:
     // Time selection helpers (restMap G15), in project samples.
     double sourceRatio(const AudioClip& clip) const;   // file frames per project sample
     double takeRatio(const std::string& poolId, bool reversed) const;   // the same for a take
+    takelanes::SourceOf takeSources() const;
     Change editTakes(const std::vector<int>& ids, const std::function<bool(AudioClip&)>& edit);
     // The part of a clip in [from, to): offset, fades (kept only on the clip's own edges) and
     // pattern notes (those starting in it) follow; the id stays.

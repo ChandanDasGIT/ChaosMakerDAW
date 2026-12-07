@@ -10,9 +10,9 @@ namespace {
 chaoseq::Settings sample()
 {
     chaoseq::Settings s;
-    s.bands[0] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::LowCut, 40.0, 0.0, 0.9, eqband::Slope::Db48}};
-    s.bands[7] = {true, true, true, chaoseq::Placement::Side, {eqband::Shape::TiltShelf, 1500.0, -4.5, 0.7, eqband::Slope::Db6}};
-    s.bands[23] = {true, false, false, chaoseq::Placement::Mid, {eqband::Shape::Notch, 60.0, 0.0, 12.0, eqband::Slope::Db12}};
+    s.bands[0] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::LowCut, 40.0, 0.0, 0.9, eqband::Slope::Db48}, {}};
+    s.bands[7] = {true, true, true, chaoseq::Placement::Side, {eqband::Shape::TiltShelf, 1500.0, -4.5, 0.7, eqband::Slope::Db6}, {}};
+    s.bands[23] = {true, false, false, chaoseq::Placement::Mid, {eqband::Shape::Notch, 60.0, 0.0, 12.0, eqband::Slope::Db12}, {}};
     s.outputGainDb = -2.5;
     s.autoGain = true;
     return s;
@@ -20,13 +20,13 @@ chaoseq::Settings sample()
 
 bool same(const chaoseq::Settings& a, const chaoseq::Settings& b)
 {
-    if (a.outputGainDb != b.outputGainDb || a.autoGain != b.autoGain) return false;
+    if (a.outputGainDb != b.outputGainDb || a.autoGain != b.autoGain || a.linearPhase != b.linearPhase) return false;
     for (std::size_t i = 0; i < a.bands.size(); ++i) {
         const auto &x = a.bands[i], &y = b.bands[i];
         if (x.inUse != y.inUse || x.bypassed != y.bypassed || x.solo != y.solo || x.placement != y.placement
             || x.filter.shape != y.filter.shape || x.filter.slope != y.filter.slope
             || x.filter.frequencyHz != y.filter.frequencyHz || x.filter.gainDb != y.filter.gainDb
-            || x.filter.q != y.filter.q)
+            || x.filter.q != y.filter.q || x.dynamics != y.dynamics)
             return false;
     }
     return true;
@@ -47,6 +47,28 @@ TEST(chaoseqjson, round_trip_keeps_every_band_setting)
     // Empty EQ round trips too.
     CHECK(fromJson(toJson({}), loaded, error));
     CHECK(chaoseq::bandsInUse(loaded) == 0);
+}
+
+TEST(chaoseqjson, dynamics_are_saved_when_set_and_older_files_load_static)
+{
+    auto settings = sample();
+    CHECK(!toJson(settings)["bands"][0].contains("dynamics"));   // untouched bands write what they always did
+    CHECK(!toJson(settings).contains("linearPhase"));
+    settings.linearPhase = true;
+    CHECK(toJson(settings)["linearPhase"] == true);
+    settings.bands[7].dynamics = {true, -35.5, 3.0, 2.5, 400.0};
+    const auto json = toJson(settings);
+    CHECK(json["bands"][1]["dynamics"]["ratio"] == 3.0 && json["bands"][1]["dynamics"]["on"] == true);
+    chaoseq::Settings loaded;
+    std::string error;
+    CHECK(fromJson(json, loaded, error));
+    CHECK(same(loaded, settings));
+    auto bad = json;
+    bad["bands"][1]["dynamics"]["ratio"] = 0.5;
+    CHECK(!fromJson(bad, loaded, error) && !error.empty());
+    bad = json;
+    bad["bands"][1]["dynamics"] = "loud";
+    CHECK(!fromJson(bad, loaded, error));
 }
 
 TEST(chaoseqjson, malformed_settings_are_rejected_without_changes)

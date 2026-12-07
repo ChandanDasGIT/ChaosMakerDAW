@@ -60,6 +60,13 @@ class TrackListModelWrap : public QAbstractListModel {
     // Each row's own heights (restMap U9), count values each: the track part and its envelope lane.
     Q_PROPERTY(QVariantList trackHeights READ trackHeights NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList envelopeHeights READ envelopeHeights NOTIFY layoutChanged)
+    // Take lanes, per row: how many, and their height together (0: none shown).
+    Q_PROPERTY(QVariantList takeLaneCounts READ takeLaneCounts NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList takeLanesHeights READ takeLanesHeights NOTIFY layoutChanged)
+    Q_PROPERTY(double takeLaneHeight READ takeLaneHeight CONSTANT)
+    // {trackId: [{clipId, take, startBeat, lengthBeats, active, label}]}: where each take of each
+    // clip with takes has audio; lane = take.
+    Q_PROPERTY(QVariantMap takeLanes READ takeLanes NOTIFY clipsChanged)
     // The limits a drag can reach (backend trackheight); the default track height is the least.
     Q_PROPERTY(double minTrackHeight READ minTrackHeight CONSTANT)
     Q_PROPERTY(double maxTrackHeight READ maxTrackHeight CONSTANT)
@@ -108,7 +115,8 @@ public:
         HiddenInFolderRole,
         FolderHasTracksRole,
         InFolderRole,
-        TakesInputRole           // IN, MON and REC apply (not on a folder)
+        TakesInputRole,          // IN, MON and REC apply (not on a folder)
+        TakeLanesShownRole       // its takes in lanes under it
     };
     Q_ENUM(Role)
 
@@ -383,6 +391,12 @@ public:
     Q_INVOKABLE bool setEnvelopeBypassed(int trackId, bool bypassed);
     Q_INVOKABLE bool setEnvelopeShown(int trackId, bool shown);
     Q_INVOKABLE bool toggleEnvelopeShown(int trackId);
+    Q_INVOKABLE bool toggleTakeLanes(int trackId);
+    Q_INVOKABLE bool takeLanesShown(int trackId) const;
+    // A click or drag on a take in its lane (TrackList::pickTake).
+    Q_INVOKABLE bool pickTake(int trackId, int clipId, int take, double fromBeat, double toBeat, bool dragged);
+    // Peaks of one take over its lane block, like clipWaveform.
+    Q_INVOKABLE QVariantList takeWaveform(int trackId, int clipId, int take, int bins, double from, double to) const;
     Q_INVOKABLE bool setEnvelopeOverClips(int trackId, bool overClips);
     // The fader-shaped scale: a level's dB and its readout ("-inf dB", "+1.5 dB", "-12.0 dB").
     Q_INVOKABLE double envelopeDb(double level) const;
@@ -397,6 +411,10 @@ public:
     double layoutHeight() const { return m_layout.totalHeight(); }
     QVariantList trackHeights() const;
     QVariantList envelopeHeights() const;
+    QVariantList takeLaneCounts() const;
+    QVariantList takeLanesHeights() const;
+    double takeLaneHeight() const { return trackheight::takeLane; }
+    QVariantMap takeLanes() const;
     double minTrackHeight() const { return trackheight::minTrack; }
     double maxTrackHeight() const { return trackheight::maxTrack; }
     double minEnvelopeHeight() const { return trackheight::minEnvelope; }

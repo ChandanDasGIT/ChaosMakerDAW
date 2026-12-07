@@ -34,6 +34,20 @@ double offsetBeats(const TempoMap& tempo, std::int64_t start, std::int64_t sourc
 {
     return tempo.beatsBetween(double(start - sourceOffset), double(start));
 }
+
+// Each pedal's cabinet IR path in a track's pedalboard JSON ("pedals"[]."irPath"), when set.
+template <typename Change>
+void forEachIrPath(json& fx, Change change)
+{
+    if (!fx.is_object() || !fx.contains("pedals") || !fx["pedals"].is_array()) return;
+    for (auto& pedal : fx["pedals"]) {
+        if (!pedal.is_object() || !pedal.contains("irPath") || !pedal["irPath"].is_string()) continue;
+        auto ir = pedal["irPath"].get<std::string>();
+        if (ir.empty()) continue;
+        change(ir);
+        pedal["irPath"] = ir;
+    }
+}
 }
 
 std::string ProjectDocument::serialize(const Project& project,
@@ -48,6 +62,20 @@ std::string ProjectDocument::serialize(const Project& project,
     doc["format"] = std::string(format);
     doc["version"] = version;
 
+    // A file as the project stores it: moved by a media collect, relative when inside.
+    const auto savedPath = [&](const std::string& poolId) {
+        std::string path = poolId;
+        if (pathMap) {
+            if (const auto moved = pathMap->find(poolId); moved != pathMap->end()) path = moved->second;
+        }
+        if (!baseDirectory.empty()) {
+            std::error_code ec;
+            auto rel = std::filesystem::relative(path, baseDirectory, ec);
+            if (!ec && !rel.empty() && !rel.string().starts_with("..")) path = rel.string();
+        }
+        return path;
+    };
+
     json tracksJson = json::array();
     for (const auto& track : project.tracks()) {
         json eqJson = json::array();
@@ -55,19 +83,6 @@ std::string ProjectDocument::serialize(const Project& project,
             eqJson.push_back(v);
         }
         json clipsJson = json::array();
-        // A file as the project stores it: moved by a media collect, relative when inside.
-        const auto savedPath = [&](const std::string& poolId) {
-            std::string path = poolId;
-            if (pathMap) {
-                if (const auto moved = pathMap->find(poolId); moved != pathMap->end()) path = moved->second;
-            }
-            if (!baseDirectory.empty()) {
-                std::error_code ec;
-                auto rel = std::filesystem::relative(path, baseDirectory, ec);
-                if (!ec && !rel.empty() && !rel.string().starts_with("..")) path = rel.string();
-            }
-            return path;
-        };
         for (const auto& clip : track->audioClips) {
             json clipObj;
             clipObj["path"] = savedPath(clip.poolId);
@@ -128,6 +143,7 @@ std::string ProjectDocument::serialize(const Project& project,
         trackObj["stripWidth"] = track->stripWidth;
         trackObj["rowHeight"] = track->rowHeight;             // restMap U9
         trackObj["envelopeHeight"] = track->envelopeHeight;
+        if (track->takeLanesShown) trackObj["takeLanes"] = true;   // only when shown: older files read the same
         trackObj["input"] = track->inputPort;
         trackObj["recordDry"] = track->recordDry;
         trackObj["eq"] = eqJson;
@@ -195,7 +211,9 @@ std::string ProjectDocument::serialize(const Project& project,
     for (const auto& fxStr : trackEffectsJson) {
         if (!fxStr.empty()) {
             try {
-                effectsJson.push_back(json::parse(fxStr));
+                json fx = json::parse(fxStr);
+                forEachIrPath(fx, [&](std::string& ir) { ir = savedPath(ir); });
+                effectsJson.push_back(std::move(fx));
             } catch (...) {
                 effectsJson.push_back(json::object());
             }
@@ -357,6 +375,11 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
             }
         track.rowHeight = item.value("rowHeight", Track{}.rowHeight);
         track.envelopeHeight = item.value("envelopeHeight", Track{}.envelopeHeight);
+        if (item.contains("takeLanes") && !item["takeLanes"].is_boolean()) {
+            error = "Invalid track controls.";
+            return false;
+        }
+        track.takeLanesShown = item.value("takeLanes", false);
         track.inputPort = item.value("input", "");
 
         if (!item.contains("eq") || !item["eq"].is_array() || item["eq"].size() != 10
@@ -712,6 +735,19 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
     } else {
         for (const auto& fxItem : doc["trackEffects"]) {
             effects.push_back(fxItem.dump());
+        }
+    }
+    // A cabinet IR stored relative to the project's folder (a media collect's copy) becomes a full path.
+    if (!baseDirectory.empty()) {
+        for (auto& fxStr : effects) {
+            json fx = json::parse(fxStr, nullptr, false);
+            bool changed = false;
+            forEachIrPath(fx, [&](std::string& ir) {
+                if (!std::filesystem::path(ir).is_relative()) return;
+                ir = (baseDirectory / ir).lexically_normal().string();
+                changed = true;
+            });
+            if (changed) fxStr = fx.dump();
         }
     }
     // A pedalboard only loads onto a track with GuitarSuite on its effect list; others (e.g.

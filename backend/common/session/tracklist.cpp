@@ -540,7 +540,12 @@ TrackList::Change TrackList::setEqBand(int id, int band, double value)
 }
 TrackList::Change TrackList::setChaosEq(int id, const chaoseq::Settings& settings)
 {
-    return result(m_project.setTrackChaosEq(id, settings));
+    const auto* track = m_project.findTrack(id);
+    const int before = track ? chaoseq::latencySamples(track->chaosEq) : 0;
+    auto change = result(m_project.setTrackChaosEq(id, settings));
+    track = m_project.findTrack(id);
+    change.needsRebuild = change.changed && track && chaoseq::latencySamples(track->chaosEq) != before;
+    return change;
 }
 std::optional<mixfx::Settings> TrackList::mixEffect(int id, std::string_view type) const
 {
@@ -1401,6 +1406,103 @@ TrackList::Change TrackList::setEnvelopeShown(int trackId, bool shown)
     return {m_project.setEnvelopeShown(trackId, shown), true};
 }
 
+TrackList::Change TrackList::setTakeLanesShown(int trackId, bool shown)
+{
+    const auto* track = m_project.findTrack(trackId);
+    if (!track) return {};
+    if (track->takeLanesShown == shown) return {true, false};
+    return {m_project.setTakeLanesShown(trackId, shown), true};
+}
+
+TrackList::Change TrackList::toggleTakeLanes(int trackId)
+{
+    const auto* track = m_project.findTrack(trackId);
+    return track ? setTakeLanesShown(trackId, !track->takeLanesShown) : Change{};
+}
+
+takelanes::SourceOf TrackList::takeSources() const
+{
+    return [this](const std::string& poolId, bool reversed) {
+        const auto audio = audioFor(reversed ? reversedPoolId(poolId) : poolId);
+        return takelanes::Source{audio ? double(audio->frames) : 0.0, takeRatio(poolId, reversed)};
+    };
+}
+
+std::vector<takelanes::Block> TrackList::takeBlocks(int trackId) const
+{
+    const auto* track = m_project.findTrack(trackId);
+    return track ? takelanes::blocks(*track, takeSources()) : std::vector<takelanes::Block>{};
+}
+
+int TrackList::takeLaneCount(int trackId) const
+{
+    const auto* track = m_project.findTrack(trackId);
+    return track ? takelanes::laneCount(*track) : 0;
+}
+
+std::optional<AudioClip> TrackList::takeClip(int trackId, int clipId, int take) const
+{
+    const auto* clip = findClip(trackId, clipId);
+    if (!clip) return std::nullopt;
+    for (const auto& block : takelanes::blocks(*clip, takeSources()))
+        if (block.take == take) return takelanes::takeClip(*clip, take, block.start, block.length, takeSources());
+    return std::nullopt;
+}
+
+TrackList::Change TrackList::pickTake(int trackId, int clipId, int take, double fromBeat, double toBeat, bool dragged)
+{
+    if (!dragged) return findClip(trackId, clipId) ? setActiveTake({clipId}, take) : Change{};
+    return compTake(trackId, take, fromBeat, toBeat);
+}
+
+TrackList::Change TrackList::compTake(int trackId, int take, double fromBeat, double toBeat)
+{
+    const StepName step(m_project, "Comp take");
+    const auto* track = m_project.findTrack(trackId);
+    const auto from = sampleAtBeat(m_project.tempo(), fromBeat);
+    const auto to = sampleAtBeat(m_project.tempo(), toBeat);
+    if (editsLocked() || !track || !from || !to || *to <= *from || take < 0) return {};
+    struct Target { int clipId; std::int64_t from, to; };
+    std::vector<Target> targets;
+    for (const auto& block : takeBlocks(trackId)) {
+        if (block.take != take) continue;
+        const std::int64_t a = std::max(*from, block.start), b = std::min(*to, block.start + block.length);
+        if (b > a) targets.push_back({block.clipId, a, b});
+    }
+    // Every split and switch joins the first edit, so the whole comp is one undo step.
+    int edits = 0, steps = 0;
+    const auto recorded = [&] {
+        if (edits++ == 0 || !m_project.joinLastClipEdits()) ++steps;
+    };
+    bool switched = false;
+    const auto& tempo = m_project.tempo();
+    for (const auto& t : targets) {
+        const auto* clip = findClip(trackId, t.clipId);
+        if (!clip) continue;
+        const std::int64_t clipStart = clip->start, clipEnd = clip->start + clip->length;
+        int piece = t.clipId;
+        if (t.from > clipStart) {
+            piece = splitClipAtBeat(trackId, t.clipId, tempo.beatAt(double(t.from)));
+            if (piece < 0) continue;
+            recorded();
+        }
+        if (t.to < clipEnd) {
+            if (splitClipAtBeat(trackId, piece, tempo.beatAt(double(t.to))) < 0) continue;
+            recorded();
+        }
+        const auto* inside = findClip(trackId, piece);
+        if (inside && cliptakes::active(*inside) != take && setActiveTake({piece}, take).changed) {
+            recorded();
+            switched = true;
+        }
+    }
+    if (!switched) {   // nothing plays differently: take the splits back
+        for (int i = 0; i < steps; ++i) undo();
+        return {};
+    }
+    return {true, true};
+}
+
 TrackList::Change TrackList::setEnvelopeOverClips(int trackId, bool overClips)
 {
     const auto* track = m_project.findTrack(trackId);
@@ -1977,7 +2079,11 @@ TrackList::ChainImport TrackList::importEffectChain(int trackId, const persisten
     }
     if (plan.eqGainsDb)
         for (int band = 0; band < int(plan.eqGainsDb->size()); ++band) out.eq |= setEqBand(trackId, band, (*plan.eqGainsDb)[std::size_t(band)]).changed;
-    if (plan.chaosEq) out.chaosEq = setChaosEq(trackId, *plan.chaosEq).changed;
+    if (plan.chaosEq) {
+        const auto change = setChaosEq(trackId, *plan.chaosEq);
+        out.chaosEq = change.changed;
+        out.needsRebuild |= change.needsRebuild;
+    }
     if (plan.harmonium) out.harmonium = setHarmonium(trackId, *plan.harmonium).changed;
     if (plan.drumkit) out.drumkit = setDrumKit(trackId, *plan.drumkit).changed;
     if (plan.electrodrums) out.electrodrums = setElectroDrums(trackId, *plan.electrodrums).changed;

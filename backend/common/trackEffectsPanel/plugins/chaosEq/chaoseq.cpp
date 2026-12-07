@@ -40,11 +40,28 @@ ChaosEq::ChaosEq()
     m_autoGain = &addParameter("autoGain", "Auto gain", 0.0f, 1.0f, 0.0f);
     m_autoGainDb = &addParameter("autoGainDb", "Auto gain amount", float(chaoseq::MinOutputDb),
                                  float(chaoseq::MaxOutputDb), 0.0f, "dB");
+    const chaoseq::Dynamics defaults;
+    for (int b = 0; b < chaoseq::MaxBands; ++b) {   // after the others, so earlier parameters keep their places
+        const std::string id = "band" + std::to_string(b + 1) + ".";
+        auto& p = m_bands[static_cast<std::size_t>(b)];
+        p.dynamic = &addParameter(id + "dynamic", id + "dynamic", 0.0f, 1.0f, 0.0f);
+        p.threshold = &addParameter(id + "threshold", id + "threshold", float(chaoseq::MinThresholdDb),
+                                    float(chaoseq::MaxThresholdDb), float(defaults.thresholdDb), "dB");
+        p.ratio = &addParameter(id + "ratio", id + "ratio", float(chaoseq::MinRatio), float(chaoseq::MaxRatio),
+                                float(defaults.ratio));
+        p.attack = &addParameter(id + "attack", id + "attack", float(chaoseq::MinAttackMs), float(chaoseq::MaxAttackMs),
+                                 float(defaults.attackMs), "ms");
+        p.release = &addParameter(id + "release", id + "release", float(chaoseq::MinReleaseMs),
+                                  float(chaoseq::MaxReleaseMs), float(defaults.releaseMs), "ms");
+    }
+    m_linear = &addParameter("linearPhase", "Linear phase", 0.0f, 1.0f, 0.0f);
 }
 
 void ChaosEq::prepare(double sampleRate, int)
 {
     if (std::isfinite(sampleRate) && sampleRate > 1000.0) m_sampleRate = sampleRate;
+    if (auto* linear = m_linearPhase.load(std::memory_order_acquire); linear && m_linear->get() > 0.5f)
+        linear->design(settings(), m_sampleRate);
     reset();
 }
 
@@ -52,12 +69,17 @@ void ChaosEq::reset() noexcept
 {
     // Start from the current settings with no fades: a freshly prepared EQ sounds right at once.
     for (auto& voice : m_voices) voice = Voice{};
+    for (auto& detector : m_detectors) detector = Detector{};
     m_soloVoice = Voice{};
+    if (auto* linear = m_linearPhase.load(std::memory_order_acquire)) linear->reset();
+    m_wasLinear = m_linear->get() > 0.5f && m_linearPhase.load(std::memory_order_acquire) != nullptr;
     const double compensation = m_autoGain->get() > 0.5f ? m_autoGainDb->get() : 0.0;
     m_outputGain = dbToGain(m_output->get() + compensation);
     for (int b = 0; b < chaoseq::MaxBands; ++b) {
         auto& voice = m_voices[static_cast<std::size_t>(b)];
-        const Target target = bandTarget(b);
+        Target target = bandTarget(b);
+        if (target.dynamic) target.gain = 0.0;   // nothing measured yet: under the threshold
+        if (m_wasLinear && !target.dynamic) target.on = false;   // the linear phase filter plays it
         advance(voice, target, 0);
         if (target.on) voice.mix = 1.0;
     }
@@ -78,10 +100,31 @@ void ChaosEq::setSettings(const chaoseq::Settings& input) noexcept
         p.gain->set(float(band.filter.gainDb));
         p.q->set(float(band.filter.q));
         p.slope->set(float(static_cast<int>(band.filter.slope)));
+        p.dynamic->set(band.dynamics.on ? 1.0f : 0.0f);
+        p.threshold->set(float(band.dynamics.thresholdDb));
+        p.ratio->set(float(band.dynamics.ratio));
+        p.attack->set(float(band.dynamics.attackMs));
+        p.release->set(float(band.dynamics.releaseMs));
     }
     m_output->set(float(s.outputGainDb));
     m_autoGain->set(s.autoGain ? 1.0f : 0.0f);
     m_autoGainDb->set(float(chaoseq::autoGainDb(s)));
+    if (s.linearPhase) {
+        const std::lock_guard lock(m_linearMaking);
+        if (!m_linearOwner) {
+            m_linearOwner = std::make_unique<chaoseq::LinearPhase>();
+            m_linearOwner->design(s, m_sampleRate);
+            m_linearPhase.store(m_linearOwner.get(), std::memory_order_release);
+        } else {
+            m_linearOwner->design(s, m_sampleRate);
+        }
+    }
+    m_linear->set(s.linearPhase ? 1.0f : 0.0f);
+}
+
+int ChaosEq::latencySamples() const noexcept
+{
+    return m_linear->get() > 0.5f ? chaoseq::LinearPhase::Latency : 0;
 }
 
 std::size_t ChaosEq::readAnalyzer(std::span<float> out) noexcept
@@ -105,9 +148,15 @@ chaoseq::Settings ChaosEq::settings() const noexcept
         band.filter.gainDb = p.gain->get();
         band.filter.q = p.q->get();
         band.filter.slope = static_cast<eqband::Slope>(std::lround(p.slope->get()));
+        band.dynamics.on = p.dynamic->get() > 0.5f;
+        band.dynamics.thresholdDb = p.threshold->get();
+        band.dynamics.ratio = p.ratio->get();
+        band.dynamics.attackMs = p.attack->get();
+        band.dynamics.releaseMs = p.release->get();
     }
     s.outputGainDb = m_output->get();
     s.autoGain = m_autoGain->get() > 0.5f;
+    s.linearPhase = m_linear->get() > 0.5f;
     return chaoseq::sanitize(s, m_sampleRate);
 }
 
@@ -123,7 +172,68 @@ ChaosEq::Target ChaosEq::bandTarget(int band) const noexcept
     t.frequency = std::min<double>(p.frequency->get(), m_sampleRate * 0.49);
     t.gain = p.gain->get();
     t.q = p.q->get();
+    t.dynamic = p.dynamic->get() > 0.5f && eqband::usesGain(static_cast<eqband::Shape>(t.shape));
+    t.threshold = p.threshold->get();
+    t.ratio = p.ratio->get();
+    t.attack = p.attack->get();
+    t.release = p.release->get();
     return t;
+}
+
+void ChaosEq::follow(Detector& d, Target& t, double (*buffer)[SubBlock], int channels, int frames) noexcept
+{
+    // The region the band works on: a band pass round a bell, the shelf's side of a shelf.
+    const auto shape = static_cast<eqband::Shape>(t.shape);
+    const bool whole = shape == eqband::Shape::TiltShelf;
+    if (!whole && (d.shape != t.shape || d.frequency != t.frequency || d.q != t.q)) {
+        eqband::Settings s;
+        s.shape = shape == eqband::Shape::LowShelf    ? eqband::Shape::HighCut
+                : shape == eqband::Shape::HighShelf   ? eqband::Shape::LowCut
+                                                       : eqband::Shape::BandPass;
+        s.slope = eqband::Slope::Db12;
+        s.frequencyHz = t.frequency;
+        s.q = shape == eqband::Shape::Bell ? std::clamp(t.q, 0.2, eqband::MaxQ) : eqband::DefaultQ;
+        if (d.shape != t.shape)
+            for (auto& channel : d.state) channel = {};
+        d.design = eqband::design(s, m_sampleRate, eqband::Bells::Matched);
+        d.shape = t.shape;
+        d.frequency = t.frequency;
+        d.q = t.q;
+    }
+    const auto placement = static_cast<chaoseq::Placement>(t.placement);
+    double energy = 0.0;
+    int count = 0;
+    const auto measure = [&](std::array<biquad::State, eqband::MaxSections>& state, double x) {
+        if (!whole)
+            for (int k = 0; k < d.design.sectionCount; ++k)
+                x = biquad::process(d.design.sections[static_cast<std::size_t>(k)], state[static_cast<std::size_t>(k)], x);
+        energy += x * x;
+        ++count;
+    };
+    for (int i = 0; i < frames; ++i) {
+        if (placement == chaoseq::Placement::Stereo || channels < 2) {
+            if (placement == chaoseq::Placement::Side && channels < 2) break;
+            const int first = placement == chaoseq::Placement::Right && channels > 1 ? 1 : 0;
+            const int last = placement == chaoseq::Placement::Stereo ? channels : first + 1;
+            for (int c = first; c < last; ++c) measure(d.state[static_cast<std::size_t>(c)], buffer[c][i]);
+        } else if (placement == chaoseq::Placement::Left || placement == chaoseq::Placement::Right) {
+            const int c = placement == chaoseq::Placement::Left ? 0 : 1;
+            measure(d.state[0], buffer[c][i]);
+        } else {
+            const double part = placement == chaoseq::Placement::Mid ? 0.5 * (buffer[0][i] + buffer[1][i])
+                                                                     : 0.5 * (buffer[0][i] - buffer[1][i]);
+            measure(d.state[0], part);
+        }
+    }
+    const double level = 10.0 * std::log10(energy / std::max(count, 1) + 1e-12);
+    const double ms = level > d.levelDb ? t.attack : t.release;
+    d.levelDb += (1.0 - std::exp(-frames / (ms * 0.001 * m_sampleRate))) * (level - d.levelDb);
+
+    chaoseq::Band band;
+    band.filter.gainDb = t.gain;
+    band.dynamics.thresholdDb = t.threshold;
+    band.dynamics.ratio = t.ratio;
+    t.gain = chaoseq::dynamicGainDb(band, d.levelDb);
 }
 
 ChaosEq::Ramp ChaosEq::advance(Voice& voice, const Target& t, int frames) noexcept
@@ -160,7 +270,10 @@ ChaosEq::Ramp ChaosEq::advance(Voice& voice, const Target& t, int frames) noexce
         };
         bool moved = glideLog(voice.frequency, t.frequency);
         moved = glideLog(voice.q, t.q) || moved;
-        if (voice.gain != t.gain) {
+        if (t.dynamic) {   // the detector's attack and release already smooth it
+            moved = moved || voice.gain != t.gain;
+            voice.gain = t.gain;
+        } else if (voice.gain != t.gain) {
             voice.gain += a * (t.gain - voice.gain);
             if (std::abs(voice.gain - t.gain) < 1e-4) voice.gain = t.gain;
             moved = true;
@@ -261,6 +374,23 @@ void ChaosEq::process(ProcessContext& context) noexcept
     const double compensation = m_autoGain->get() > 0.5f ? m_autoGainDb->get() : 0.0;
     const double outputTarget = dbToGain(m_output->get() + compensation);
 
+    // Linear phase: the static bands are one FIR (their own filters stay silent); dynamic bands
+    // and solo follow it. Switching mode starts the new path clean (the delay changes anyway).
+    auto* linear = m_linear->get() > 0.5f ? m_linearPhase.load(std::memory_order_acquire) : nullptr;
+    if ((linear != nullptr) != m_wasLinear) {
+        m_wasLinear = linear != nullptr;
+        if (linear) linear->reset();
+        for (int b = 0; b < chaoseq::MaxBands; ++b)
+            if (!targets[static_cast<std::size_t>(b)].dynamic) {
+                auto& voice = m_voices[static_cast<std::size_t>(b)];
+                voice.mix = 0.0;
+                for (auto& channel : voice.state) channel = {};
+            }
+    }
+    if (linear)
+        for (auto& target : targets)
+            if (!target.dynamic) target.on = false;
+
     double work[2][SubBlock];
     double dry[2][SubBlock];
     for (int offset = 0; offset < context.audio.frames; offset += SubBlock) {
@@ -268,10 +398,18 @@ void ChaosEq::process(ProcessContext& context) noexcept
         for (int c = 0; c < channels; ++c)
             for (int i = 0; i < n; ++i)
                 dry[c][i] = work[c][i] = context.audio.channel(c)[offset + i];
+        if (linear) {
+            linear->process(work[0], channels > 1 ? work[1] : nullptr, n);
+            linear->delay(dry[0], channels > 1 ? dry[1] : nullptr, n);
+        }
 
         for (int b = 0; b < chaoseq::MaxBands; ++b) {
             auto& voice = m_voices[static_cast<std::size_t>(b)];
-            const Ramp ramp = advance(voice, targets[static_cast<std::size_t>(b)], n);
+            Target target = targets[static_cast<std::size_t>(b)];
+            auto& detector = m_detectors[static_cast<std::size_t>(b)];
+            if (target.dynamic && target.on) follow(detector, target, work, channels, n);
+            else if (detector.shape != -1 || detector.levelDb > -120.0) detector = Detector{};
+            const Ramp ramp = advance(voice, target, n);
             if (!ramp.silent()) runVoice(voice, ramp, work, channels, n);
         }
 

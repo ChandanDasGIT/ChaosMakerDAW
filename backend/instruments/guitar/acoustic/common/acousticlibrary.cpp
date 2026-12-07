@@ -73,7 +73,7 @@ std::vector<Pick> findPicks(const Layout& l, const std::string& folder)
 }
 
 std::vector<SampleZone> buildZones(const std::vector<Pick>& picks, const Settings& in,
-                                   const std::map<std::string, std::shared_ptr<const AudioData>>& audio,
+                                   const std::map<std::string, std::shared_ptr<const SampleAudio>>& audio,
                                    bool stringGroups)
 {
     const Settings settings = sanitize(in);
@@ -178,9 +178,9 @@ bool Library::load()
     }
     for (const auto& pick : picks) {
         if (m_audio.count(pick.path)) continue;
-        std::shared_ptr<const AudioData> audio;
+        std::shared_ptr<const SampleAudio> audio;
         try {
-            audio = audiofile::readWav(pick.path).audio;
+            audio = SampleAudio::from(audiofile::readWav(pick.path).audio);
         } catch (const std::exception&) {
             audio = nullptr;                                // a damaged file: that note is left out
         }

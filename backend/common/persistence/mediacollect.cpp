@@ -1,5 +1,6 @@
 #include "common/persistence/mediacollect.h"
 
+#include <nlohmann/json.hpp>
 #include <fstream>
 #include <set>
 
@@ -28,7 +29,20 @@ bool sameContent(const fs::path& a, const fs::path& b)
 }
 }
 
-MediaCollection collectMedia(const Project& project, const TrackList::MediaPaths& media, const fs::path& projectFile)
+std::vector<std::string> cabinetIrPaths(const std::string& trackEffects)
+{
+    std::vector<std::string> paths;
+    const auto fx = nlohmann::json::parse(trackEffects, nullptr, false);
+    if (fx.is_discarded() || !fx.is_object() || !fx.contains("pedals") || !fx["pedals"].is_array()) return paths;
+    for (const auto& pedal : fx["pedals"])
+        if (pedal.is_object() && pedal.contains("irPath") && pedal["irPath"].is_string()
+            && !pedal["irPath"].get<std::string>().empty())
+            paths.push_back(pedal["irPath"].get<std::string>());
+    return paths;
+}
+
+MediaCollection collectMedia(const Project& project, const TrackList::MediaPaths& media, const fs::path& projectFile,
+                             const std::vector<std::string>& trackEffects)
 {
     MediaCollection result;
     std::error_code ec;
@@ -43,6 +57,8 @@ MediaCollection collectMedia(const Project& project, const TrackList::MediaPaths
             for (const auto& take : clip.takes.list)   // the other takes travel too (restMap G11)
                 if (!take.poolId.empty() && media.contains(take.poolId)) files.insert(take.poolId);
         }
+    for (const auto& fx : trackEffects)
+        for (auto& ir : cabinetIrPaths(fx)) files.insert(std::move(ir));
 
     std::set<fs::path> taken;      // copies made in this save (two sources with one name)
     for (const auto& source : files) {

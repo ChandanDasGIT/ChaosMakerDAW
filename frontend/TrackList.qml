@@ -212,11 +212,46 @@ Rectangle {
                         apply: function(height) { root.trackModel.setTrackHeight(trackCard.trackId, height) }
                     }
 
+                    // The take lanes' header, beside them in the timeline.
+                    Rectangle {
+                        id: takeLanesHeader
+                        objectName: "takeLanesHeader" + trackCard.trackId
+                        readonly property real lanesHeight: root.trackModel && trackCard.index >= 0 && trackCard.index < root.trackModel.takeLanesHeights.length
+                                                            ? root.trackModel.takeLanesHeights[trackCard.index] : 0
+                        visible: lanesHeight > 0
+                        y: trackCard.height
+                        width: trackCard.width
+                        height: lanesHeight
+                        color: trackCard.color
+                        border.color: Theme.divider
+                        Rectangle {
+                            anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+                            width: 3
+                            color: trackCard.hasColour ? trackCard.trackColour : "transparent"
+                        }
+                        Text {
+                            anchors.left: parent.left; anchors.leftMargin: 14
+                            y: 8
+                            text: "Takes"
+                            color: Theme.text
+                            font.pixelSize: Theme.smallSize
+                        }
+                        ToggleChip {
+                            objectName: "takeLanesHideButton" + trackCard.trackId
+                            anchors.right: parent.right; anchors.rightMargin: 8
+                            y: 4
+                            text: "HIDE"; textSize: Theme.microSize
+                            implicitWidth: 44; implicitHeight: 20
+                            tooltip: "Hide the take lanes"
+                            onClicked: root.trackModel.toggleTakeLanes(trackCard.trackId)
+                        }
+                    }
+
                     // The volume lane's header, beside the lane in the timeline (restMap G6).
                     Rectangle {
                         objectName: "envelopeLaneHeader" + trackCard.trackId
                         visible: trackCard.envelopeShown && !trackCard.envelopeOverClips
-                        y: trackCard.height
+                        y: trackCard.height + takeLanesHeader.lanesHeight
                         width: trackCard.width
                         height: trackCard.envelopeHeight
                         color: trackCard.color

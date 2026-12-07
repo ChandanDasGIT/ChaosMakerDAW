@@ -161,6 +161,13 @@ QVariantList ChaosEqWrap::bands() const
             {"solo", band.solo},
             {"usesGain", eqband::usesGain(band.filter.shape)},
             {"usesSlope", eqband::usesSlope(band.filter.shape)},
+            {"dynamic", band.dynamics.on},
+            {"dynamicActive", chaoseq::dynamicsApply(band)},
+            {"usesDynamics", eqband::usesGain(band.filter.shape)},
+            {"threshold", band.dynamics.thresholdDb},
+            {"ratio", band.dynamics.ratio},
+            {"attack", band.dynamics.attackMs},
+            {"release", band.dynamics.releaseMs},
         });
     }
     return list;
@@ -175,6 +182,13 @@ void ChaosEqWrap::setAutoGain(bool enabled)
 {
     if (const auto next = chaoseq::withAutoGain(m_settings, enabled)) commit(*next);
 }
+
+void ChaosEqWrap::setLinearPhase(bool enabled)
+{
+    if (const auto next = chaoseq::withLinearPhase(m_settings, enabled)) commit(*next);
+}
+
+QString ChaosEqWrap::linearPhaseHint() const { return QString::fromStdString(chaoseq::linearPhaseHint(sampleRate())); }
 
 QVariantList ChaosEqWrap::curveFrequencies() const
 {
@@ -228,7 +242,9 @@ bool ChaosEqWrap::removeBand(int slot)
 bool ChaosEqWrap::setBand(int slot, const QVariantMap& changes)
 {
     chaoseq::BandChange change;
-    for (const auto& [key, out] : {std::pair{"frequency", &change.frequency}, std::pair{"gain", &change.gain}, std::pair{"q", &change.q}}) {
+    for (const auto& [key, out] : {std::pair{"frequency", &change.frequency}, std::pair{"gain", &change.gain}, std::pair{"q", &change.q},
+                                   std::pair{"threshold", &change.threshold}, std::pair{"ratio", &change.ratio},
+                                   std::pair{"attack", &change.attack}, std::pair{"release", &change.release}}) {
         if (!changes.contains(key)) continue;
         bool ok = false;
         const double value = changes.value(key).toDouble(&ok);
@@ -239,6 +255,7 @@ bool ChaosEqWrap::setBand(int slot, const QVariantMap& changes)
     if (changes.contains("slope")) change.slope = changes.value("slope").toInt();
     if (changes.contains("bypass")) change.bypass = changes.value("bypass").toBool();
     if (changes.contains("solo")) change.solo = changes.value("solo").toBool();
+    if (changes.contains("dynamic")) change.dynamic = changes.value("dynamic").toBool();
     const auto next = chaoseq::withBandChange(m_settings, slot, change);
     return next && commit(*next);
 }
@@ -251,6 +268,9 @@ void ChaosEqWrap::removeAllBands()
 QString ChaosEqWrap::formatFrequency(double hz) const { return QString::fromStdString(chaoseq::frequencyText(hz)); }
 QString ChaosEqWrap::formatGain(double db) const { return QString::fromStdString(chaoseq::gainText(db)); }
 QString ChaosEqWrap::formatQ(double q) const { return QString::fromStdString(chaoseq::qText(q)); }
+QString ChaosEqWrap::formatThreshold(double db) const { return QString::fromStdString(chaoseq::thresholdText(db)); }
+QString ChaosEqWrap::formatRatio(double ratio) const { return QString::fromStdString(chaoseq::ratioText(ratio)); }
+QString ChaosEqWrap::formatTime(double ms) const { return QString::fromStdString(chaoseq::timeText(ms)); }
 
 QString ChaosEqWrap::shapeTitle(const QString& id) const
 {
@@ -290,5 +310,5 @@ QString ChaosEqWrap::describeBand(const QVariantMap& band) const
         band.value("slot").toInt(), shapeTitle(band.value("shape").toString()).toStdString(),
         formatFrequency(band.value("frequency").toDouble()).toStdString(), band.value("usesGain").toBool(),
         formatGain(band.value("gain").toDouble()).toStdString(), formatQ(band.value("q").toDouble()).toStdString(),
-        band.value("bypass").toBool()));
+        band.value("bypass").toBool(), band.value("dynamicActive").toBool()));
 }

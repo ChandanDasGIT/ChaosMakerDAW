@@ -22,9 +22,9 @@ TEST(chaoseqcurve, empty_eq_is_a_flat_line)
 TEST(chaoseqcurve, total_is_the_sum_of_active_bands_and_bypassed_bands_still_draw)
 {
     chaoseq::Settings s;
-    s.bands[2] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::Bell, 1000.0, 6.0, 1.0, eqband::Slope::Db12}};
-    s.bands[5] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::LowShelf, 100.0, -4.0, eqband::DefaultQ, eqband::Slope::Db12}};
-    s.bands[9] = {true, true, false, chaoseq::Placement::Stereo, {eqband::Shape::Bell, 5000.0, 12.0, 1.0, eqband::Slope::Db12}};
+    s.bands[2] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::Bell, 1000.0, 6.0, 1.0, eqband::Slope::Db12}, {}};
+    s.bands[5] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::LowShelf, 100.0, -4.0, eqband::DefaultQ, eqband::Slope::Db12}, {}};
+    s.bands[9] = {true, true, false, chaoseq::Placement::Stereo, {eqband::Shape::Bell, 5000.0, 12.0, 1.0, eqband::Slope::Db12}, {}};
     s.outputGainDb = 10.0;   // not part of the curve
     const auto c = chaoseq::curve(s, 48000.0, 200);
     CHECK(c.bandDb[2].size() == 200 && c.bandDb[5].size() == 200 && c.bandDb[9].size() == 200);
@@ -40,7 +40,7 @@ TEST(chaoseqcurve, total_is_the_sum_of_active_bands_and_bypassed_bands_still_dra
 TEST(chaoseqcurve, frequencies_past_nyquist_hold_the_last_real_value)
 {
     chaoseq::Settings s;
-    s.bands[0] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::HighShelf, 8000.0, 6.0, eqband::DefaultQ, eqband::Slope::Db12}};
+    s.bands[0] = {true, false, false, chaoseq::Placement::Stereo, {eqband::Shape::HighShelf, 8000.0, 6.0, eqband::DefaultQ, eqband::Slope::Db12}, {}};
     const auto c = chaoseq::curve(s, 22050.0, 100);   // Nyquist 11 kHz, curve goes to 20 kHz
     for (double v : c.totalDb) CHECK(std::isfinite(v));
     CHECK(c.totalDb.back() == c.totalDb[c.totalDb.size() - 2]);

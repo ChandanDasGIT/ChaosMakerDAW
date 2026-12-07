@@ -125,9 +125,10 @@ TEST(acousticguitar, zones_take_the_settings_and_one_string_plays_one_note)
 {
     FakeGuitar fake("zones");
     const auto picks = acousticguitar::findPicks(testLayout(), fake.folder.string());
-    std::map<std::string, std::shared_ptr<const AudioData>> audio;
-    auto data = std::make_shared<AudioData>();
-    data->frames = 10; data->channels = {std::vector<float>(10, 0.5f)};
+    std::map<std::string, std::shared_ptr<const SampleAudio>> audio;
+    AudioData decoded;
+    decoded.frames = 10; decoded.channels = {std::vector<float>(10, 0.5f)};
+    const auto data = SampleAudio::from(decoded);
     for (const auto& p : picks) audio[p.path] = data;
     audio[picks[0].path] = nullptr;                                  // an unreadable file: left out
 

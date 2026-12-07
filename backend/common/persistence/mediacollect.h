@@ -14,7 +14,8 @@
 // project is saved pointing at the copies by relative paths, so the folder can be moved or
 // sent elsewhere whole. Files already inside the project's folder stay where they are; a copy
 // made by an earlier save (the same name and bytes) is reused. The open session keeps playing the
-// files it has. Runs off the audio thread.
+// files it has. Cabinet IR files named by the tracks' pedalboards (trackEffects, one JSON per
+// track) are copied the same way. Runs off the audio thread.
 namespace persistence {
 
 struct MediaCollection {
@@ -23,6 +24,10 @@ struct MediaCollection {
 };
 
 MediaCollection collectMedia(const Project& project, const TrackList::MediaPaths& media,
-                             const std::filesystem::path& projectFile);
+                             const std::filesystem::path& projectFile,
+                             const std::vector<std::string>& trackEffects = {});
+
+// The cabinet IR files a track's pedalboard JSON names (each pedal's "irPath"), as stored.
+std::vector<std::string> cabinetIrPaths(const std::string& trackEffects);
 
 } // namespace persistence

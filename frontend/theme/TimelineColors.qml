@@ -24,6 +24,10 @@ QtObject {
     readonly property color clipLabel:          "#f0f0f0"
     readonly property color clipNeutral:        "#868b94"   // a clip on a track without a colour (shaded like a track colour)
     readonly property color waveform:           "#d6edf0"
+    readonly property color take:               "#2c3036"   // a take in its lane
+    readonly property color takeActive:         "#3d5a73"   // the take its clip plays
+    readonly property color takeBorder:         "#454b54"
+    readonly property color takeComp:           "#5058b7b1" // the range being comped in
     readonly property color trimHandle:         "#24ffffff" // clip edge handles: faint white (accent on hover)
 
     // ---- selections (border: Theme.accent) ----

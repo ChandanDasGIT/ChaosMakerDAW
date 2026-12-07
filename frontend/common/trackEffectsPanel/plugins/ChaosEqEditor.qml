@@ -426,7 +426,9 @@ Item {
                         spacing: 8
                         readonly property var band: root.selectedBand ?? ({ slot: 0, shape: "bell", slope: 12, frequency: 1000,
                                                                               gain: 0, q: 1, placement: "stereo", bypass: false,
-                                                                              solo: false, usesGain: true, usesSlope: false })
+                                                                              solo: false, usesGain: true, usesSlope: false,
+                                                                              dynamic: false, dynamicActive: false, usesDynamics: true,
+                                                                              threshold: -20, ratio: 2, attack: 10, release: 120 })
 
                         RowLayout {
                             spacing: 8
@@ -440,6 +442,16 @@ Item {
                                 font.pixelSize: Theme.bodySize
                                 font.bold: true
                                 Layout.fillWidth: true
+                            }
+                            ToggleChip {
+                                objectName: "chaosEqDynamic"
+                                text: "DYNAMIC"
+                                implicitWidth: 76; implicitHeight: 26
+                                enabled: inspector.band.usesDynamics
+                                opacity: enabled ? 1 : 0.45
+                                active: inspector.band.dynamic
+                                tooltip: "Move the gain only while this band's region is over the threshold"
+                                onClicked: bridge.setBand(root.selectedSlot, { dynamic: !inspector.band.dynamic })
                             }
                         }
 
@@ -497,6 +509,54 @@ Item {
                             onMoved: v => bridge.setBand(root.selectedSlot, { q: v })
                         }
 
+                        GridLayout {
+                            objectName: "chaosEqDynamics"
+                            visible: inspector.band.dynamicActive
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 10
+                            rowSpacing: 6
+                            ValueSlider {
+                                objectName: "chaosEqThreshold"
+                                label: "Threshold"
+                                valueText: bridge.formatThreshold(value)
+                                from: bridge.minThreshold
+                                to: bridge.maxThreshold
+                                value: inspector.band.threshold
+                                onMoved: v => bridge.setBand(root.selectedSlot, { threshold: v })
+                            }
+                            ValueSlider {
+                                objectName: "chaosEqRatio"
+                                label: "Ratio"
+                                valueText: bridge.formatRatio(value)
+                                logScale: true
+                                from: bridge.minRatio
+                                to: bridge.maxRatio
+                                value: inspector.band.ratio
+                                onMoved: v => bridge.setBand(root.selectedSlot, { ratio: v })
+                            }
+                            ValueSlider {
+                                objectName: "chaosEqAttack"
+                                label: "Attack"
+                                valueText: bridge.formatTime(value)
+                                logScale: true
+                                from: bridge.minAttack
+                                to: bridge.maxAttack
+                                value: inspector.band.attack
+                                onMoved: v => bridge.setBand(root.selectedSlot, { attack: v })
+                            }
+                            ValueSlider {
+                                objectName: "chaosEqRelease"
+                                label: "Release"
+                                valueText: bridge.formatTime(value)
+                                logScale: true
+                                from: bridge.minRelease
+                                to: bridge.maxRelease
+                                value: inspector.band.release
+                                onMoved: v => bridge.setBand(root.selectedSlot, { release: v })
+                            }
+                        }
+
                         FieldLabel { text: "Stereo" }
                         ThemedComboBox {
                             id: placementBox
@@ -542,7 +602,18 @@ Item {
 
                     Item { Layout.fillHeight: true }
                     Rectangle { Layout.fillWidth: true; height: 1; color: Theme.divider }
-                    Text { text: "OUTPUT"; color: Theme.textMuted; font.pixelSize: Theme.captionSize; font.letterSpacing: 1 }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "OUTPUT"; color: Theme.textMuted; font.pixelSize: Theme.captionSize; font.letterSpacing: 1; Layout.fillWidth: true }
+                        ToggleChip {
+                            objectName: "chaosEqLinearPhase"
+                            text: "LINEAR PHASE"
+                            implicitWidth: 100; implicitHeight: 26
+                            active: bridge.linearPhase
+                            tooltip: bridge.linearPhaseHint
+                            onClicked: bridge.linearPhase = !bridge.linearPhase
+                        }
+                    }
                     ValueSlider {
                         objectName: "chaosEqOutput"
                         label: "Output gain"

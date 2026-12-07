@@ -54,7 +54,7 @@ void SamplerVoice::start(const SampleZone& zone, int key, int velocity, double o
     const float velocityGain = zone.velocityCurve ? (*zone.velocityCurve)[std::size_t(velocity)] : vel * vel;
     const float gain = velocityGain * std::pow(10.0f, zone.volumeDb / 20.0f);
     const float pan = std::clamp(std::isfinite(zone.pan) ? zone.pan : 0.0f, -1.0f, 1.0f);
-    if (audio.channels.size() >= 2) {                      // balance
+    if (audio.channelCount() >= 2) {                       // balance
         m_gainLeft = gain * std::min(1.0f, 1.0f - pan);
         m_gainRight = gain * std::min(1.0f, 1.0f + pan);
     } else {                                               // equal power, unity in the centre
@@ -145,10 +145,8 @@ float SamplerVoice::sampleAt(int channel, std::int64_t index) const noexcept
 {
     if (m_looping && index > m_loopEnd)
         index = m_loopStart + (index - m_loopEnd - 1) % (m_loopEnd - m_loopStart + 1);
-    const auto& data = m_zone->audio->channels[std::size_t(channel)];
-    const std::int64_t frames = std::min<std::int64_t>(m_zone->audio->frames, std::int64_t(data.size()));
-    if (index < 0 || index >= frames) return 0.0f;
-    return data[std::size_t(index)];
+    if (index < 0 || index >= m_zone->audio->frames) return 0.0f;
+    return m_zone->audio->at(std::size_t(channel), index);
 }
 
 // 4-point, 3rd-order Hermite between index and index + 1.
@@ -191,7 +189,7 @@ float SamplerVoice::nextEnvelope() noexcept
 void SamplerVoice::render(float* left, float* right, int frames, double pitch) noexcept
 {
     if (m_stage == Stage::Off || !m_zone) return;
-    const bool stereo = m_zone->audio->channels.size() >= 2;
+    const bool stereo = m_zone->audio->channelCount() >= 2;
     const std::int64_t length = m_zone->audio->frames;
 
     int i = 0;

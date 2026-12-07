@@ -29,13 +29,16 @@ class ChaosEqWrap : public QObject {
     Q_PROPERTY(bool analyzerEnabled READ analyzerEnabled WRITE setAnalyzerEnabled NOTIFY analyzerEnabledChanged)
 
     // Bands in use: [{slot, shape, slope, frequency, gain, q, placement, bypass, solo,
-    //                 usesGain, usesSlope}], in slot order.
+    //                 usesGain, usesSlope, dynamic, dynamicActive, usesDynamics, threshold,
+    //                 ratio, attack, release}], in slot order.
     Q_PROPERTY(QVariantList bands READ bands NOTIFY settingsChanged)
     Q_PROPERTY(int bandCount READ bandCount NOTIFY settingsChanged)
     Q_PROPERTY(bool canAddBand READ canAddBand NOTIFY settingsChanged)
     Q_PROPERTY(double outputGain READ outputGain WRITE setOutputGain NOTIFY settingsChanged)
     Q_PROPERTY(bool autoGain READ autoGain WRITE setAutoGain NOTIFY settingsChanged)
     Q_PROPERTY(double autoGainAmount READ autoGainAmount NOTIFY settingsChanged)
+    Q_PROPERTY(bool linearPhase READ linearPhase WRITE setLinearPhase NOTIFY settingsChanged)
+    Q_PROPERTY(QString linearPhaseHint READ linearPhaseHint NOTIFY trackModelChanged)
     // Display: frequencies (Hz, log spaced 20 Hz - 20 kHz), the summed curve (dB) and each
     // band's own curve ({slot: [dB...]}), all at those frequencies.
     Q_PROPERTY(QVariantList curveFrequencies READ curveFrequencies CONSTANT)
@@ -57,6 +60,14 @@ class ChaosEqWrap : public QObject {
     Q_PROPERTY(double maxQ READ maxQ CONSTANT)
     Q_PROPERTY(double minOutputGain READ minOutputGain CONSTANT)
     Q_PROPERTY(double maxOutputGain READ maxOutputGain CONSTANT)
+    Q_PROPERTY(double minThreshold READ minThreshold CONSTANT)
+    Q_PROPERTY(double maxThreshold READ maxThreshold CONSTANT)
+    Q_PROPERTY(double minRatio READ minRatio CONSTANT)
+    Q_PROPERTY(double maxRatio READ maxRatio CONSTANT)
+    Q_PROPERTY(double minAttack READ minAttack CONSTANT)
+    Q_PROPERTY(double maxAttack READ maxAttack CONSTANT)
+    Q_PROPERTY(double minRelease READ minRelease CONSTANT)
+    Q_PROPERTY(double maxRelease READ maxRelease CONSTANT)
 
 public:
     static constexpr int CurvePoints = 256;
@@ -81,6 +92,9 @@ public:
     bool autoGain() const { return m_settings.autoGain; }
     void setAutoGain(bool enabled);
     double autoGainAmount() const { return chaoseq::autoGainDb(m_settings); }
+    bool linearPhase() const { return m_settings.linearPhase; }
+    void setLinearPhase(bool enabled);
+    QString linearPhaseHint() const;
     QVariantList curveFrequencies() const;
     QVariantList totalCurve() const;
     QVariantMap bandCurves() const;
@@ -98,6 +112,14 @@ public:
     double maxQ() const { return eqband::MaxQ; }
     double minOutputGain() const { return chaoseq::MinOutputDb; }
     double maxOutputGain() const { return chaoseq::MaxOutputDb; }
+    double minThreshold() const { return chaoseq::MinThresholdDb; }
+    double maxThreshold() const { return chaoseq::MaxThresholdDb; }
+    double minRatio() const { return chaoseq::MinRatio; }
+    double maxRatio() const { return chaoseq::MaxRatio; }
+    double minAttack() const { return chaoseq::MinAttackMs; }
+    double maxAttack() const { return chaoseq::MaxAttackMs; }
+    double minRelease() const { return chaoseq::MinReleaseMs; }
+    double maxRelease() const { return chaoseq::MaxReleaseMs; }
 
     // A new bell band at this point; returns its slot, or -1 (no track, or all 24 in use).
     // A band as the editor lists it (slot, shape, frequency, usesGain, gain, q, bypass).
@@ -105,7 +127,7 @@ public:
     Q_INVOKABLE int addBand(double frequencyHz, double gainDb);
     Q_INVOKABLE bool removeBand(int slot);
     // Changes any of: shape (id), slope (dB/oct), frequency, gain, q, placement (id), bypass,
-    // solo. Values are clamped into range; unknown shape/placement ids or slopes refuse the
+    // solo, dynamic, threshold, ratio, attack, release. Values are clamped into range; unknown shape/placement ids or slopes refuse the
     // whole change. Solo is exclusive: soloing one band un-solos the others.
     Q_INVOKABLE bool setBand(int slot, const QVariantMap& changes);
     Q_INVOKABLE void removeAllBands();
@@ -113,6 +135,9 @@ public:
     Q_INVOKABLE QString formatFrequency(double hz) const;
     Q_INVOKABLE QString formatGain(double db) const;
     Q_INVOKABLE QString formatQ(double q) const;
+    Q_INVOKABLE QString formatThreshold(double db) const;
+    Q_INVOKABLE QString formatRatio(double ratio) const;
+    Q_INVOKABLE QString formatTime(double ms) const;
     Q_INVOKABLE QString shapeTitle(const QString& id) const;
 
     // Test hook: one analyzer poll with a given elapsed time (the timer calls this with the real one).

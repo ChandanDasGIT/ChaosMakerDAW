@@ -106,7 +106,8 @@ void TrackListModelWrap::syncLayout()
     for (std::size_t i = 0; i < m_project.tracks().size(); ++i) {
         const auto& track = m_project.tracks()[i];
         rows.push_back({track->volumeEnvelope.shown() && !track->volumeEnvelope.overClips(),
-                        track->rowHeight, track->envelopeHeight, nest[i].hidden});   // restMap U9
+                        track->rowHeight, track->envelopeHeight, nest[i].hidden,     // restMap U9
+                        m_state.takeLaneCount(track->id)});
     }
     if (rows == m_layout.rows()) return;
     m_layout.setRowSpecs(std::move(rows));
@@ -138,6 +139,67 @@ QVariantList TrackListModelWrap::envelopeHeights() const
 {
     QVariantList result;
     for (int row = 0; row < m_layout.count(); ++row) result.append(m_layout.envelopeHeightOf(row));
+    return result;
+}
+
+QVariantList TrackListModelWrap::takeLaneCounts() const
+{
+    QVariantList result;
+    for (int row = 0; row < m_layout.count(); ++row) result.append(m_layout.takeLaneCount(row));
+    return result;
+}
+
+QVariantList TrackListModelWrap::takeLanesHeights() const
+{
+    QVariantList result;
+    for (int row = 0; row < m_layout.count(); ++row) result.append(m_layout.takeLanesHeight(row));
+    return result;
+}
+
+QVariantMap TrackListModelWrap::takeLanes() const
+{
+    QVariantMap result;
+    const auto& tempo = m_project.tempo();
+    for (const auto& track : m_project.tracks()) {
+        QVariantList blocks;
+        for (const auto& block : m_state.takeBlocks(track->id)) {
+            const double startBeat = tempo.beatAt(double(block.start));
+            blocks.append(QVariantMap{{"clipId", block.clipId}, {"take", block.take}, {"startBeat", startBeat},
+                                      {"lengthBeats", tempo.beatAt(double(block.start + block.length)) - startBeat},
+                                      {"active", block.active}, {"label", QString::fromStdString(takelanes::label(block.take))}});
+        }
+        result.insert(QString::number(track->id), blocks);
+    }
+    return result;
+}
+
+bool TrackListModelWrap::takeLanesShown(int trackId) const
+{
+    const auto* track = m_project.findTrack(trackId);
+    return track && track->takeLanesShown;
+}
+
+bool TrackListModelWrap::toggleTakeLanes(int trackId)
+{
+    const auto change = m_state.toggleTakeLanes(trackId);
+    if (change.changed) notifyEnvelope(trackId, {TakeLanesShownRole});   // dataChanged: the layout follows
+    return change.accepted;
+}
+
+bool TrackListModelWrap::pickTake(int trackId, int clipId, int take, double fromBeat, double toBeat, bool dragged)
+{
+    const auto change = m_state.pickTake(trackId, clipId, take, fromBeat, toBeat, dragged);
+    if (change.changed) notifyClipEdit(trackId);
+    return change.changed;
+}
+
+QVariantList TrackListModelWrap::takeWaveform(int trackId, int clipId, int take, int bins, double from, double to) const
+{
+    QVariantList result;
+    const auto clip = m_state.takeClip(trackId, clipId, take);
+    const auto audio = clip ? m_state.clipAudio(*clip) : nullptr;
+    if (clip && audio) for (const auto& peak : ::clipWaveform(*clip, *audio, m_project.tempo().sampleRate(), bins, from, to))
+        result.append(QVariant(QVariantList{peak[0], peak[1]}));
     return result;
 }
 
@@ -344,6 +406,7 @@ QVariant TrackListModelWrap::data(const QModelIndex& index, int role) const
     case FolderHasTracksRole: return m_project.nesting()[std::size_t(index.row())].hasChildren;
     case InFolderRole: return m_project.nesting()[std::size_t(index.row())].parentId != 0;
     case TakesInputRole: return track.takesInput();
+    case TakeLanesShownRole: return track.takeLanesShown;
     case EnvelopePointsRole: {
         QVariantList result;
         for (const auto& point : m_state.envelopePointBeats(track.id))
@@ -422,7 +485,8 @@ QHash<int, QByteArray> TrackListModelWrap::roleNames() const
         {HiddenInFolderRole, "hiddenInFolder"},
         {FolderHasTracksRole, "folderHasTracks"},
         {InFolderRole, "inFolder"},
-        {TakesInputRole, "takesInput"}
+        {TakesInputRole, "takesInput"},
+        {TakeLanesShownRole, "takeLanesShown"}
     };
 }
 
@@ -772,6 +836,7 @@ bool TrackListModelWrap::setChaosEq(int trackId, const chaoseq::Settings& settin
 {
     const auto change = m_state.setChaosEq(trackId, settings);
     if (change.changed) emit chaosEqChanged(trackId);
+    if (change.needsRebuild) emit projectChanged();
     return change.accepted;
 }
 
@@ -958,6 +1023,7 @@ void TrackListModelWrap::importEffectChain(int trackId, const persistence::chain
         if (m_state.isMonitored(trackId)) emit cleanMonitorEqChanged();
     }
     if (done.chaosEq) emit chaosEqChanged(trackId);
+    if (done.needsRebuild) emit projectChanged();
     if (done.harmonium) emit harmoniumChanged(trackId);
     if (done.drumkit) emit drumKitChanged(trackId);
     if (done.electrodrums) emit electroDrumsChanged(trackId);

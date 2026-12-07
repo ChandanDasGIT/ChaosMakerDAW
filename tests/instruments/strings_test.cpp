@@ -165,9 +165,9 @@ TEST(strings, a_held_sample_gets_a_seamless_loop_in_its_steady_part)
     // left out: the fade reaches that 0.15 s into it).
     CHECK(looped.loopStart > 48000 * 0.6 && looped.loopEnd < steady + 0.15 * 48000 && looped.loopStart < looped.loopEnd);
     CHECK(looped.loopEnd - looped.loopStart >= 48000);
-    CHECK(looped.audio->frames == looped.loopEnd + 1 && looped.audio->channels.size() == 2);
+    CHECK(looped.audio->frames == looped.loopEnd + 1 && looped.audio->channelCount() == 2);
     // Playing on from the end into the start is no bigger a step than the wave itself takes.
-    const auto& data = looped.audio->channels[0];
+    const auto& data = looped.audio->pcmFloat.at(0);              // crossfaded: kept as float
     const double maxStep = 0.5 * 2.0 * M_PI * 220.0 / 48000.0;
     CHECK(std::abs(data[std::size_t(looped.loopStart)] - data[std::size_t(looped.loopEnd)]) <= maxStep * 1.5);
     // ... and the level stays even through the crossfade.
@@ -182,7 +182,7 @@ TEST(strings, a_held_sample_gets_a_seamless_loop_in_its_steady_part)
     auto shortOne = std::make_shared<AudioData>();
     shortOne->sampleRate = 48000.0; shortOne->frames = 48000; shortOne->channels = {std::vector<float>(48000, 0.25f)};
     const auto plain = strings::makeLoop(shortOne);
-    CHECK(!plain.looping && plain.audio == shortOne);
+    CHECK(!plain.looping && plain.audio && plain.audio->frames == 48000 && plain.audio->pcm16.size() == 1);
     CHECK(!strings::makeLoop(nullptr).looping);
 }
 
@@ -190,8 +190,9 @@ TEST(strings, zones_cover_the_keys_split_the_loudness_and_take_the_settings)
 {
     FakeKit kit("zones");
     strings::ArticulationSamples sustain, pizz;
-    auto data = std::make_shared<AudioData>();
-    data->frames = 10; data->channels = {std::vector<float>(10, 0.5f)};
+    AudioData decoded;
+    decoded.frames = 10; decoded.channels = {std::vector<float>(10, 0.5f)};
+    const auto data = SampleAudio::from(decoded);
     for (int s = 0; s < strings::SectionCount; ++s) {
         for (const auto& sample : strings::findSamples(kit.folder.string(), Section(s), Articulation::Sustain))
             sustain[std::size_t(s)].push_back({sample, {data, true, 2, 8}});
@@ -377,8 +378,9 @@ TEST(strings, sustain_lets_a_note_die_away_slowly_until_the_next_key)
     // The held notes' release becomes the sustain time; short notes keep theirs.
     FakeKit kit("sustain");
     strings::ArticulationSamples sustain, pizz;
-    auto data = std::make_shared<AudioData>();
-    data->frames = 10; data->channels = {std::vector<float>(10, 0.5f)};
+    AudioData decoded;
+    decoded.frames = 10; decoded.channels = {std::vector<float>(10, 0.5f)};
+    const auto data = SampleAudio::from(decoded);
     for (int sec = 0; sec < strings::SectionCount; ++sec) {
         for (const auto& sample : strings::findSamples(kit.folder.string(), Section(sec), Articulation::Sustain))
             sustain[std::size_t(sec)].push_back({sample, {data, true, 2, 8}});

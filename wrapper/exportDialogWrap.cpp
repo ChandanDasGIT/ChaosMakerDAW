@@ -4,6 +4,7 @@
 #include "wrapper/common/engine/engineController.h"
 
 #include <QMetaObject>
+#include <QVariantMap>
 #include <QStandardPaths>
 #include <QThreadPool>
 
@@ -33,6 +34,20 @@ bool ExportDialogWrap::startExport(const QUrl& file, double startBeat, double en
                      normalise, normalisePeakDb);
 }
 
+QVariantList ExportDialogWrap::formats() const
+{
+    QVariantList list;
+    for (const auto& f : exportdialog::formats())
+        list << QVariantMap{{"key", QString::fromStdString(f.key)}, {"label", QString::fromStdString(f.label)},
+                            {"ext", QString::fromStdString(f.extension)}};
+    return list;
+}
+
+QStringList ExportDialogWrap::fileFilters(const QString& format) const
+{
+    return {QString::fromStdString(exportdialog::fileFilter(format.toStdString()))};
+}
+
 QStringList ExportDialogWrap::rangeNames(bool hasSelection, bool hasRegions) const
 {
     QStringList names;
@@ -50,38 +65,46 @@ bool ExportDialogWrap::rangeIsRegions(int index, bool hasSelection, bool hasRegi
     return exportdialog::rangeAt(index, hasSelection, hasRegions) == exportdialog::Range::Regions;
 }
 
-QString ExportDialogWrap::rangeMessage(int rangeIndex, bool hasSelection, bool hasRegions) const
+QString ExportDialogWrap::rangeMessage(int rangeIndex, bool hasSelection, bool hasRegions, bool stems) const
 {
-    return QString::fromStdString(exportdialog::cannotStartMessage(exportdialog::rangeAt(rangeIndex, hasSelection, hasRegions),
-                                                                   songEndBeats() <= 0));
+    const auto* controller = engine();
+    const auto* model = controller ? controller->projectModel() : nullptr;
+    const auto range = exportdialog::rangeAt(rangeIndex, hasSelection, hasRegions);
+    return QString::fromStdString(model ? exportdialog::cannotStartMessage(model->project(), range, stems)
+                                        : exportdialog::cannotStartMessage(range, true, stems));
+}
+
+bool ExportDialogWrap::normaliseApplies(bool stems) const
+{
+    return exportdialog::normaliseApplies(stems);
 }
 
 bool ExportDialogWrap::startRangeExport(const QUrl& file, int rangeIndex, bool hasSelection, bool hasRegions,
                                         double selectionStart, double selectionEnd, const QVariantList& regionIds,
                                         const QString& format, int mp3Kbps, double tailSeconds, bool normalise,
-                                        double normalisePeakDb)
+                                        double normalisePeakDb, bool stems)
 {
     std::vector<int> ids;
     for (const auto& id : regionIds) ids.push_back(id.toInt());
     return startJobs(file, exportdialog::rangeAt(rangeIndex, hasSelection, hasRegions), selectionStart, selectionEnd,
-                     ids, format, mp3Kbps, tailSeconds, normalise, normalisePeakDb);
+                     ids, format, mp3Kbps, tailSeconds, normalise, normalisePeakDb, stems);
 }
 
 bool ExportDialogWrap::startJobs(const QUrl& file, exportdialog::Range range, double startBeat, double endBeat,
                                  const std::vector<int>& regionIds, const QString& format, int mp3Kbps,
-                                 double tailSeconds, bool normalise, double normalisePeakDb)
+                                 double tailSeconds, bool normalise, double normalisePeakDb, bool stems)
 {
     auto* controller = engine();
     auto* model = controller ? controller->projectModel() : nullptr;
     if (!model || m_exporting || controller->takeBusy() || controller->recording() || !file.isLocalFile()) return false;
     if (!exportdialog::isFormat(format.toStdString())) return false;
     const auto jobs = exportdialog::jobs(model->project(), range, startBeat, endBeat, regionIds,
-                                         file.toLocalFile().toStdString(), tailSeconds, controller->bpm());
+                                         file.toLocalFile().toStdString(), tailSeconds, controller->bpm(), stems);
     if (jobs.empty()) return false;
     auto snapshots = controller->suspendForOfflineRenders(int(jobs.size()));
     m_exporting = true;
     m_exportProgress = 0.0;
-    m_exportStatus = QString::fromStdString(exportdialog::queueText(0, int(jobs.size())));
+    m_exportStatus = QString::fromStdString(exportdialog::queueText(0, int(jobs.size()), stems));
     m_cancel = std::make_shared<std::atomic<bool>>(false);
     emit exportChanged();
     controller->showTransportMessage(QString::fromUtf8(exportdialog::Exporting.data(), qsizetype(exportdialog::Exporting.size())));
@@ -95,11 +118,11 @@ bool ExportDialogWrap::startJobs(const QUrl& file, exportdialog::Range range, do
     QPointer<ExportDialogWrap> self(this);
     auto work = std::make_shared<std::vector<std::unique_ptr<EngineSnapshot>>>(std::move(snapshots));
     const int count = int(jobs.size());
-    QThreadPool::globalInstance()->start([self, work, jobs, options, cancel, count] {
+    QThreadPool::globalInstance()->start([self, work, jobs, options, cancel, count, stems] {
         const auto result = exportdialog::exportQueue(
             std::move(*work), jobs, options,
-            [self, count](int index) {
-                const auto text = QString::fromStdString(exportdialog::queueText(index, count));
+            [self, count, stems](int index) {
+                const auto text = QString::fromStdString(exportdialog::queueText(index, count, stems));
                 if (self) QMetaObject::invokeMethod(self, [self, text] {
                     if (!self) return;
                     self->m_exportStatus = text;

@@ -258,7 +258,7 @@ TEST(snapshotbuilder, sync_track_eq)
     fxMap[t1.id] = fx;
     chaoseq::Settings chaos;
     chaos.bands[4] = {true, false, false, chaoseq::Placement::Mid,
-                      {eqband::Shape::HighShelf, 6000.0, -3.0, 1.0, eqband::Slope::Db24}};
+                      {eqband::Shape::HighShelf, 6000.0, -3.0, 1.0, eqband::Slope::Db24}, {}};
     chaos.outputGainDb = 2.0;
     CHECK(project.setTrackChaosEq(t1.id, chaos));
 

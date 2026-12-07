@@ -1015,6 +1015,14 @@ bool Project::setEnvelopeShown(int trackId, bool shown)
     return true;
 }
 
+bool Project::setTakeLanesShown(int trackId, bool shown)
+{
+    auto* track = findTrack(trackId);
+    if (!track) return false;
+    track->takeLanesShown = shown;
+    return true;
+}
+
 bool Project::setEnvelopeOverClips(int trackId, bool overClips)
 {
     auto* track = findTrack(trackId);

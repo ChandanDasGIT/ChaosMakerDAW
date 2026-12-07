@@ -33,6 +33,10 @@ public:
     double exportProgress() const { return m_exportProgress; }
     QString exportStatus() const { return m_exportStatus; }
 
+    // The Format box: {key, label, ext} for each choice, and the file chooser's filter for one.
+    Q_INVOKABLE QVariantList formats() const;
+    Q_INVOKABLE QStringList fileFilters(const QString& format) const;
+
     // The Range box: its names, the one offered first, and whether a choice is the regions
     // (the dialog then lists them to tick).
     Q_INVOKABLE QStringList rangeNames(bool hasSelection, bool hasRegions) const;
@@ -40,16 +44,19 @@ public:
     Q_INVOKABLE bool rangeIsRegions(int index, bool hasSelection, bool hasRegions) const;
     // Exports the Range choice: the whole song or the selection as startExport does, or every
     // ticked region to its own file next to `file`, one after another. False as startExport.
+    // stems: one file per track instead of the mix (exportdialog::stemTracks).
     Q_INVOKABLE bool startRangeExport(const QUrl& file, int rangeIndex, bool hasSelection, bool hasRegions,
                                       double selectionStart, double selectionEnd, const QVariantList& regionIds,
                                       const QString& format, int mp3Kbps, double tailSeconds, bool normalise,
-                                      double normalisePeakDb);
+                                      double normalisePeakDb, bool stems = false);
     // Why startRangeExport() said no.
-    Q_INVOKABLE QString rangeMessage(int rangeIndex, bool hasSelection, bool hasRegions) const;
+    Q_INVOKABLE QString rangeMessage(int rangeIndex, bool hasSelection, bool hasRegions, bool stems = false) const;
+    // Whether the Normalise choice is used (not for stems).
+    Q_INVOKABLE bool normaliseApplies(bool stems) const;
 
     // Renders startBeat..endBeat (endBeat <= startBeat: the whole song, from its start to the end
     // of its last clip) plus tailSeconds into `file` on a worker thread; exportFinished follows.
-    // format: "wav16" (dithered), "wav24", "wav32f" or "mp3" (mp3Kbps 128..320). normalise: 0 off,
+    // format: a formats() key, e.g. "wav16" (dithered), "flac24" or "mp3" (mp3Kbps 128..320). normalise: 0 off,
     // else the peak in dBFS (e.g. -1, 0) as normalisePeakDb with normalise true. False (with
     // exportFinished not sent) while recording, exporting or for an empty song / bad range.
     Q_INVOKABLE bool startExport(const QUrl& file, double startBeat, double endBeat, const QString& format,
@@ -74,7 +81,7 @@ private:
     EngineController* engine() const;
     bool startJobs(const QUrl& file, exportdialog::Range range, double startBeat, double endBeat,
                    const std::vector<int>& regionIds, const QString& format, int mp3Kbps, double tailSeconds,
-                   bool normalise, double normalisePeakDb);
+                   bool normalise, double normalisePeakDb, bool stems = false);
 
     QPointer<EngineController> m_engine;
     bool m_exporting = false;

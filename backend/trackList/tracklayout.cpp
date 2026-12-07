@@ -86,12 +86,36 @@ double TrackLayout::rowTop(int row) const noexcept
 double TrackLayout::rowHeight(int row) const noexcept
 {
     if (row >= 0 && row < count() && m_rows[static_cast<std::size_t>(row)].hidden) return 0.0;
-    return trackHeightOf(row) + (hasEnvelopeLane(row) ? envelopeHeightOf(row) : 0.0);
+    return trackHeightOf(row) + takeLanesHeight(row) + (hasEnvelopeLane(row) ? envelopeHeightOf(row) : 0.0);
 }
 
 double TrackLayout::envelopeTop(int row) const noexcept
 {
+    return takeLaneTop(row) + takeLanesHeight(row);
+}
+
+int TrackLayout::takeLaneCount(int row) const noexcept
+{
+    return row >= 0 && row < count() ? std::max(0, m_rows[static_cast<std::size_t>(row)].takeLanes) : 0;
+}
+
+double TrackLayout::takeLanesHeight(int row) const noexcept
+{
+    return takeLaneCount(row) * trackheight::takeLane;
+}
+
+double TrackLayout::takeLaneTop(int row) const noexcept
+{
     return rowTop(row) + trackHeightOf(row);
+}
+
+int TrackLayout::takeLaneAt(double y) const noexcept
+{
+    const int row = rowAt(y);
+    if (row < 0 || row >= count() || rowHeight(row) <= 0.0) return -1;
+    const double inside = y - takeLaneTop(row);
+    if (inside < 0.0 || inside >= takeLanesHeight(row)) return -1;
+    return static_cast<int>(inside / trackheight::takeLane);
 }
 
 std::vector<double> TrackLayout::rowTops() const

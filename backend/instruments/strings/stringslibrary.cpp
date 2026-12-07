@@ -134,7 +134,7 @@ std::vector<Sample> findSamples(const std::string& folder, Section section, Arti
 
 LoopedSample makeLoop(std::shared_ptr<const AudioData> audio)
 {
-    LoopedSample out{audio, false, 0, 0};
+    LoopedSample out{SampleAudio::from(audio), false, 0, 0};
     if (!audio || audio->channels.empty() || audio->frames <= 0) return out;
     for (const auto& channel : audio->channels)
         if (std::int64_t(channel.size()) < audio->frames) return out;
@@ -221,7 +221,7 @@ LoopedSample makeLoop(std::shared_ptr<const AudioData> audio)
         }
         copy->channels.push_back(std::move(data));
     }
-    out.audio = std::move(copy);
+    out.audio = SampleAudio::from(*copy);
     out.looping = true;
     out.loopStart = loopStart;
     out.loopEnd = loopEnd;
@@ -395,7 +395,7 @@ bool Library::load(Articulation articulation)
             } catch (const std::exception&) {
                 continue;                                   // a damaged file: that note is left out
             }
-            set[std::size_t(s)].push_back({sample, isHeld(articulation) ? makeLoop(audio) : LoopedSample{audio, false, 0, 0}});
+            set[std::size_t(s)].push_back({sample, isHeld(articulation) ? makeLoop(audio) : LoopedSample{SampleAudio::from(audio), false, 0, 0}});
         }
     }
     m_samples[std::size_t(a)] = std::move(set);

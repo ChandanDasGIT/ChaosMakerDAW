@@ -4,6 +4,8 @@
 #include "instruments/common/sampler/zonemap.h"
 
 #include <array>
+#include <bit>
+#include <limits>
 #include <cmath>
 #include <memory>
 #include <numbers>
@@ -11,12 +13,12 @@
 
 namespace {
 
-std::shared_ptr<const AudioData> shortSample()
+std::shared_ptr<const SampleAudio> shortSample()
 {
     auto audio = std::make_shared<AudioData>();
     audio->channels = {std::vector<float>(64, 0.5f)};
     audio->frames = 64;
-    return audio;
+    return SampleAudio::from(*audio);
 }
 
 SampleZone zone(int loKey, int hiKey, int loVel = 0, int hiVel = 127)
@@ -105,7 +107,7 @@ TEST(sampler, zonemap_returns_layered_zones_in_order_and_respects_buffer_size)
 TEST(sampler, zonemap_drops_zones_that_can_never_play)
 {
     auto noAudio = zone(60, 60);   noAudio.audio = nullptr;
-    auto empty = zone(60, 60);     empty.audio = std::make_shared<AudioData>();
+    auto empty = zone(60, 60);     empty.audio = SampleAudio::from(AudioData{});
     auto keys = zone(70, 60);
     auto vel = zone(60, 60, 90, 80);
     auto badKey = zone(0, 128);
@@ -128,13 +130,13 @@ namespace {
 
 constexpr double rate = 48000.0;
 
-std::shared_ptr<const AudioData> makeAudio(std::vector<std::vector<float>> channels, double sampleRate = rate)
+std::shared_ptr<const SampleAudio> makeAudio(std::vector<std::vector<float>> channels, double sampleRate = rate)
 {
-    auto audio = std::make_shared<AudioData>();
-    audio->frames = std::int64_t(channels.front().size());
-    audio->channels = std::move(channels);
-    audio->sampleRate = sampleRate;
-    return audio;
+    AudioData audio;
+    audio.frames = std::int64_t(channels.front().size());
+    audio.channels = std::move(channels);
+    audio.sampleRate = sampleRate;
+    return SampleAudio::from(audio);
 }
 
 std::vector<float> ramp(int frames)
@@ -144,7 +146,7 @@ std::vector<float> ramp(int frames)
     return v;
 }
 
-SampleZone plainZone(std::shared_ptr<const AudioData> audio)
+SampleZone plainZone(std::shared_ptr<const SampleAudio> audio)
 {
     SampleZone z;
     z.audio = std::move(audio);
@@ -1122,4 +1124,47 @@ TEST(sampler, the_pitch_wheel_bends_every_voice_within_the_bend_range)
     // A reset centres the wheel.
     sampler.reset();
     CHECK(sampler.bend() == 0.0f);
+}
+
+TEST(sampler, sixteen_bit_samples_are_kept_as_sixteen_bit_and_play_the_same)
+{
+    // Values as a 16-bit file decodes them, in stereo, every step of the range included.
+    std::vector<float> left(4096), right(4096);
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        left[i] = float(double(std::int16_t(i * 16 - 32768)) / 32768.0);
+        right[i] = float(double(std::int16_t(32767 - i * 16)) / 32768.0);
+    }
+    left[7] = -1.0f; right[9] = 32767.0f / 32768.0f;
+    AudioData decoded;
+    decoded.frames = std::int64_t(left.size());
+    decoded.channels = {left, right};
+    decoded.sampleRate = 44100.0;
+    const auto kept = SampleAudio::from(decoded);
+    CHECK(kept->pcm16.size() == 2 && kept->pcmFloat.empty() && kept->channelCount() == 2);
+    CHECK(kept->bytes() == left.size() * 2 * sizeof(std::int16_t));      // half of float
+    CHECK(kept->frames == decoded.frames && kept->sampleRate == 44100.0);
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        CHECK(std::bit_cast<std::uint32_t>(kept->at(0, std::int64_t(i))) == std::bit_cast<std::uint32_t>(left[i]));
+        CHECK(std::bit_cast<std::uint32_t>(kept->at(1, std::int64_t(i))) == std::bit_cast<std::uint32_t>(right[i]));
+    }
+
+    // Anything a 16-bit value cannot hold exactly stays float, untouched.
+    for (const float odd : {0.5f + 1.0f / 65536.0f, 1.0f, -1.5f, -0.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        AudioData other = decoded;
+        other.channels[1][100] = odd;
+        const auto asFloat = SampleAudio::from(other);
+        CHECK(asFloat->pcm16.empty() && asFloat->pcmFloat.size() == 2);
+        CHECK(std::bit_cast<std::uint32_t>(asFloat->at(1, 100)) == std::bit_cast<std::uint32_t>(odd));
+    }
+
+    // A note pitched between samples renders exactly as it did from float.
+    auto floatCopy = std::make_shared<SampleAudio>(*kept);
+    floatCopy->pcmFloat = {left, right};
+    floatCopy->pcm16.clear();
+    const auto a = plainZone(kept), b = plainZone(floatCopy);
+    SamplerVoice va, vb;
+    va.start(a, 63, 100, rate);
+    vb.start(b, 63, 100, rate);
+    const auto outA = render(va, 3000), outB = render(vb, 3000);
+    CHECK(outA.left == outB.left && outA.right == outB.right);
 }

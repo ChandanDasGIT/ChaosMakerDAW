@@ -159,6 +159,7 @@ public:
     Q_INVOKABLE void createClipAt(double beat, int lane);
     Q_INVOKABLE bool canSplit(int track, int clip, double beat) const { return m_timeline.canSplit(track, clip, beat); }
     Q_INVOKABLE double clipEndBeat(int track, int clip) const { return m_timeline.clipEndBeat(track, clip); }
+    Q_INVOKABLE double snapBeat(double beat) const { return m_timeline.snap(beat); }
     Q_INVOKABLE bool isBarLine(double beat, double beatsPerBar) const { return Timeline::isBarLine(beat, beatsPerBar); }
     Q_INVOKABLE QString barLabel(double bar) const { return QString::fromStdString(m_timeline.barLabel(bar)); }
     // Which bar labels / grid lines to draw (shared MusicalGrid rules; see musicalgrid.h).

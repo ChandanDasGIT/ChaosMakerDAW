@@ -2,14 +2,76 @@
 #include "common/core/audiodata.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
+#include <vector>
+
+// A zone's sample as the sampler keeps it. When every value is a 16-bit one (value * 32768 a
+// whole number from -32768 to 32767, as a 16-bit file decodes) it is kept as 16-bit, half the
+// memory of float, and read back as exactly the same float; anything else stays float.
+struct SampleAudio {
+    double sampleRate = 48000.0;
+    std::int64_t frames = 0;
+    std::vector<std::vector<std::int16_t>> pcm16;      // one of the two holds the channels
+    std::vector<std::vector<float>> pcmFloat;
+
+    std::size_t channelCount() const noexcept { return pcm16.empty() ? pcmFloat.size() : pcm16.size(); }
+    float at(std::size_t channel, std::int64_t index) const noexcept
+    {
+        return pcm16.empty() ? pcmFloat[channel][std::size_t(index)]
+                             : float(pcm16[channel][std::size_t(index)]) * (1.0f / 32768.0f);
+    }
+    std::size_t bytes() const noexcept
+    {
+        std::size_t n = 0;
+        for (const auto& c : pcm16) n += c.size() * sizeof(std::int16_t);
+        for (const auto& c : pcmFloat) n += c.size() * sizeof(float);
+        return n;
+    }
+
+    static bool fits16(const std::vector<std::vector<float>>& channels) noexcept
+    {
+        for (const auto& c : channels)
+            for (const float v : c) {
+                const float scaled = v * 32768.0f;
+                if (!(scaled >= -32768.0f && scaled <= 32767.0f) || scaled != std::nearbyint(scaled)
+                    || (v == 0.0f && std::signbit(v)))
+                    return false;
+            }
+        return true;
+    }
+
+    static std::shared_ptr<const SampleAudio> from(const AudioData& audio)
+    {
+        auto out = std::make_shared<SampleAudio>();
+        out->sampleRate = audio.sampleRate;
+        out->frames = audio.frames;
+        for (const auto& c : audio.channels) out->frames = std::min<std::int64_t>(out->frames, std::int64_t(c.size()));
+        if (audio.channels.empty()) out->frames = 0;
+        if (fits16(audio.channels)) {
+            out->pcm16.reserve(audio.channels.size());
+            for (const auto& c : audio.channels) {
+                auto& into = out->pcm16.emplace_back(std::size_t(out->frames));
+                for (std::size_t i = 0; i < into.size(); ++i) into[i] = std::int16_t(std::lrint(c[i] * 32768.0f));
+            }
+        } else {
+            out->pcmFloat.reserve(audio.channels.size());
+            for (const auto& c : audio.channels) out->pcmFloat.emplace_back(c.begin(), c.begin() + out->frames);
+        }
+        return out;
+    }
+    static std::shared_ptr<const SampleAudio> from(const std::shared_ptr<const AudioData>& audio)
+    {
+        return audio ? from(*audio) : nullptr;
+    }
+};
 
 // One region of an SFZ file.
 struct SampleZone {
     using VelocityCurve = std::array<float, 128>;         // gain for each velocity, 0..1
 
-    std::shared_ptr<const AudioData> audio;
+    std::shared_ptr<const SampleAudio> audio;
     int loKey = 0, hiKey = 127, rootKey = 60;
     int loVelocity = 0, hiVelocity = 127;
     int roundRobinLength = 1, roundRobinPosition = 1;

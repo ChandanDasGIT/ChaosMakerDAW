@@ -62,7 +62,7 @@ std::vector<Pick> findPicks(const Layout& layout, const std::string& folder);
 // pick is left out). Without `stringGroups` a note does not stop the one on its sample's string:
 // for a player that knows its own strings (the Chords track's shapes).
 std::vector<SampleZone> buildZones(const std::vector<Pick>& picks, const Settings& settings,
-                                   const std::map<std::string, std::shared_ptr<const AudioData>>& audio,
+                                   const std::map<std::string, std::shared_ptr<const SampleAudio>>& audio,
                                    bool stringGroups = true);
 
 class Library {
@@ -107,7 +107,7 @@ private:
     std::string m_message;
     bool m_loaded = false;
     std::vector<Pick> m_picks;            // worker thread only after loading
-    std::map<std::string, std::shared_ptr<const AudioData>> m_audio;
+    std::map<std::string, std::shared_ptr<const SampleAudio>> m_audio;
     std::thread m_worker;                 // last: started when everything above exists
 };
 

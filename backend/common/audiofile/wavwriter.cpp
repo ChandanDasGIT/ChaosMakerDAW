@@ -56,22 +56,20 @@ void writeWav(const std::string& path, const std::vector<std::vector<float>>& ch
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) throw std::runtime_error("Cannot write " + path + ".");
     file.write(header.data(), std::streamsize(header.size()));
-    Random random{ditherSeed ? ditherSeed : 1u};
+    const auto integers = isFloat ? std::vector<std::vector<std::int32_t>>()
+                                  : toIntegers(channels, format == WavFormat::Int16 ? 16 : 24, ditherSeed);
     std::vector<char> block;
     block.reserve(65536);
     for (std::size_t f = 0; f < frames; ++f) {
         for (unsigned c = 0; c < channelCount; ++c) {
-            float v = channels[c][f];
-            if (!std::isfinite(v)) v = 0.0f;
             if (isFloat) {
+                float v = channels[c][f];
+                if (!std::isfinite(v)) v = 0.0f;
                 u32(block, std::bit_cast<std::uint32_t>(v));
             } else if (format == WavFormat::Int16) {
-                const float dither = random.next() - random.next();   // TPDF, +-1 LSB
-                const long s = std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f + dither);
-                u16(block, std::uint32_t(std::clamp<long>(s, -32768, 32767)) & 0xFFFF);
+                u16(block, std::uint32_t(integers[c][f]) & 0xFFFF);
             } else {
-                const long s = std::lround(double(std::clamp(v, -1.0f, 1.0f)) * 8388607.0);
-                const std::uint32_t u = std::uint32_t(std::clamp<long>(s, -8388608, 8388607)) & 0xFFFFFF;
+                const std::uint32_t u = std::uint32_t(integers[c][f]) & 0xFFFFFF;
                 block.push_back(char(u)); block.push_back(char(u >> 8)); block.push_back(char(u >> 16));
             }
         }
@@ -80,6 +78,29 @@ void writeWav(const std::string& path, const std::vector<std::vector<float>>& ch
     file.write(block.data(), std::streamsize(block.size()));
     file.flush();
     if (!file) throw std::runtime_error("Writing " + path + " failed; check the disk space.");
+}
+
+std::vector<std::vector<std::int32_t>> toIntegers(const std::vector<std::vector<float>>& channels, int bits,
+                                                  std::uint32_t ditherSeed)
+{
+    const std::size_t frames = channels.empty() ? 0 : channels.front().size();
+    std::vector<std::vector<std::int32_t>> out(channels.size(), std::vector<std::int32_t>(frames));
+    Random random{ditherSeed ? ditherSeed : 1u};
+    for (std::size_t f = 0; f < frames; ++f) {
+        for (std::size_t c = 0; c < channels.size(); ++c) {
+            float v = f < channels[c].size() ? channels[c][f] : 0.0f;
+            if (!std::isfinite(v)) v = 0.0f;
+            if (bits == 16) {
+                const float dither = random.next() - random.next();   // TPDF, +-1 LSB
+                const long s = std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f + dither);
+                out[c][f] = std::int32_t(std::clamp<long>(s, -32768, 32767));
+            } else {
+                const long s = std::lround(double(std::clamp(v, -1.0f, 1.0f)) * 8388607.0);
+                out[c][f] = std::int32_t(std::clamp<long>(s, -8388608, 8388607));
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace audiofile

@@ -45,7 +45,7 @@ bool ProjectSession::saveProjectFile(
         if (error) *error = "Target path is empty";
         return false;
     }
-    const auto collected = persistence::collectMedia(project, mediaPaths, targetPath);
+    const auto collected = persistence::collectMedia(project, mediaPaths, targetPath, trackEffects);
     if (warning) {
         warning->clear();
         if (!collected.problems.empty())

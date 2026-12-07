@@ -102,6 +102,7 @@ struct Track : EffectState {
     // (clamped by trackheight::clampTrack / clampEnvelope).
     float rowHeight = static_cast<float>(trackheight::defaultTrack);
     float envelopeHeight = static_cast<float>(trackheight::defaultEnvelope);
+    bool takeLanesShown = false;   // its clips' takes in lanes under it; a view setting
     // Harmonium tracks: stops, bellows, drones... (the harmonium instrument).
     harmonium::Settings harmonium;
     // Drums tracks: room, part levels, tuning, character (the acoustic drum kit).
@@ -282,6 +283,7 @@ public:
     bool setEnvelopeBypassed(int trackId, bool bypassed);
     bool setEnvelopeShown(int trackId, bool shown);
     bool setEnvelopeOverClips(int trackId, bool overClips);
+    bool setTakeLanesShown(int trackId, bool shown);   // not an undo step
     struct ClipChange { int trackId; AudioClip clip; bool remove = false; int destinationTrackId = -1; };
     bool editClipGroup(const std::vector<ClipChange>& changes);
     // Time selection edits (restMap G15): several tracks' clips and volume-envelope points

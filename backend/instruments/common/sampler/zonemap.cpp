@@ -6,7 +6,7 @@ namespace {
 
 bool playable(const SampleZone& zone)
 {
-    const bool sound = zone.silent || (zone.audio && zone.audio->frames > 0 && !zone.audio->channels.empty());
+    const bool sound = zone.silent || (zone.audio && zone.audio->frames > 0 && zone.audio->channelCount() > 0);
     return sound
         && zone.loKey >= 0 && zone.hiKey <= 127 && zone.loKey <= zone.hiKey
         && zone.loVelocity >= 0 && zone.hiVelocity <= 127 && zone.loVelocity <= zone.hiVelocity

@@ -694,3 +694,26 @@ TEST(projectdocument, tempo_changes_round_trip_and_older_files_have_none)
     bad.replace(bad.find("\"bar\":4"), 7, "\"bar\":0");
     CHECK(!ProjectDocument::deserialize(bad, loaded, error, 48000.0) && error == "Invalid tempo changes.");
 }
+
+TEST(projectdocument, take_lanes_are_saved_only_when_shown)
+{
+    Project project;
+    project.tempo().set(120.0, 4, 4, 48000.0);
+    const int shown = project.addTrack(TrackKind::Audio, "A").id;
+    project.addTrack(TrackKind::Audio, "B");
+    CHECK(project.setTakeLanesShown(shown, true));
+    const std::string json = ProjectDocument::serialize(project, {}, {"", ""});
+    const auto text = nlohmann::json::parse(json);
+    ProjectFileContent loaded;
+    std::string error;
+    CHECK(ProjectDocument::deserialize(json, loaded, error, 48000.0));
+    CHECK(loaded.project.tracks().size() == 2);
+    if (loaded.project.tracks().size() != 2) return;
+    CHECK(loaded.project.tracks()[0]->takeLanesShown && !loaded.project.tracks()[1]->takeLanesShown);
+    auto bad = text;
+    for (auto& track : bad["project"]["tracks"]) if (track.contains("takeLanes")) track["takeLanes"] = "yes";
+    CHECK(!ProjectDocument::deserialize(bad.dump(), loaded, error, 48000.0));
+    int saved = 0;
+    for (const auto& track : text["project"]["tracks"]) saved += track.contains("takeLanes");
+    CHECK(saved == 1);
+}

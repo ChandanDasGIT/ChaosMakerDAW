@@ -59,6 +59,33 @@ std::string qText(double q)
     return fixed(q, q >= 10.0 ? 1 : 2);
 }
 
+std::string thresholdText(double db)
+{
+    if (!std::isfinite(db)) return {};
+    const double rounded = std::round(db * 10.0) / 10.0;
+    return fixed(rounded == 0.0 ? 0.0 : rounded, 1) + " dB";
+}
+
+std::string ratioText(double ratio)
+{
+    if (!std::isfinite(ratio)) return {};
+    return fixed(ratio, 1) + ":1";
+}
+
+std::string timeText(double ms)
+{
+    if (!std::isfinite(ms)) return {};
+    if (ms >= 1000.0) return fixed(ms / 1000.0, 2) + " s";
+    return fixed(ms, ms >= 10.0 ? 0 : 1) + " ms";
+}
+
+std::string linearPhaseHint(double sampleRate)
+{
+    const double ms = 1000.0 * LinearPhase::Latency / displayRate(sampleRate);
+    return "No phase shift between frequencies; delays this track by " + fixed(ms, 0)
+         + " ms, lined up on playback (live input is heard late)";
+}
+
 std::optional<Settings> withOutputGain(const Settings& s, double db)
 {
     if (!std::isfinite(db)) return std::nullopt;
@@ -73,6 +100,14 @@ std::optional<Settings> withAutoGain(const Settings& s, bool on)
     if (on == s.autoGain) return std::nullopt;
     auto next = s;
     next.autoGain = on;
+    return next;
+}
+
+std::optional<Settings> withLinearPhase(const Settings& s, bool on)
+{
+    if (on == s.linearPhase) return std::nullopt;
+    auto next = s;
+    next.linearPhase = on;
     return next;
 }
 
@@ -118,7 +153,9 @@ std::optional<Settings> withBandChange(const Settings& s, int slot, const BandCh
     auto next = s;
     auto& band = next.bands[std::size_t(slot)];
     for (const auto& [value, out] : {std::pair{c.frequency, &band.filter.frequencyHz}, std::pair{c.gain, &band.filter.gainDb},
-                                     std::pair{c.q, &band.filter.q}}) {
+                                     std::pair{c.q, &band.filter.q}, std::pair{c.threshold, &band.dynamics.thresholdDb},
+                                     std::pair{c.ratio, &band.dynamics.ratio}, std::pair{c.attack, &band.dynamics.attackMs},
+                                     std::pair{c.release, &band.dynamics.releaseMs}}) {
         if (!value) continue;
         if (!std::isfinite(*value)) return std::nullopt;
         *out = *value;
@@ -127,6 +164,7 @@ std::optional<Settings> withBandChange(const Settings& s, int slot, const BandCh
     if (c.placement && !placementFromName(*c.placement, band.placement)) return std::nullopt;
     if (c.slope && !slopeFromDbPerOctave(*c.slope, band.filter.slope)) return std::nullopt;
     if (c.bypass) band.bypassed = *c.bypass;
+    if (c.dynamic) band.dynamics.on = *c.dynamic;
     if (c.solo) {
         band.solo = *c.solo;
         if (band.solo)

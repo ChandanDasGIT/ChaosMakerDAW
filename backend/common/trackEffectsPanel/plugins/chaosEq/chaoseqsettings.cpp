@@ -1,4 +1,5 @@
 #include "chaoseqsettings.h"
+#include "chaoseqlinear.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,6 +43,24 @@ int soloBand(const Settings& settings) noexcept
     return -1;
 }
 
+int latencySamples(const Settings& settings) noexcept
+{
+    return settings.linearPhase ? LinearPhase::Latency : 0;
+}
+
+bool dynamicsApply(const Band& band) noexcept
+{
+    return band.dynamics.on && eqband::usesGain(band.filter.shape);
+}
+
+double dynamicGainDb(const Band& band, double levelDb) noexcept
+{
+    const auto& d = band.dynamics;
+    const double over = std::max(0.0, levelDb - d.thresholdDb);
+    const double moved = std::min(std::abs(band.filter.gainDb), over * (1.0 - 1.0 / d.ratio));
+    return band.filter.gainDb < 0.0 ? -moved : moved;
+}
+
 Settings sanitize(const Settings& settings, double sampleRate) noexcept
 {
     Settings s = settings;
@@ -51,6 +70,15 @@ Settings sanitize(const Settings& settings, double sampleRate) noexcept
             continue;
         }
         band.filter = eqband::sanitize(band.filter, sampleRate);
+        auto& d = band.dynamics;
+        const auto clampOr = [](double value, double lo, double hi, double fallback) {
+            return std::isfinite(value) ? std::clamp(value, lo, hi) : fallback;
+        };
+        const Dynamics defaults;
+        d.thresholdDb = clampOr(d.thresholdDb, MinThresholdDb, MaxThresholdDb, defaults.thresholdDb);
+        d.ratio = clampOr(d.ratio, MinRatio, MaxRatio, defaults.ratio);
+        d.attackMs = clampOr(d.attackMs, MinAttackMs, MaxAttackMs, defaults.attackMs);
+        d.releaseMs = clampOr(d.releaseMs, MinReleaseMs, MaxReleaseMs, defaults.releaseMs);
         switch (band.placement) {
         case Placement::Stereo: case Placement::Left: case Placement::Right:
         case Placement::Mid: case Placement::Side:
@@ -70,7 +98,7 @@ double autoGainDb(const Settings& settings) noexcept
     std::array<eqband::Design, MaxBands> designs{};
     int count = 0;
     for (const auto& band : settings.bands) {
-        if (!band.inUse || band.bypassed || !eqband::usesGain(band.filter.shape)) continue;
+        if (!band.inUse || band.bypassed || !eqband::usesGain(band.filter.shape) || dynamicsApply(band)) continue;
         designs[static_cast<std::size_t>(count++)] = eqband::design(band.filter, rate, eqband::Bells::Matched);
     }
     if (count == 0) return 0.0;
@@ -121,9 +149,9 @@ bool slopeFromDbPerOctave(int dbPerOctave, eqband::Slope& slope) noexcept
 } // namespace chaoseq
 
 std::string chaoseq::bandDescription(int slot, std::string_view shape, std::string_view frequency, bool usesGain,
-                                     std::string_view gain, std::string_view q, bool bypass)
+                                     std::string_view gain, std::string_view q, bool bypass, bool dynamic)
 {
     std::string text = "Band " + std::to_string(slot + 1) + " \u00b7 " + std::string(shape) + " \u00b7 " + std::string(frequency);
     if (usesGain) text += " \u00b7 " + std::string(gain);
-    return text + " \u00b7 Q " + std::string(q) + (bypass ? " \u00b7 bypassed" : "");
+    return text + " \u00b7 Q " + std::string(q) + (dynamic ? " \u00b7 dynamic" : "") + (bypass ? " \u00b7 bypassed" : "");
 }

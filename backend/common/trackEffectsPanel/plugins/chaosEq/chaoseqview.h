@@ -32,9 +32,15 @@ double maxFrequency(double sampleRate) noexcept;     // below Nyquist
 std::string frequencyText(double hz);                // "1.20 kHz", "85.0 Hz"; "" when not finite
 std::string gainText(double db);                     // "+3.0 dB", "0.0 dB"
 std::string qText(double q);                         // "0.71", "12.0"
+std::string thresholdText(double db);                // "-20.0 dB"
+std::string ratioText(double ratio);                 // "2.0:1"
+std::string timeText(double ms);                     // "0.5 ms", "120 ms", "1.20 s"
+// The linear phase switch's tooltip, with its delay at this rate.
+std::string linearPhaseHint(double sampleRate);
 
 std::optional<Settings> withOutputGain(const Settings& s, double db);
 std::optional<Settings> withAutoGain(const Settings& s, bool on);
+std::optional<Settings> withLinearPhase(const Settings& s, bool on);
 struct NewBand {
     Settings settings;
     int slot = -1;
@@ -48,6 +54,8 @@ struct BandChange {
     std::optional<std::string> shape, placement;
     std::optional<int> slope;
     std::optional<bool> bypass, solo;
+    std::optional<bool> dynamic;
+    std::optional<double> threshold, ratio, attack, release;
 };
 std::optional<Settings> withBandChange(const Settings& s, int slot, const BandChange& change);
 

@@ -159,6 +159,22 @@ TEST(qtimportexport, the_song_exports_to_wav_and_mp3_in_the_background)
     CHECK(peak > 0.1f);
     CHECK(std::abs(rendered->channels[0][60000]) < 1e-5f);                      // the tail is silent here
 
+    // The same as FLAC 24-bit: offered in the Format list, the same samples as the 24-bit WAV.
+    const auto formats = exporter.formats();
+    CHECK(formats.size() == 6 && formats[3].toMap()["key"] == "mp3");             // MP3 keeps its place
+    CHECK(formats[5].toMap()["key"] == "flac24" && formats[5].toMap()["ext"] == "flac");
+    CHECK(exporter.fileFilters("flac16") == QStringList{"FLAC audio (*.flac)"});
+    const QUrl flac = QUrl::fromLocalFile(dir.path() + "/out.flac");
+    CHECK(exporter.startExport(flac, 0, 0, "flac24", 320, 0.5, false, 0));
+    CHECK(waitForExport(exporter, ok, message));
+    CHECK(ok && message.contains("out.flac"));
+    const auto lossless = audioimport::read(flac.toLocalFile().toStdString());
+    CHECK(lossless && lossless->frames == rendered->frames && lossless->channels.size() == rendered->channels.size());
+    bool same = lossless && lossless->frames == rendered->frames;
+    for (std::size_t c = 0; same && c < rendered->channels.size(); ++c)
+        same = lossless->channels[c] == rendered->channels[c];
+    CHECK(same);
+
     // A time selection, normalised to -1 dBFS, as MP3.
     const QUrl mp3 = QUrl::fromLocalFile(dir.path() + "/part.mp3");
     CHECK(exporter.startExport(mp3, 0.5, 1.5, "mp3", 192, 0, true, -1.0));
@@ -195,6 +211,14 @@ TEST(qtimportexport, the_song_exports_to_wav_and_mp3_in_the_background)
     CHECK(exporter.startRangeExport(QUrl::fromLocalFile(dir.path() + "/all.wav"), 0, false, true, 0, 0, ids, "wav16", 320, 0, false, 0));
     CHECK(waitForExport(exporter, ok, message));
     CHECK(ok && message.contains("all.wav"));
+
+    // Stems: one file per track with clips, named after it; normalise is not offered for them.
+    CHECK(!exporter.normaliseApplies(true) && exporter.normaliseApplies(false));
+    CHECK(exporter.startRangeExport(QUrl::fromLocalFile(dir.path() + "/parts.flac"), 0, false, true, 0, 0, ids, "flac16", 320, 0, true, 0, true));
+    CHECK(waitForExport(exporter, ok, message));
+    CHECK(ok && message == "Exported 1 stem.");
+    const auto stem = audioimport::read((dir.path() + "/parts - Guitar.flac").toStdString());
+    CHECK(stem && stem->frames == 48000);
 
     // Cancel: no file is reported as written.
     CHECK(exporter.startExport(QUrl::fromLocalFile(dir.path() + "/cancel.wav"), 0, 0, "wav16", 320, 10.0, false, 0));

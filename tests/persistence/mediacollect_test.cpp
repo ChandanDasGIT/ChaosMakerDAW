@@ -3,6 +3,7 @@
 #include "common/persistence/projectdocument.h"
 #include "common/session/projectsession.h"
 #include "common/audiofile/wavwriter.h"
+#include "instruments/guitar/electric/guitarsuitepreset.h"
 
 #include <nlohmann/json.hpp>
 
@@ -138,4 +139,57 @@ TEST(mediacollect, files_that_cannot_be_copied_are_named_and_kept_as_they_were)
                                   {recorded}, {std::string()}, &error, &warning));
     CHECK(warning.find("could not be copied") != std::string::npos);
     CHECK(savedPaths(dir.path / "Song" / "Song.chaosmaker")[0] == recorded);    // still plays here
+}
+
+TEST(mediacollect, a_pedalboards_cabinet_ir_travels_with_the_project)
+{
+    TempDir dir;
+    const auto ir = take(dir.path / "irs" / "cab.wav", 400);
+    GuitarSuitePresetData board;
+    PedalPresetData cabinet;
+    cabinet.type = "cabinet";
+    cabinet.irPath = ir;
+    board.pedals.push_back(cabinet);
+    board.pedals.push_back(PedalPresetData{"drive", false, {}, {}});
+    const std::string fx = GuitarSuitePreset::serialize(board, "");   // as the session keeps it
+
+    Project project;
+    project.tempo().set(120.0, 4, 4, 48000.0);
+    project.addTrack(TrackKind::Instrument, "Gtr", "Electric Guitar");   // starts with its pedalboard
+    const fs::path file = dir.path / "Song" / "Song.chaosmaker";
+    ProjectSession session;
+    std::string error, warning;
+    CHECK(session.saveProjectFile(file.string(), project, {}, {fx}, &error, &warning));
+    CHECK(error.empty() && warning.empty());
+    CHECK(fs::exists(dir.path / "Song" / "Song Media" / "cab.wav"));
+    {
+        std::ifstream f(file);
+        const auto doc = nlohmann::json::parse(f);
+        CHECK(doc["trackEffects"][0]["pedals"][0]["irPath"] == "Song Media/cab.wav");
+        CHECK(doc["trackEffects"][0]["pedals"][1]["irPath"] == "");
+    }
+
+    // Moved with the original IR gone: the pedalboard finds its copy.
+    fs::remove_all(dir.path / "irs");
+    fs::rename(dir.path / "Song", dir.path / "Moved");
+    persistence::ProjectFileContent content;
+    CHECK(persistence::ProjectDocument::loadFromFile(dir.path / "Moved" / "Song.chaosmaker", content, error, 48000.0));
+    CHECK(content.trackEffectsJson.size() == 1);
+    if (content.trackEffectsJson.size() != 1) { std::fprintf(stderr, "load: %s\n", error.c_str()); return; }
+    const auto restored = GuitarSuitePreset::parse(content.trackEffectsJson[0], "", &error);
+    CHECK(restored.has_value() && restored->pedals.size() == 2);
+    if (!restored || restored->pedals.size() != 2) return;
+    CHECK(restored->pedals[0].irPath == (dir.path / "Moved" / "Song Media" / "cab.wav").string());
+    CHECK(fs::exists(restored->pedals[0].irPath));
+    CHECK(restored->pedals[1].irPath.empty());
+
+    // The autosaved session keeps an IR outside its folder as a full path.
+    const fs::path sessionFile = dir.path / "session" / "session.json";
+    const auto other = take(dir.path / "irs2" / "cab2.wav", 400);
+    board.pedals[0].irPath = other;
+    CHECK(persistence::ProjectDocument::saveToFile(sessionFile, project, {}, {GuitarSuitePreset::serialize(board, "")},
+                                                   persistence::ProjectDocument::sessionFormat, &error));
+    CHECK(persistence::ProjectDocument::loadFromFile(sessionFile, content, error, 48000.0));
+    const auto again = GuitarSuitePreset::parse(content.trackEffectsJson[0], "", &error);
+    CHECK(again.has_value() && again->pedals[0].irPath == other);
 }

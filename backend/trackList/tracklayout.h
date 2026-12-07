@@ -12,13 +12,15 @@ inline constexpr double maxTrack = 400.0;
 inline constexpr double defaultEnvelope = 64.0;
 inline constexpr double minEnvelope = 40.0;
 inline constexpr double maxEnvelope = 400.0;
+inline constexpr double takeLane = 34.0;   // one take lane; fixed
 // Nonfinite values give the default.
 double clampTrack(double height) noexcept;
 double clampEnvelope(double height) noexcept;
 }
 
-// Vertical layout of the track rows (restMap G6). Each row is a track's own part, followed by its
-// volume envelope lane when that lane is shown in its own lane (not over the clips). Pixel values
+// Vertical layout of the track rows (restMap G6). Each row is a track's own part, then its take
+// lanes when shown, then its volume envelope lane when that lane is shown in its own
+// lane (not over the clips). Pixel values
 // come from the presentation layer; the rules live here so the timeline's clip drag, box
 // selection and the track list agree on where every row is.
 class TrackLayout {
@@ -30,6 +32,7 @@ public:
         double trackHeight = 0.0;
         double envelopeHeight = 0.0;
         bool hidden = false;              // in a collapsed folder: no height at all
+        int takeLanes = 0;                // take lanes shown under the track part
         bool operator==(const Row&) const = default;
     };
     // trackHeight: a track's own part; envelopeHeight: an envelope lane under it.
@@ -53,7 +56,12 @@ public:
     // steps, so a pointer past the last row still maps like before.
     double rowTop(int row) const noexcept;
     double rowHeight(int row) const noexcept;   // the track part plus its envelope lane
-    double envelopeTop(int row) const noexcept;   // where the lane starts (the row's track part ends)
+    double envelopeTop(int row) const noexcept;   // where the lane starts (after the track part and take lanes)
+    int takeLaneCount(int row) const noexcept;
+    double takeLanesHeight(int row) const noexcept;
+    double takeLaneTop(int row) const noexcept;   // the first take lane's top (the track part's bottom)
+    // The take lane a y is in (0 = the first), or -1 outside every take lane.
+    int takeLaneAt(double y) const noexcept;
     double totalHeight() const noexcept { return rowTop(count()); }
     std::vector<double> rowTops() const;          // count() + 1 values; the last is the total
 

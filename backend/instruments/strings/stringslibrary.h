@@ -51,7 +51,7 @@ std::vector<Sample> findSamples(const std::string& folder, Section section, Arti
 // A held sample made loopable: `audio` ends at loopEnd (included), whose last frames are
 // crossfaded into the frames before loopStart.
 struct LoopedSample {
-    std::shared_ptr<const AudioData> audio;
+    std::shared_ptr<const SampleAudio> audio;
     bool looping = false;
     std::int64_t loopStart = 0, loopEnd = 0;
 };

@@ -97,9 +97,9 @@ TEST(chaoseq, settings_round_trip_and_are_sanitised)
     prepared(eq);
     chaoseq::Settings s;
     s.bands[3] = {true, true, false, chaoseq::Placement::Side,
-                  {eqband::Shape::HighShelf, 4000.0, -6.5, 2.0, eqband::Slope::Db24}};
+                  {eqband::Shape::HighShelf, 4000.0, -6.5, 2.0, eqband::Slope::Db24}, {}};
     s.bands[23] = {true, false, true, chaoseq::Placement::Left,
-                   {eqband::Shape::Bell, 1e9, 99.0, 0.5, eqband::Slope::Db12}};
+                   {eqband::Shape::Bell, 1e9, 99.0, 0.5, eqband::Slope::Db12}, {}};
     s.outputGainDb = -3.0;
     s.autoGain = true;
     eq.setSettings(s);
@@ -278,7 +278,7 @@ TEST(chaoseq, analyzer_receives_the_output_only_while_listening)
 TEST(chaoseq, block_size_does_not_change_the_result)
 {
     auto s = oneBand(eqband::Shape::HighShelf, 3000.0, -8.0, eqband::DefaultQ);
-    s.bands[1] = {true, false, false, chaoseq::Placement::Mid, {eqband::Shape::Bell, 300.0, 5.0, 3.0, eqband::Slope::Db12}};
+    s.bands[1] = {true, false, false, chaoseq::Placement::Mid, {eqband::Shape::Bell, 300.0, 5.0, 3.0, eqband::Slope::Db12}, {}};
     ChaosEq a, b;
     prepared(a).setSettings(s);
     prepared(b).setSettings(s);
@@ -291,4 +291,183 @@ TEST(chaoseq, block_size_does_not_change_the_result)
     for (std::size_t i = 0; i < in.left.size(); ++i)
         worst = std::max({worst, double(std::abs(big.left[i] - odd.left[i])), double(std::abs(big.right[i] - odd.right[i]))});
     CHECK(worst < 1e-6);
+}
+
+TEST(chaoseq, a_dynamic_band_moves_only_while_its_region_is_over_the_threshold)
+{
+    // A -12 dB bell at 3 kHz, ratio 4, threshold -30 dBFS (RMS of the band's region).
+    auto settings = oneBand(eqband::Shape::Bell, 3000.0, -12.0, 2.0);
+    auto& d = settings.bands[0].dynamics;
+    d.on = true;
+    d.thresholdDb = -30.0;
+    d.ratio = 4.0;
+    d.attackMs = 1.0;
+    d.releaseMs = 50.0;
+    const auto settled = [&](double amplitude) {
+        ChaosEq eq;
+        prepared(eq);
+        eq.setSettings(settings);
+        eq.reset();
+        auto in = sine(3000.0, 48000);
+        for (auto* c : {&in.left, &in.right}) for (auto& v : *c) v = float(v / 0.5 * amplitude);
+        const auto out = render(eq, in);
+        return tailGainDb(in.left, out.left);
+    };
+    // Quiet (-50 dBFS RMS): under the threshold, untouched.
+    CHECK_NEAR(settled(std::sqrt(2.0) * std::pow(10.0, -50.0 / 20.0)), 0.0, 0.05);
+    // -26 dBFS RMS is 4 dB over: the band settles where its output level and its gain agree,
+    // between no cut and the 3 dB the input level alone asks for.
+    const double some = settled(std::sqrt(2.0) * std::pow(10.0, -26.0 / 20.0));
+    CHECK(some < -0.5 && some > -3.1);
+    // Far over: the full -12 dB and no more.
+    CHECK_NEAR(settled(0.7), -12.0, 0.3);
+
+    // The rule itself.
+    chaoseq::Band band = settings.bands[0];
+    CHECK_NEAR(chaoseq::dynamicGainDb(band, -40.0), 0.0, 1e-12);
+    CHECK_NEAR(chaoseq::dynamicGainDb(band, -26.0), -3.0, 1e-12);
+    CHECK_NEAR(chaoseq::dynamicGainDb(band, -6.0), -12.0, 1e-12);
+    band.filter.gainDb = 6.0;
+    CHECK_NEAR(chaoseq::dynamicGainDb(band, -26.0), 3.0, 1e-12);   // a boost lifts instead
+
+    // A notch has no gain: dynamics stay off for it.
+    band.filter.shape = eqband::Shape::Notch;
+    CHECK(!chaoseq::dynamicsApply(band));
+    // Dynamic bands are left out of auto gain; the static band counts.
+    auto boosted = oneBand(eqband::Shape::Bell, 1000.0, 6.0, 1.0);
+    const double staticAuto = chaoseq::autoGainDb(boosted);
+    boosted.bands[0].dynamics.on = true;
+    CHECK(staticAuto < -0.1 && chaoseq::autoGainDb(boosted) == 0.0);
+
+    // Settings round trip through the processor, and wild values are brought into range.
+    ChaosEq eq;
+    prepared(eq);
+    auto wild = settings;
+    wild.bands[0].dynamics.ratio = 500.0;
+    wild.bands[0].dynamics.releaseMs = std::nan("");
+    eq.setSettings(wild);
+    const auto back = eq.settings().bands[0].dynamics;
+    CHECK(back.on && back.thresholdDb == -30.0 && back.ratio == chaoseq::MaxRatio && back.attackMs == 1.0f);
+    CHECK(back.releaseMs == chaoseq::Dynamics{}.releaseMs);
+}
+
+TEST(chaoseq, linear_phase_keeps_the_curve_delays_every_frequency_alike_and_reports_it)
+{
+    constexpr int latency = chaoseq::LinearPhase::Latency;
+    auto settings = oneBand(eqband::Shape::Bell, 1000.0, 9.0, 2.0);
+    settings.bands[1].inUse = true;
+    settings.bands[1].filter = {eqband::Shape::LowCut, 120.0, 0.0, eqband::DefaultQ, eqband::Slope::Db24};
+    settings.linearPhase = true;
+    CHECK(chaoseq::latencySamples(settings) == latency);
+    auto minimum = settings;
+    minimum.linearPhase = false;
+    CHECK(chaoseq::latencySamples(minimum) == 0);
+
+    ChaosEq eq;
+    prepared(eq);
+    CHECK(eq.latencySamples() == 0);
+    eq.setSettings(settings);
+    eq.reset();
+    CHECK(eq.latencySamples() == latency);
+    CHECK(eq.settings().linearPhase);
+
+    // The same gain as the usual filters (once the delay has passed). Down by the steep low cut the
+    // FIR's 12 Hz resolution smooths it (80 Hz: 0.4 dB shallower), so those frequencies are left out.
+    for (const double hz : {200.0, 400.0, 1000.0, 2500.0, 9000.0}) {
+        ChaosEq a, b;
+        prepared(a).setSettings(settings);
+        prepared(b).setSettings(minimum);
+        a.reset();
+        b.reset();
+        const auto in = sine(hz, 48000);
+        const auto linearOut = render(a, in), minimumOut = render(b, in);
+        CHECK_NEAR(tailGainDb(in.left, linearOut.left), tailGainDb(in.left, minimumOut.left), 0.15);
+        CHECK_NEAR(tailGainDb(in.right, linearOut.right), tailGainDb(in.right, minimumOut.right), 0.15);
+    }
+
+    // An impulse comes out symmetric round the reported delay: no phase shift.
+    Stereo click{std::vector<float>(16384, 0.0f), std::vector<float>(16384, 0.0f)};
+    click.left[100] = click.right[100] = 1.0f;
+    eq.reset();
+    const auto response = render(eq, click, 333);
+    std::size_t peak = 0;
+    for (std::size_t i = 0; i < response.left.size(); ++i)
+        if (std::abs(response.left[i]) > std::abs(response.left[peak])) peak = i;
+    CHECK(peak == std::size_t(100 + latency));
+    double asymmetry = 0.0, energy = 0.0;
+    for (std::size_t k = 1; k < 2000; ++k) {
+        asymmetry = std::max(asymmetry, double(std::abs(response.left[peak + k] - response.left[peak - k])));
+        energy = std::max(energy, double(std::abs(response.left[peak + k])));
+    }
+    CHECK(asymmetry < 1e-5 && energy > 1e-3);
+    double sides = 0.0;
+    for (std::size_t i = 0; i < response.left.size(); ++i) sides = std::max(sides, double(std::abs(response.left[i] - response.right[i])));
+    CHECK(sides < 1e-6);   // the same filter on both sides
+
+    // The block size does not change the result.
+    eq.reset();
+    const auto other = render(eq, click, 64);
+    double differs = 0.0;
+    for (std::size_t i = 0; i < other.left.size(); ++i) differs = std::max(differs, double(std::abs(other.left[i] - response.left[i])));
+    CHECK(differs < 1e-6);
+}
+
+TEST(chaoseq, linear_phase_handles_mid_side_mono_and_glides_between_edits)
+{
+    constexpr int latency = chaoseq::LinearPhase::Latency;
+    // A side-only cut leaves a centred signal alone and cuts an out-of-phase one.
+    auto side = oneBand(eqband::Shape::Bell, 1000.0, -12.0, 1.0);
+    side.bands[0].placement = chaoseq::Placement::Side;
+    side.linearPhase = true;
+    for (const double sign : {1.0, -1.0}) {
+        ChaosEq eq;
+        prepared(eq).setSettings(side);
+        eq.reset();
+        const auto in = sine(1000.0, 48000, sign);
+        const auto out = render(eq, in);
+        CHECK_NEAR(tailGainDb(in.left, out.left), sign > 0 ? 0.0 : -12.0, 0.15);
+    }
+
+    // Mono: one channel through the mono response.
+    {
+        auto mono = oneBand(eqband::Shape::Bell, 1000.0, 6.0, 1.0);
+        mono.linearPhase = true;
+        ChaosEq eq;
+        prepared(eq).setSettings(mono);
+        eq.reset();
+        auto in = sine(1000.0, 48000).left, out = in;
+        for (int done = 0; done < int(out.size()); done += 256) {
+            float* channels[1] = {out.data() + done};
+            ProcessContext context;
+            context.audio = AudioView{channels, 1, std::min(256, int(out.size()) - done)};
+            context.sampleRate = kSampleRate;
+            testsignals::rtProcess(eq, context);
+        }
+        CHECK_NEAR(tailGainDb(in, out), 6.0, 0.15);
+    }
+
+    // Editing while it plays crossfades between filters: no clicks.
+    auto settings = oneBand(eqband::Shape::Bell, 1000.0, 0.0, 1.0);
+    settings.linearPhase = true;
+    ChaosEq eq;
+    prepared(eq).setSettings(settings);
+    eq.reset();
+    const auto in = sine(1000.0, 48000);
+    const double step = largestStep(in.left);
+    const auto out = render(eq, in, 128, [&](int frame) {
+        if (frame % 2048 == 0 && frame > 0) {
+            settings.bands[0].filter.gainDb = settings.bands[0].filter.gainDb > 3.0 ? -9.0 : 9.0;
+            eq.setSettings(settings);
+        }
+    });
+    std::vector<float> settled(out.left.begin() + latency + 200, out.left.end());
+    CHECK(largestStep(settled) < step * 3.0);
+
+    // Turning it off and on again changes the delay it reports.
+    settings.linearPhase = false;
+    eq.setSettings(settings);
+    CHECK(eq.latencySamples() == 0);
+    settings.linearPhase = true;
+    eq.setSettings(settings);
+    CHECK(eq.latencySamples() == latency);
 }

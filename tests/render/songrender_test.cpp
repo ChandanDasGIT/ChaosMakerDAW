@@ -2,6 +2,7 @@
 #include "exportDialog/songrender.h"
 #include "common/engine/snapshotbuilder.h"
 #include "common/core/audiodata.h"
+#include "common/trackEffectsPanel/plugins/chaosEq/chaoseq.h"
 
 #include <cmath>
 
@@ -141,4 +142,49 @@ TEST(songrender, effects_with_a_delay_are_compensated_so_the_export_stays_in_tim
         for (std::size_t i = 0; i < plain[0].size(); ++i) worst = std::max(worst, double(std::abs(out[0][i] - plain[0][i])));
         CHECK(worst < 1e-3);   // the clip end included: the clip effect's delayed tail is heard
     }
+}
+
+// Chaos EQ in linear phase mode delays the track; the export is lined up like any other delay.
+TEST(songrender, a_linear_phase_eq_is_compensated_so_the_export_stays_in_time)
+{
+    const auto render = [](bool linear) {
+        Project project;
+        project.tempo().set(120.0, 4, 4, 48000.0);
+        auto& track = project.addTrack(TrackKind::Audio, "Vox");
+        AudioClip clip;
+        clip.start = 6000;
+        clip.length = 5000;
+        clip.poolId = "a";
+        clip.effectsPrinted = false;
+        project.addAudioClip(track.id, clip);
+        CHECK(project.setTrackEffects(track.id, {"chaoseq"}));
+        chaoseq::Settings settings;   // no bands: only the delay
+        settings.linearPhase = linear;
+        CHECK(project.setTrackChaosEq(track.id, settings));
+        std::unordered_map<int, SnapshotBuilder::TrackEffects> effects;
+        auto& fx = effects[track.id];
+        fx.chaosEq = std::make_shared<ChaosEq>();
+        fx.playbackChaosEq = std::make_shared<ChaosEq>();
+        fx.chaosEq->prepare(48000.0, 512);
+        fx.playbackChaosEq->prepare(48000.0, 512);
+        fx.chaosEq->setSettings(settings);
+        fx.playbackChaosEq->setSettings(settings);
+        auto audio = constant(5000, 0.5f, -0.5f);
+        songrender::Options o;
+        o.sampleRate = 48000;
+        o.length = 12000;
+        o.tail = 6000;
+        return songrender::render(SnapshotBuilder::buildPlaybackSnapshot(project,
+            [audio](const std::string& p) { return p == "a" ? audio : nullptr; },
+            [&](int fxId) -> const SnapshotBuilder::TrackEffects* {
+                const auto it = effects.find(fxId);
+                return it == effects.end() ? nullptr : &it->second;
+            }, true), o);
+    };
+    const auto plain = render(false), linear = render(true);
+    CHECK(std::abs(plain[0][7000]) > 0.2f);
+    double worst = 0.0;
+    for (std::size_t c = 0; c < 2; ++c)
+        for (std::size_t i = 0; i < plain[c].size(); ++i) worst = std::max(worst, double(std::abs(linear[c][i] - plain[c][i])));
+    CHECK(worst < 1e-4);
 }

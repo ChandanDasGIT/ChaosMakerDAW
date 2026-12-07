@@ -12,13 +12,16 @@
 // cheapest table per region, mid/side stereo when the channels are alike, the bit reservoir,
 // and an Info header with a LAME-style tag carrying the encoder delay and padding, so decoders
 // that read it (this app's, most players) give back exactly the samples put in.
-// Long blocks only (no block switching): very sharp attacks can pre-echo at low bitrates.
+// Block switching: a granule with a sharp attack is coded as three short blocks (with start / stop
+// blocks around them), so the quantization noise stays near the attack instead of spreading
+// before it (pre-echo); both channels switch together.
 // 32, 44.1 and 48 kHz are encoded as they are; other rates are resampled to 44.1 or 48 kHz.
 // Runs off the audio thread; throws std::runtime_error with a message a user can read.
 namespace audiofile {
 
 struct Mp3Options {
     int bitrateKbps = 320;   // 32 .. 320, one of the MPEG-1 Layer III rates
+    bool blockSwitching = true;   // false: long blocks only
 };
 
 // `channels`: 1 or 2 planar channels of the same length, any sample rate 8 kHz .. 192 kHz.

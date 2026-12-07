@@ -206,6 +206,10 @@ Item {
         return row >= 0 && row < heights.length ? heights[row] : root.envelopeLaneHeight
     }
     function clipHeightAt(row) { return trackHeightAt(row) - clipTop - clipBottom }
+    function takeLanesHeightAt(row) {
+        const heights = root.trackModel ? root.trackModel.takeLanesHeights : []
+        return row >= 0 && row < heights.length ? heights[row] : 0
+    }
     function rowAt(y) { return root.trackModel ? root.trackModel.rowAtY(y) : Math.floor(y / root.laneHeight) }
     function rowCoordinate(y) { return root.trackModel ? root.trackModel.rowCoordinate(y) : y / root.laneHeight }
     readonly property real rowsHeight: root.trackModel ? root.trackModel.layoutHeight : root.laneCount * root.laneHeight
@@ -275,6 +279,7 @@ Item {
         property bool targetIsRecorded: false
         property string targetLabel: ""
         property int targetTakeCount: 1
+        property bool targetTakeLanesShown: false
         property int targetActiveTake: 0
 
         ThemedMenuItem {
@@ -403,6 +408,14 @@ Item {
                 objectName: "clipCropTakesAction"
                 text: "Crop to this take"
                 onTriggered: root.trackModel.takeAction(root.selectedClipIds, "crop")
+            }
+            ThemedMenuSeparator {}
+            ThemedMenuItem {
+                objectName: "clipTakeLanesAction"
+                text: "Show take lanes"
+                checkable: true
+                checked: clipContextMenu.targetTakeLanesShown
+                onTriggered: root.trackModel.toggleTakeLanes(clipContextMenu.targetTrackId)
             }
         }
         ThemedMenuSeparator {}
@@ -1035,6 +1048,7 @@ Item {
                         clipContextMenu.targetLabel = clipItem.label
                         clipContextMenu.targetTakeCount = clipItem.takeCount
                         clipContextMenu.targetActiveTake = clipItem.activeTake
+                        clipContextMenu.targetTakeLanesShown = root.trackModel.takeLanesShown(clipItem.trackId)
                         const position = mapToItem(root, mouse.x, mouse.y)
                         clipContextMenu.popup(position.x, position.y)
                     }
@@ -1360,6 +1374,120 @@ Item {
             color: Theme.timeline.timeRange; border.color: Theme.accent; z: 2
         }
 
+        // Take lanes: under a track, one lane per take of its clips. Click a take to
+        // play it for its whole clip; drag across it to play it over just that stretch (comping).
+        Repeater {
+            model: root.trackModel
+            delegate: Item {
+                id: takeRow
+                required property int index
+                required property int trackId
+                required property bool hiddenInFolder
+                readonly property int lanes: root.trackModel && index >= 0 && index < root.trackModel.takeLaneCounts.length
+                                             ? root.trackModel.takeLaneCounts[index] : 0
+                objectName: "takeLanes" + trackId
+                visible: lanes > 0 && !hiddenInFolder
+                x: 0
+                y: root.rulerHeight + root.rowTop(index) + root.trackHeightAt(index)
+                width: root.contentWidth
+                height: root.takeLanesHeightAt(index)
+                z: 2.5
+                Repeater {
+                    model: takeRow.lanes
+                    delegate: Rectangle {
+                        required property int index
+                        y: index * root.trackModel.takeLaneHeight
+                        width: takeRow.width; height: root.trackModel.takeLaneHeight
+                        color: index % 2 ? Theme.timeline.laneAlt : Theme.timeline.lane
+                        border.color: Theme.timeline.laneBorder
+                    }
+                }
+                Repeater {
+                    model: takeRow.visible ? (root.trackModel.takeLanes[String(takeRow.trackId)] ?? []) : []
+                    delegate: Rectangle {
+                        id: takeBlock
+                        required property var modelData
+                        objectName: "takeBlock" + modelData.clipId + "_" + modelData.take
+                        x: modelData.startBeat * root.beatWidth + 4
+                        y: modelData.take * root.trackModel.takeLaneHeight + 2
+                        width: Math.max(4, modelData.lengthBeats * root.beatWidth - 8)
+                        height: root.trackModel.takeLaneHeight - 4
+                        radius: Theme.controlRadius
+                        color: modelData.active ? Theme.timeline.takeActive : Theme.timeline.take
+                        border.color: modelData.active ? Theme.accent : Theme.timeline.takeBorder
+                        Canvas {
+                            objectName: "takeWaveform" + takeBlock.modelData.clipId + "_" + takeBlock.modelData.take
+                            readonly property real step: Math.max(1, scroll.width)
+                            readonly property bool onScreen: takeBlock.x < scroll.contentX + scroll.width
+                                                             && takeBlock.x + takeBlock.width > scroll.contentX
+                            x: Math.max(0, Math.floor((scroll.contentX - takeBlock.x) / step) * step)
+                            y: 2
+                            width: onScreen ? Math.max(0, Math.min(takeBlock.width - x, 2 * step)) : 0
+                            height: takeBlock.height - 4
+                            property var peaks: width > 0
+                                ? root.trackModel.takeWaveform(takeRow.trackId, takeBlock.modelData.clipId, takeBlock.modelData.take,
+                                                               Math.ceil(width), x / takeBlock.width, Math.min(1, (x + width) / takeBlock.width))
+                                : []
+                            onPeaksChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.clearRect(0, 0, width, height)
+                                ctx.strokeStyle = Theme.timeline.waveform
+                                ctx.globalAlpha = takeBlock.modelData.active ? 0.9 : 0.55
+                                ctx.lineWidth = 1
+                                ctx.beginPath()
+                                for (let i = 0; i < peaks.length; ++i) {
+                                    const px = (i + 0.5) * width / peaks.length
+                                    ctx.moveTo(px, height * (0.5 - Math.min(1, peaks[i][1]) * 0.48))
+                                    ctx.lineTo(px, height * (0.5 - Math.max(-1, peaks[i][0]) * 0.48) + 1)
+                                }
+                                ctx.stroke()
+                            }
+                        }
+                        Text {
+                            x: 6; anchors.verticalCenter: parent.verticalCenter
+                            text: takeBlock.modelData.label
+                            color: Theme.timeline.clipLabel
+                            font.pixelSize: Theme.captionSize
+                        }
+                        // The stretch being comped in, while dragging.
+                        Rectangle {
+                            objectName: "takeComp" + takeBlock.modelData.clipId + "_" + takeBlock.modelData.take
+                            visible: compArea.dragging
+                            x: Math.min(compArea.fromX, compArea.toX)
+                            width: Math.abs(compArea.toX - compArea.fromX)
+                            height: parent.height
+                            color: Theme.timeline.takeComp
+                        }
+                        MouseArea {
+                            id: compArea
+                            objectName: "takeCompArea" + takeBlock.modelData.clipId + "_" + takeBlock.modelData.take
+                            anchors.fill: parent
+                            enabled: !root.recording
+                            preventStealing: true
+                            property real fromX: 0
+                            property real toX: 0
+                            property bool dragging: false
+                            readonly property real originBeat: takeBlock.modelData.startBeat - 4 / root.beatWidth
+                            function beatAt(x) { return editor.snapBeat(originBeat + x / root.beatWidth) }
+                            onPressed: mouse => { fromX = toX = mouse.x; dragging = false }
+                            onPositionChanged: mouse => {
+                                toX = mouse.x
+                                if (Math.abs(toX - fromX) >= Qt.styleHints.startDragDistance) dragging = true
+                            }
+                            onReleased: mouse => {
+                                root.trackModel.pickTake(takeRow.trackId, takeBlock.modelData.clipId, takeBlock.modelData.take,
+                                                         beatAt(Math.min(fromX, toX)), beatAt(Math.max(fromX, toX)), dragging)
+                                dragging = false
+                            }
+                            onCanceled: dragging = false
+                        }
+                    }
+                }
+            }
+        }
+
         // Volume envelopes (restMap G6): in the track's own lane under it, or over its clips.
         Repeater {
             model: root.trackModel
@@ -1383,7 +1511,7 @@ Item {
                 viewX: scroll.contentX
                 viewWidth: scroll.width
                 x: 0
-                y: root.rulerHeight + root.rowTop(index) + (envelopeOverClips ? root.clipTop : root.trackHeightAt(index))
+                y: root.rulerHeight + root.rowTop(index) + (envelopeOverClips ? root.clipTop : root.trackHeightAt(index) + root.takeLanesHeightAt(index))
                 width: root.contentWidth
                 height: envelopeOverClips ? root.clipHeightAt(index) : root.envelopeHeightAt(index)
                 z: envelopeOverClips ? 3.5 : 2.5

@@ -114,3 +114,85 @@ TEST(regionexport, the_queue_writes_every_file)
     CHECK(!exportdialog::exportQueue({}, jobs, file, {}, [](double) {}, [] { return false; }).ok);
     std::filesystem::remove_all(folder);
 }
+
+TEST(regionexport, stems_are_one_file_per_track_and_add_up_to_the_mix)
+{
+    Project project;
+    const auto audio = song(project);                                         // "Track 1": 0.25 for 4 s
+    auto& second = project.addTrack(TrackKind::Audio, "Bass/DI");
+    AudioClip clip;
+    clip.length = 2 * 48000;
+    clip.poolId = "b";
+    project.addAudioClip(second.id, clip);
+    project.addTrack(TrackKind::Audio, "Empty");                              // no clips: no stem
+    auto& muted = project.addTrack(TrackKind::Audio, "Muted");
+    clip.poolId = "a";
+    project.addAudioClip(muted.id, clip);
+    project.setTrackMuted(muted.id, true);
+    project.setMasterVolume(0.5f);
+    auto other = std::make_shared<AudioData>(*audio);
+    for (auto& c : other->channels) for (auto& v : c) v = -0.1f;
+    const auto pool = [audio, other](const std::string& id) { return id == "a" ? audio : id == "b" ? other : nullptr; };
+
+    const auto ids = exportdialog::stemTracks(project);
+    CHECK(ids.size() == 2 && ids[0] == project.tracks()[0]->id && ids[1] == second.id);
+    const auto jobs = exportdialog::jobs(project, exportdialog::Range::Song, 0, 0, {}, "/music/song.flac", 0.0, 120.0, true);
+    CHECK(jobs.size() == 2);
+    if (jobs.size() != 2) return;
+    CHECK(jobs[0].path == "/music/song - Track 1.flac" && jobs[1].path == "/music/song - Bass-DI.flac");
+    CHECK(jobs[0].stemTrack == ids[0] && jobs[1].stemTrack == ids[1]);
+    CHECK(jobs[0].render.masterVolume == 1.0f);                               // before the master fader
+    CHECK(exportdialog::queueText(1, 2, true) == "Stem 2 of 2");
+    CHECK(!exportdialog::normaliseApplies(true) && exportdialog::normaliseApplies(false));
+    Project bare;
+    bare.addTrack(TrackKind::Audio, "Nothing");
+    CHECK(exportdialog::cannotStartMessage(bare, exportdialog::Range::Song, true).find("stems") != std::string::npos);
+
+    // Rendered: each stem holds only its track, and together they make the mix (master at unity).
+    const auto folder = std::filesystem::temp_directory_path() / ("chaosmaker-stems-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(folder);
+    const auto stemJobs = exportdialog::jobs(project, exportdialog::Range::Song, 0, 0, {}, (folder / "song.wav").string(), 0.0, 120.0, true);
+    std::vector<std::unique_ptr<EngineSnapshot>> snapshots;
+    for (std::size_t i = 0; i < stemJobs.size(); ++i)
+        snapshots.push_back(SnapshotBuilder::buildPlaybackSnapshot(project, pool, nullptr, true));
+    exportdialog::FileOptions file;
+    file.format = "wav32f";
+    file.normalise = true;                                                    // not used for stems
+    const auto result = exportdialog::exportQueue(std::move(snapshots), stemJobs, file, {}, [](double) {}, [] { return false; });
+    CHECK(result.ok && result.message == "Exported 2 stems.");
+    const auto a = audiofile::readWav((folder / "song - Track 1.wav").string());
+    const auto b = audiofile::readWav((folder / "song - Bass-DI.wav").string());
+    CHECK(a.audio && b.audio && a.audio->frames == 4 * 48000 && b.audio->frames == 4 * 48000);
+    if (a.audio && b.audio) {
+        CHECK(std::abs(a.audio->channels[0][1000] - b.audio->channels[0][1000]) > 0.1f);
+        CHECK(std::abs(b.audio->channels[0][3 * 48000]) < 1e-6f);               // the bass clip ended at 2 s
+        project.setMasterVolume(1.0f);
+        const auto mixJobs = exportdialog::jobs(project, exportdialog::Range::Song, 0, 0, {}, (folder / "mix.wav").string(), 0.0, 120.0);
+        std::vector<std::unique_ptr<EngineSnapshot>> one;
+        one.push_back(SnapshotBuilder::buildPlaybackSnapshot(project, pool, nullptr, true));
+        exportdialog::FileOptions plain;
+        plain.format = "wav32f";
+        CHECK(exportdialog::exportQueue(std::move(one), mixJobs, plain, {}, [](double) {}, [] { return false; }).ok);
+        const auto mix = audiofile::readWav((folder / "mix.wav").string());
+        double worst = 0.0;
+        for (std::size_t c = 0; c < 2; ++c)
+            for (std::size_t i = 0; i < mix.audio->channels[c].size(); i += 97)
+                worst = std::max(worst, double(std::abs(a.audio->channels[c][i] + b.audio->channels[c][i] - mix.audio->channels[c][i])));
+        CHECK(worst < 1e-5);
+    }
+    std::filesystem::remove_all(folder);
+}
+
+TEST(regionexport, a_stem_inside_a_folder_plays_through_the_folder_and_nothing_else)
+{
+    EngineSnapshot snapshot;
+    snapshot.tracks.resize(4);
+    snapshot.tracks[0].trackId = 1; snapshot.tracks[0].busOut = 0;                 // in the folder
+    snapshot.tracks[1].trackId = 2; snapshot.tracks[1].busOut = 0;                 // its neighbour
+    snapshot.tracks[2].trackId = 3; snapshot.tracks[2].busIn = 0;                  // the folder
+    snapshot.tracks[3].trackId = 4; snapshot.tracks[3].soloed = true;              // the user's solo elsewhere
+    snapshot.masterEffects.push_back(nullptr);
+    exportdialog::isolateStem(snapshot, 1);
+    CHECK(snapshot.tracks[0].soloed && !snapshot.tracks[1].soloed && snapshot.tracks[2].soloed && !snapshot.tracks[3].soloed);
+    CHECK(snapshot.masterEffects.empty());
+}

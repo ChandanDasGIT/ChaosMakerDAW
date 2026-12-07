@@ -28,7 +28,7 @@ nlohmann::json toJson(const chaoseq::Settings& settings)
     for (int slot = 0; slot < chaoseq::MaxBands; ++slot) {
         const auto& band = settings.bands[static_cast<std::size_t>(slot)];
         if (!band.inUse) continue;
-        bands.push_back({{"slot", slot},
+        nlohmann::json item = {{"slot", slot},
                          {"shape", std::string(chaoseq::shapeName(band.filter.shape))},
                          {"frequency", band.filter.frequencyHz},
                          {"gain", band.filter.gainDb},
@@ -36,9 +36,16 @@ nlohmann::json toJson(const chaoseq::Settings& settings)
                          {"slope", eqband::dbPerOctave(band.filter.slope)},
                          {"placement", std::string(chaoseq::placementName(band.placement))},
                          {"bypass", band.bypassed},
-                         {"solo", band.solo}});
+                         {"solo", band.solo}};
+        if (band.dynamics != chaoseq::Dynamics{})   // only when set, so older files read the same
+            item["dynamics"] = {{"on", band.dynamics.on}, {"threshold", band.dynamics.thresholdDb},
+                                {"ratio", band.dynamics.ratio}, {"attack", band.dynamics.attackMs},
+                                {"release", band.dynamics.releaseMs}};
+        bands.push_back(std::move(item));
     }
-    return {{"output", settings.outputGainDb}, {"autoGain", settings.autoGain}, {"bands", std::move(bands)}};
+    nlohmann::json out = {{"output", settings.outputGainDb}, {"autoGain", settings.autoGain}, {"bands", std::move(bands)}};
+    if (settings.linearPhase) out["linearPhase"] = true;   // only when on, so older files read the same
+    return out;
 }
 
 bool fromJson(const nlohmann::json& json, chaoseq::Settings& settings, std::string& error)
@@ -47,7 +54,7 @@ bool fromJson(const nlohmann::json& json, chaoseq::Settings& settings, std::stri
     if (!json.is_object() || !json.contains("bands") || !json["bands"].is_array()) return false;
     chaoseq::Settings result;
     if (!number(json, "output", chaoseq::MinOutputDb, chaoseq::MaxOutputDb, result.outputGainDb)) return false;
-    if (!flag(json, "autoGain", result.autoGain)) return false;
+    if (!flag(json, "autoGain", result.autoGain) || !flag(json, "linearPhase", result.linearPhase)) return false;
     if (json["bands"].size() > std::size_t(chaoseq::MaxBands)) return false;
 
     for (const auto& item : json["bands"]) {
@@ -72,6 +79,16 @@ bool fromJson(const nlohmann::json& json, chaoseq::Settings& settings, std::stri
             || !number(item, "q", eqband::MinQ, eqband::MaxQ, band.filter.q)
             || !flag(item, "bypass", band.bypassed) || !flag(item, "solo", band.solo))
             return false;
+        if (item.contains("dynamics")) {
+            const auto& d = item["dynamics"];
+            auto& out = band.dynamics;
+            if (!d.is_object() || !flag(d, "on", out.on)
+                || !number(d, "threshold", chaoseq::MinThresholdDb, chaoseq::MaxThresholdDb, out.thresholdDb)
+                || !number(d, "ratio", chaoseq::MinRatio, chaoseq::MaxRatio, out.ratio)
+                || !number(d, "attack", chaoseq::MinAttackMs, chaoseq::MaxAttackMs, out.attackMs)
+                || !number(d, "release", chaoseq::MinReleaseMs, chaoseq::MaxReleaseMs, out.releaseMs))
+                return false;
+        }
     }
     settings = result;
     error.clear();

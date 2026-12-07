@@ -3033,7 +3033,34 @@ private slots:
         click(visualItem(window->contentItem(),"chaosEqBypass")); QTRY_VERIFY(!chaos().bands[0].bypassed);
         click(visualItem(window->contentItem(),"chaosEqSolo")); QTRY_VERIFY(chaos().bands[0].solo);
         click(visualItem(window->contentItem(),"chaosEqSolo")); QTRY_VERIFY(!chaos().bands[0].solo);
+        // Dynamic: its four controls appear, fit above the output section, and edit the band.
+        auto* dynamics=visualItem(window->contentItem(),"chaosEqDynamics"); QVERIFY(dynamics); QVERIFY(!dynamics->isVisible());
+        auto* output=visualItem(window->contentItem(),"chaosEqOutput"); QVERIFY(output);
+        const double outputTop=output->mapToScene(QPointF(0,0)).y();
+        click(visualItem(window->contentItem(),"chaosEqDynamic")); QTRY_VERIFY(chaos().bands[0].dynamics.on);
+        QTRY_VERIFY(dynamics->isVisible());
+        QTRY_VERIFY(dynamics->height()>0);
+        QVERIFY(dynamics->mapToScene(QPointF(0,dynamics->height())).y()<=output->mapToScene(QPointF(0,0)).y());
+        QCOMPARE(output->mapToScene(QPointF(0,0)).y(),outputTop);      // the output section did not move
+        auto* removeBand=visualItem(window->contentItem(),"chaosEqRemove"); QVERIFY(removeBand);
+        auto* linearChip=visualItem(window->contentItem(),"chaosEqLinearPhase"); QVERIFY(linearChip);
+        QVERIFY(removeBand->mapToScene(QPointF(0,removeBand->height())).y()<linearChip->mapToScene(QPointF(0,0)).y());   // nothing overlaps
+        QCOMPARE(visualItem(dynamics,"chaosEqRatio")->property("valueText").toString(),QString("2.0:1"));
+        QCOMPARE(visualItem(dynamics,"chaosEqRelease")->property("valueText").toString(),QString("120 ms"));
+        QVERIFY(QMetaObject::invokeMethod(visualItem(dynamics,"chaosEqThreshold"),"moved",Q_ARG(double,-32.0)));
+        QTRY_COMPARE(chaos().bands[0].dynamics.thresholdDb,-32.0);
+        QTRY_VERIFY(controller->chaosEqProcessors(vocal)[0]->settings().bands[0].dynamics.on);
+        click(visualItem(window->contentItem(),"chaosEqDynamic")); QTRY_VERIFY(!chaos().bands[0].dynamics.on);
+        QTRY_VERIFY(!dynamics->isVisible());
+        QCOMPARE(chaos().bands[0].dynamics.thresholdDb,-32.0);                // kept for next time
         click(visualItem(window->contentItem(),"chaosEqAutoGain")); QTRY_VERIFY(chaos().autoGain);
+        // Linear phase: the processors report its delay, so the playback is rebuilt around it.
+        QCOMPARE(controller->chaosEqProcessors(vocal)[1]->latencySamples(),0);
+        click(visualItem(window->contentItem(),"chaosEqLinearPhase")); QTRY_VERIFY(chaos().linearPhase);
+        QTRY_COMPARE(controller->chaosEqProcessors(vocal)[1]->latencySamples(),chaoseq::LinearPhase::Latency);
+        QVERIFY(visualItem(window->contentItem(),"chaosEqLinearPhase")->property("tooltip").toString().contains("64 ms"));
+        click(visualItem(window->contentItem(),"chaosEqLinearPhase")); QTRY_VERIFY(!chaos().linearPhase);
+        QTRY_COMPARE(controller->chaosEqProcessors(vocal)[1]->latencySamples(),0);
         // Right-click the node: its shape menu, Bell ticked; Low cut changes the band (and the Shape box).
         const double qBeforeMenu=chaos().bands[0].filter.q;
         QTest::mouseClick(fxWindow(),Qt::RightButton,Qt::NoModifier,node->mapToScene(QPointF(node->width()/2,node->height()/2)).toPoint());
@@ -3590,6 +3617,78 @@ private slots:
         QTRY_VERIFY(punch->property("active").toBool());
         click(punch); QTRY_VERIFY(!controller.punch());
         controller.shutdownSession();
+    }
+    void take_lanes_show_each_take_a_click_plays_one_and_a_drag_comps_it_in() {
+        TrackListModelWrap tracks; tracks.setSampleRate(48000);
+        const int track=tracks.addAudioTrack(), below=tracks.addAudioTrack();
+        auto audio=std::make_shared<AudioData>(); audio->path="passes.wav"; audio->sampleRate=48000; audio->frames=3*192000;
+        audio->channels={std::vector<float>(3*192000,0.0f)};
+        for(int i=0;i<3*192000;++i) audio->channels[0][std::size_t(i)]=0.4f*std::sin(float(i)*0.01f);
+        audio->buildWaveform();
+        TrackList::TakeShape shape; shape.recordStart=0; shape.loopStart=0; shape.loopEnd=192000;   // 3 passes of 8 beats
+        QVERIFY(tracks.attachTake(track,0,audio,false,shape));
+        const int clip=tracks.project().findTrack(track)->audioClips.at(0).id;
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] { timeline->setVisible(false); timeline->setProperty("trackModel",QVariant()); });
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true); QTest::qWait(30);
+        auto* lanes=visualItem(timeline,"takeLanes"+QString::number(track)); QVERIFY(lanes);
+        QVERIFY(!lanes->isVisible());
+        auto* block=visualItem(timeline,"clipBlock"+QString::number(clip)); QVERIFY(block);
+        const QRectF clipBefore(block->x(),block->y(),block->width(),block->height());
+        const double belowTop=tracks.rowTops().at(1).toDouble();
+
+        // The clip menu's Takes submenu shows them.
+        click(block);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,block->mapToScene(QPointF(30,30)).toPoint());
+        QTRY_VERIFY(visualItem(window->contentItem(),"clipReverseAction")->isVisible());
+        auto* takesMenu=window->findChild<QObject*>("clipTakesMenu"); QVERIFY(takesMenu);
+        QTest::qWait(300);
+        QMetaObject::invokeMethod(takesMenu,"open");
+        QQuickItem* show=nullptr;
+        QTRY_VERIFY((show=visualItem(window->contentItem(),"clipTakeLanesAction")) && show->isVisible());
+        QVERIFY(!show->property("checked").toBool());
+        QTest::qWait(100);
+        click(show);
+        QTRY_VERIFY(lanes->isVisible());
+        QTRY_COMPARE(lanes->height(),3*tracks.takeLaneHeight());
+        // The clip itself is where it was; the next track moved down by the lanes.
+        block=visualItem(timeline,"clipBlock"+QString::number(clip)); QVERIFY(block);
+        QCOMPARE(QRectF(block->x(),block->y(),block->width(),block->height()),clipBefore);
+        QCOMPARE(tracks.rowTops().at(1).toDouble(),belowTop+3*tracks.takeLaneHeight());
+        QVERIFY(lanes->y()>=block->y()+block->height());
+        auto* take0=visualItem(lanes,"takeBlock"+QString::number(clip)+"_0"); QVERIFY(take0);
+        auto* take1=visualItem(lanes,"takeBlock"+QString::number(clip)+"_1"); QVERIFY(take1);
+        auto* take2=visualItem(lanes,"takeBlock"+QString::number(clip)+"_2"); QVERIFY(take2);
+        QVERIFY(take1->y()>take0->y() && take2->y()>take1->y());
+        QCOMPARE(take0->width(),block->width());
+        QTRY_VERIFY(visualItem(take1,"takeWaveform"+QString::number(clip)+"_1")->property("peaks").toList().size()>10);
+
+        // Click take 1: the clip plays it.
+        const auto active=[&](int id) { return cliptakes::active(*tracks.domain().findClip(track,id)); };
+        click(take1);
+        QTRY_COMPARE(active(clip),1);
+        QCOMPARE(tracks.project().historyLabels().back(),std::string("Switch take"));
+
+        // Drag across take 0 from about beat 2.2 to 5.8: snapped to beats 2 .. 6, comped in, one undo step.
+        take0=visualItem(lanes,"takeBlock"+QString::number(clip)+"_0"); QVERIFY(take0);
+        const double beat=take0->width()/8.0;
+        const QPoint from=take0->mapToScene(QPointF(2.2*beat,10)).toPoint(), to=take0->mapToScene(QPointF(5.8*beat,10)).toPoint();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+        for(int step=1;step<=8;++step) QTest::mouseMove(window,from+(to-from)*step/8);
+        QVERIFY(visualItem(take0,"takeComp"+QString::number(clip)+"_0")->isVisible());
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);
+        QTRY_COMPARE(int(tracks.project().findTrack(track)->audioClips.size()),3);
+        QCOMPARE(tracks.project().historyLabels().back(),std::string("Comp take"));
+        auto pieces=tracks.project().findTrack(track)->audioClips;
+        std::sort(pieces.begin(),pieces.end(),[](const AudioClip& a,const AudioClip& b){ return a.start<b.start; });
+        QCOMPARE(pieces[1].start,qint64(48000)); QCOMPARE(pieces[1].length,qint64(96000));
+        QCOMPARE(cliptakes::active(pieces[0]),1); QCOMPARE(cliptakes::active(pieces[1]),0); QCOMPARE(cliptakes::active(pieces[2]),1);
+        QVERIFY(tracks.undo());
+        QTRY_COMPARE(int(tracks.project().findTrack(track)->audioClips.size()),1);
+        QVERIFY(tracks.toggleTakeLanes(track));
+        QTRY_VERIFY(!lanes->isVisible());
+        QCOMPARE(tracks.rowTops().at(1).toDouble(),belowTop);
+        (void)below;
     }
     void clip_menu_reverses_normalises_and_inverts_audio_clips() {
         TrackListModelWrap tracks; tracks.setSampleRate(48000);
@@ -5050,6 +5149,20 @@ private slots:
         QTRY_VERIFY(bitrate->isVisible());
         QCOMPARE(bitrate->property("currentText").toString(),QStringLiteral("320 kbps"));
         QTRY_VERIFY(label->property("text").toString().endsWith(".mp3"));
+        // Stems: off at first; ticking it greys out Normalise.
+        auto* stems=visualItem(window->contentItem(),"exportStems"); QVERIFY(stems);
+        auto* normalise=visualItem(window->contentItem(),"exportNormalise"); QVERIFY(normalise);
+        QVERIFY(!stems->property("checked").toBool() && normalise->isEnabled());
+        stems->setProperty("checked",true);
+        QTRY_VERIFY(!normalise->isEnabled());
+        stems->setProperty("checked",false);
+        QTRY_VERIFY(normalise->isEnabled());
+        // FLAC 24-bit: no bitrate, the file becomes .flac.
+        QCOMPARE(format->property("count").toInt(),6);
+        format->setProperty("currentIndex",5);
+        QTRY_VERIFY(!bitrate->isVisible());
+        QCOMPARE(format->property("currentText").toString(),QStringLiteral("FLAC 24-bit"));
+        QTRY_VERIFY(label->property("text").toString().endsWith(".flac"));
         format->setProperty("currentIndex",0);
         QTRY_VERIFY(label->property("text").toString().endsWith(".wav"));
         // A time selection is offered as a range (and chosen) when the dialog opens.

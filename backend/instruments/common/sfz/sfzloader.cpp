@@ -494,8 +494,9 @@ private:
             }
             e.usable = true;
             ++report.samplesRead;
-            report.sampleMegabytes += double(audio->frames) * double(audio->channels.size()) * 4.0 / 1e6;
-            if (m_options.samples == SampleMode::Load) e.audio = std::move(audio);
+            auto kept = SampleAudio::from(*audio);
+            report.sampleMegabytes += double(kept->bytes()) / 1e6;
+            if (m_options.samples == SampleMode::Load) e.audio = std::move(kept);
         } catch (const std::exception& error) {
             report.unreadableSamples[path] = error.what();
         }

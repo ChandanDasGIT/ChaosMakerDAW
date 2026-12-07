@@ -31,7 +31,7 @@ enum class SampleMode {
 struct SampleCache {
     struct Entry {
         bool usable = false;              // read (or, when only checking, found)
-        std::shared_ptr<const AudioData> audio;
+        std::shared_ptr<const SampleAudio> audio;
         bool hasLoop = false;
         std::int64_t loopStart = 0, loopEnd = 0;
     };
@@ -66,7 +66,7 @@ struct LoadReport {
     int leftOutByControllers = 0;         // locc/hicc exclude the default CC values
     int leftOutOther = 0;                 // no or unusable sample, no key, silent, other trigger
     int samplesRead = 0;                  // distinct sample files decoded
-    double sampleMegabytes = 0.0;         // their size in memory as float
+    double sampleMegabytes = 0.0;         // their size in memory (16-bit ones at 2 bytes a value, float at 4)
 };
 
 struct LoadResult {

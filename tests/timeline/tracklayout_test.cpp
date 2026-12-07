@@ -91,3 +91,28 @@ TEST(tracklayout, height_limits_keep_the_default_as_the_least_track_height)
     CHECK(trackheight::clampEnvelope(10) == trackheight::minEnvelope);
     CHECK(trackheight::clampEnvelope(1e9) == trackheight::maxEnvelope);
 }
+
+TEST(tracklayout, take_lanes_sit_between_the_track_and_its_envelope_lane)
+{
+    TrackLayout layout(106, 72);
+    TrackLayout::Row plain, takes, both;
+    takes.takeLanes = 3;
+    both.takeLanes = 2;
+    both.envelopeLane = true;
+    layout.setRowSpecs({plain, takes, both});
+    const double lane = trackheight::takeLane;
+    CHECK(layout.rowHeight(1) == 106 + 3 * lane);
+    CHECK(layout.takeLaneTop(1) == 212 && layout.takeLanesHeight(1) == 3 * lane);
+    CHECK(layout.rowTop(2) == 212 + 3 * lane);
+    CHECK(layout.envelopeTop(2) == layout.rowTop(2) + 106 + 2 * lane);
+    CHECK(layout.rowHeight(2) == 106 + 2 * lane + 72);
+    CHECK(layout.takeLaneAt(50) == -1 && layout.takeLaneAt(211) == -1);
+    CHECK(layout.takeLaneAt(212) == 0 && layout.takeLaneAt(212 + lane * 2.5) == 2);
+    CHECK(layout.takeLaneAt(layout.envelopeTop(2) + 1) == -1);
+    CHECK(!layout.inEnvelopeLane(212 + lane) && layout.inEnvelopeLane(layout.envelopeTop(2) + 1));
+    // Box selection: a take lane is the row's bottom edge, like an envelope lane.
+    CHECK_NEAR(layout.rowCoordinate(212 + lane), 2.0, 1e-12);
+    // Without take lanes nothing moves.
+    layout.setRowSpecs({plain, plain, plain});
+    CHECK(layout.rowTop(2) == 212 && layout.takeLaneCount(1) == 0 && layout.envelopeTop(1) == 212);
+}

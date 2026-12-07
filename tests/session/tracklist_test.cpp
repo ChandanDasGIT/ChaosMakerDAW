@@ -1,7 +1,9 @@
 #include "testkit.h"
 #include "common/session/tracklist.h"
+#include "common/session/cliptakes.h"
 #include "common/trackEffectsPanel/plugins/denoise.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -1293,4 +1295,103 @@ TEST(tracklist, noise_reduction_learns_the_noise_from_the_time_selection)
     const auto quieter = tracks.mixEffect(fx, mixfx::Denoise)->profile;
     CHECK(quieter.size() == profile.size());
     CHECK(std::abs(20.0 * std::log10(quieter[200] / profile[200]) + 6.0) < 0.1);
+}
+
+TEST(tracklist, turning_linear_phase_on_or_off_asks_for_a_playback_rebuild)
+{
+    TrackList tracks;
+    const int vocal = tracks.addTrackChoice("Vocal");
+    auto settings = tracks.project().findTrack(vocal)->chaosEq;
+    settings.outputGainDb = 2.0;
+    auto change = tracks.setChaosEq(vocal, settings);
+    CHECK(change.changed && !change.needsRebuild);
+    settings.linearPhase = true;
+    change = tracks.setChaosEq(vocal, settings);
+    CHECK(change.changed && change.needsRebuild);
+    settings.outputGainDb = 3.0;
+    change = tracks.setChaosEq(vocal, settings);
+    CHECK(change.changed && !change.needsRebuild);
+    settings.linearPhase = false;
+    CHECK(tracks.setChaosEq(vocal, settings).needsRebuild);
+}
+
+TEST(tracklist, take_lanes_show_each_take_and_comping_a_range_is_one_undo_step)
+{
+    // A 1 s loop from 1 s recorded three times: one clip, three takes, the last one playing.
+    TrackList tracks;
+    const int t = tracks.addAudioTrack();
+    TrackList::TakeShape shape;
+    shape.recordStart = 48000; shape.loopStart = 48000; shape.loopEnd = 96000;
+    CHECK(tracks.attachTake(t, 48000, recording("loop.wav", 144000), false, shape));
+    const int clip = tracks.project().findTrack(t)->audioClips.at(0).id;
+    const auto clipsOf = [&] { return tracks.project().findTrack(t)->audioClips; };
+
+    CHECK(tracks.takeLaneCount(t) == 0);                            // hidden until asked for
+    CHECK(tracks.toggleTakeLanes(t).changed && tracks.takeLaneCount(t) == 3);
+    CHECK(tracks.project().canUndo() && tracks.project().historyLabels().back() == "Record");   // a view setting
+    auto blocks = tracks.takeBlocks(t);
+    CHECK(blocks.size() == 3);
+    for (const auto& b : blocks) CHECK(b.clipId == clip && b.start == 48000 && b.length == 48000 && b.active == (b.take == 2));
+    const auto drawn = tracks.takeClip(t, clip, 1);
+    CHECK(drawn && drawn->poolId == "loop.wav" && drawn->start == 48000 && drawn->sourceOffset == 48000);
+    CHECK(takelanes::label(1) == "Take 2");
+
+    // Comp take 1 over 1.25 s .. 1.5 s (beats 2.5 .. 3 at 120 bpm): three pieces, the middle plays take 1.
+    const auto steps = tracks.project().historyLabels().size();
+    CHECK(tracks.compTake(t, 1, 2.5, 3.0).changed);
+    CHECK(tracks.project().historyLabels().size() == steps + 1);
+    CHECK(tracks.project().historyLabels().back() == "Comp take");
+    auto pieces = clipsOf();
+    CHECK(pieces.size() == 3);
+    std::sort(pieces.begin(), pieces.end(), [](const AudioClip& a, const AudioClip& b) { return a.start < b.start; });
+    CHECK(pieces[0].start == 48000 && pieces[0].length == 12000 && cliptakes::active(pieces[0]) == 2 && pieces[0].sourceOffset == 96000);
+    CHECK(pieces[1].start == 60000 && pieces[1].length == 12000 && cliptakes::active(pieces[1]) == 1 && pieces[1].sourceOffset == 60000);
+    CHECK(pieces[2].start == 72000 && cliptakes::active(pieces[2]) == 2 && pieces[2].sourceOffset == 120000);
+    CHECK(tracks.takeBlocks(t).size() == 9);                          // every piece keeps all its takes
+
+    // Again over the same range: already playing, refused, no step.
+    CHECK(!tracks.compTake(t, 1, 2.5, 3.0).accepted);
+    CHECK(tracks.project().historyLabels().size() == steps + 1);
+    // One undo takes the whole comp back.
+    CHECK(tracks.undo());
+    const auto undone = clipsOf();
+    CHECK(undone.size() == 1 && cliptakes::active(undone[0]) == 2 && undone[0].length == 48000);
+
+    // A range covering the whole clip (and more) only switches the take.
+    CHECK(tracks.compTake(t, 0, 0.0, 10.0).changed);
+    const auto whole = clipsOf();
+    CHECK(whole.size() == 1 && cliptakes::active(whole[0]) == 0 && whole[0].sourceOffset == 0);
+    // Bad requests.
+    CHECK(!tracks.compTake(t, 7, 2.5, 3.0).accepted && !tracks.compTake(t, 1, 3.0, 2.5).accepted);
+    CHECK(!tracks.compTake(t, 1, std::nan(""), 3.0).accepted);
+    tracks.lockRecordingTrack(t);
+    CHECK(!tracks.compTake(t, 1, 2.5, 3.0).accepted);
+    tracks.lockRecordingTrack(-1);
+    // A click on a take plays it for its whole clip; a drag comps a range.
+    CHECK(tracks.pickTake(t, clip, 2, 2.6, 2.7, false).changed);
+    CHECK(clipsOf().size() == 1 && cliptakes::active(clipsOf().at(0)) == 2);
+    CHECK(tracks.pickTake(t, clip, 1, 2.5, 3.0, true).changed && clipsOf().size() == 3);
+    CHECK(!tracks.pickTake(t, 9999, 1, 0, 1, false).accepted);
+    CHECK(tracks.setTakeLanesShown(t, false).changed && tracks.takeLaneCount(t) == 0);
+}
+
+TEST(tracklist, a_take_that_starts_late_shows_and_comps_only_where_it_has_audio)
+{
+    TrackList tracks;
+    const int t = tracks.addAudioTrack();
+    CHECK(tracks.attachTake(t, 0, recording("long.wav", 96000), false));
+    auto clip = tracks.project().findTrack(t)->audioClips.at(0);
+    // Take 2 reads the same file from 0.5 s into the clip on (a punch-in, say).
+    auto withTake = clip;
+    cliptakes::set(withTake, {ClipTake{}, ClipTake{"long.wav", false, 24000.0, {}}}, 0);
+    CHECK(tracks.project().editClipGroup({{t, withTake}}));
+    CHECK(tracks.setTakeLanesShown(t, true).changed);
+    const auto blocks = tracks.takeBlocks(t);
+    CHECK(blocks.size() == 2 && blocks[1].take == 1 && blocks[1].start == 24000 && blocks[1].length == 72000);
+    // Comp it over the whole clip: only from 0.5 s on.
+    CHECK(tracks.compTake(t, 1, 0.0, 4.0).changed);
+    auto pieces = tracks.project().findTrack(t)->audioClips;
+    std::sort(pieces.begin(), pieces.end(), [](const AudioClip& a, const AudioClip& b) { return a.start < b.start; });
+    CHECK(pieces.size() == 2 && pieces[0].length == 24000 && cliptakes::active(pieces[0]) == 0);
+    CHECK(pieces[1].start == 24000 && cliptakes::active(pieces[1]) == 1 && pieces[1].sourceOffset == 0);
 }

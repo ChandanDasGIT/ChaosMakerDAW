@@ -17,4 +17,9 @@ enum class WavFormat { Int16, Int24, Float32 };
 void writeWav(const std::string& path, const std::vector<std::vector<float>>& channels, double sampleRate,
               WavFormat format, std::uint32_t ditherSeed = 0x2545F491u);
 
+// The whole-number samples a 16- or 24-bit file holds, as writeWav makes them (the same dither,
+// drawn frame by frame, channel by channel). Not-a-number becomes 0. FLAC export uses it too.
+std::vector<std::vector<std::int32_t>> toIntegers(const std::vector<std::vector<float>>& channels, int bits,
+                                                  std::uint32_t ditherSeed = 0x2545F491u);
+
 } // namespace audiofile

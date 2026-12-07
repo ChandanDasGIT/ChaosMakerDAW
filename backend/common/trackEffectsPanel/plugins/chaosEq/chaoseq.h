@@ -1,17 +1,22 @@
 #pragma once
 
 #include "common/dsp/biquad.h"
+#include "common/trackEffectsPanel/plugins/chaosEq/chaoseqlinear.h"
 #include "common/trackEffectsPanel/plugins/chaosEq/chaoseqsettings.h"
 #include "common/processor/processor.h"
 #include "common/rt/rtaudioring.h"
 
 #include <array>
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 
 // Chaos EQ (plan 6.2): up to 24 parametric bands, each with its own shape, slope, bypass,
-// solo and stereo placement, plus output gain and auto-gain.
+// solo and stereo placement, plus output gain and auto-gain. A dynamic band measures its own
+// region (band pass for bells, low / high pass for shelves, everything for a tilt) on its own
+// input and sets its gain from that level every sub-block.
 //
 // Settings arrive through setSettings() from any thread (they are stored in lock-free
 // parameters). The audio thread never jumps to a new value:
@@ -31,8 +36,10 @@ public:
     void prepare(double sampleRate, int maxFrames) override;
     void reset() noexcept override;
     void process(ProcessContext& context) noexcept override;
+    // LinearPhase::Latency while in linear phase mode, else 0.
+    int latencySamples() const noexcept override;
 
-    // Any thread. The settings are sanitised first.
+    // Any thread but the audio thread (linear phase builds its filter here). Sanitised first.
     void setSettings(const chaoseq::Settings& settings) noexcept;
     chaoseq::Settings settings() const noexcept;
 
@@ -55,6 +62,11 @@ private:
         Parameter* gain = nullptr;
         Parameter* q = nullptr;
         Parameter* slope = nullptr;
+        Parameter* dynamic = nullptr;
+        Parameter* threshold = nullptr;
+        Parameter* ratio = nullptr;
+        Parameter* attack = nullptr;
+        Parameter* release = nullptr;
     };
 
     // What a filter should become; read from the parameters once per block.
@@ -63,6 +75,17 @@ private:
         int source = 0;   // band index; the solo voice re-fades when it follows another band
         int shape = 0, slope = 0, placement = 0;
         double frequency = 1000.0, gain = 0.0, q = eqband::DefaultQ;
+        bool dynamic = false;   // gain follows the level (set straight, no glide)
+        double threshold = 0.0, ratio = 1.0, attack = 10.0, release = 120.0;
+    };
+
+    // A dynamic band's level meter: its region's filter and the smoothed level.
+    struct Detector {
+        int shape = -1;
+        double frequency = 0.0, q = 0.0;
+        eqband::Design design;
+        std::array<std::array<biquad::State, eqband::MaxSections>, 2> state{};
+        double levelDb = -120.0;
     };
 
     // One running filter (a band, or the solo band pass) with its fade and glide state.
@@ -81,14 +104,23 @@ private:
 
     Target bandTarget(int band) const noexcept;
     Ramp advance(Voice& voice, const Target& target, int frames) noexcept;
+    // Measures the voice's region in buffer and turns the target's gain into the dynamic gain.
+    void follow(Detector& detector, Target& target, double (*buffer)[SubBlock], int channels, int frames) noexcept;
     void runVoice(Voice& voice, Ramp mix, double (*buffer)[SubBlock], int channels, int frames) noexcept;
 
     std::array<BandParameters, chaoseq::MaxBands> m_bands{};
     Parameter* m_output = nullptr;
     Parameter* m_autoGain = nullptr;
     Parameter* m_autoGainDb = nullptr;
+    Parameter* m_linear = nullptr;
+    // Made the first time linear phase is turned on (never on the audio thread), then kept.
+    std::unique_ptr<chaoseq::LinearPhase> m_linearOwner;
+    std::mutex m_linearMaking;
+    std::atomic<chaoseq::LinearPhase*> m_linearPhase{nullptr};
+    bool m_wasLinear = false;
 
     std::array<Voice, chaoseq::MaxBands> m_voices{};
+    std::array<Detector, chaoseq::MaxBands> m_detectors{};
     Voice m_soloVoice;
     RtAudioRing<16384> m_analyzer;
     std::atomic<bool> m_listening{false};

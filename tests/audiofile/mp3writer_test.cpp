@@ -148,3 +148,43 @@ TEST(mp3writer, bad_input_is_refused_with_a_message)
     try { audiofile::encodeMp3({x, std::vector<float>(10)}, 44100); } catch (const std::runtime_error&) { threw = true; }
     CHECK(threw);
 }
+
+TEST(mp3writer, sharp_hits_switch_to_short_blocks_and_pre_echo_drops)
+{
+    // A soft pad with decaying tone hits that start at once (a click's worth of attack).
+    const double rate = 48000.0;
+    std::vector<std::vector<float>> in(2, std::vector<float>(std::size_t(rate * 2)));
+    for (std::size_t i = 0; i < in[0].size(); ++i)
+        for (std::size_t c = 0; c < 2; ++c) in[c][i] = float(0.02 * std::sin(2 * M_PI * (196.0 + 50.0 * double(c)) * double(i) / rate));
+    std::vector<std::size_t> hits;
+    for (int k = 0; k < 6; ++k) {
+        const std::size_t at = std::size_t(7000 + k * 15000 + (k * 811) % 500);
+        hits.push_back(at);
+        for (int i = 0; i < 2400; ++i)
+            for (auto& c : in) {
+                const double t = i / rate;
+                c[at + std::size_t(i)] += float(0.6 * std::exp(-i / 300.0) * (std::sin(2 * M_PI * 1100 * t) + 0.6 * std::sin(2 * M_PI * 3300 * t + 1)
+                                                                                 + 0.4 * std::sin(2 * M_PI * 7900 * t + 2)));
+            }
+    }
+    const auto noiseBefore = [&](bool switching) {
+        audiofile::Mp3Options options;
+        options.bitrateKbps = 128;
+        options.blockSwitching = switching;
+        const auto bytes = audiofile::encodeMp3(in, rate, options);
+        const auto out = audiofile::decodeMp3(bytes, "hits.mp3");
+        CHECK(out.audio->frames == std::int64_t(in[0].size()));
+        double noise = 0.0;
+        for (std::size_t c = 0; c < 2; ++c)
+            for (const auto h : hits)
+                for (std::size_t i = h - 960; i < h - 384; ++i) {   // a short block still spans the last 384
+                    const double e = double(out.audio->channels[c][i]) - in[c][i];
+                    noise += e * e;
+                }
+        return std::make_pair(noise, bytes);
+    };
+    const auto [off, longOnly] = noiseBefore(false);
+    const auto [on, switched] = noiseBefore(true);
+    CHECK(switched != longOnly);                                   // short blocks were used
+    CHECK(on < off * 0.1);                                         // over 10 dB less noise before the hits
+}
