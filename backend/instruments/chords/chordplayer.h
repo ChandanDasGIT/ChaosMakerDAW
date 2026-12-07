@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/midi/chordtriggerkeys.h"
 #include "instruments/chords/chordvoicer.h"
 #include "instruments/chords/guitarvoicer.h"
 #include "instruments/chords/rhythmpattern.h"
@@ -59,11 +60,11 @@ constexpr int Instruments = 3;
 // be called from any thread; the player takes them at its next block.
 class ChordPlayer {
 public:
-    static constexpr std::array<int, 8> ChordKeys{60, 62, 64, 65, 67, 69, 71, 72};
-    static constexpr std::array<int, 8> BassKeys{36, 38, 40, 41, 43, 45, 47, 48};
-    static constexpr std::array<int, 8> LowChordKeys{12, 14, 16, 17, 19, 21, 23, 24};
-    static constexpr std::array<int, 8> HighChordKeys{84, 86, 88, 89, 91, 93, 95, 96};
-    static constexpr std::array<int, 3> ZoneKeys{42, 44, 46};
+    static constexpr auto ChordKeys = chordtriggers::ChordKeys;
+    static constexpr auto BassKeys = chordtriggers::BassKeys;
+    static constexpr auto LowChordKeys = chordtriggers::LowChordKeys;
+    static constexpr auto HighChordKeys = chordtriggers::HighChordKeys;
+    static constexpr auto ZoneKeys = chordtriggers::ZoneKeys;
     static constexpr int Strips = 8;
     enum Zone { Low = 0, Middle = 1, High = 2 };
 
@@ -93,6 +94,10 @@ public:
     void setDynamics(int dynamics) noexcept;              // chords::DynamicsEven / DynamicsTopNote
     void setBassWithChords(bool on) noexcept;
     void setInstrument(int instrument) noexcept;          // chords::InstrumentPiano / Steel / Nylon
+    // A guitar's sustain: when autoplay stops (the same strip again, the transport stopping, a
+    // held strip let go) the strings ring on instead of stopping; the next press stops them.
+    void setGuitarSustain(int instrument, bool on) noexcept;
+    bool guitarSustain(int instrument) const noexcept;
     void setGuitarAutoplay(int mode) noexcept;            // 0 .. chords::GuitarModes-1
     void setGuitarVariation(int variation) noexcept;
     int instrument() const noexcept { return m_instrument.load(std::memory_order_relaxed); }
@@ -140,6 +145,7 @@ private:
     void press(int strip, bool bass, int zone, int key, int velocity, double beat, int offset) noexcept;
     void releaseTrigger(int key, int offset) noexcept;
     void stopAll(int offset) noexcept;                    // note-offs for everything sounding
+    void endAutoplay(int offset) noexcept;                // stopAll, or the strings left ringing (sustain)
     void releaseDue(double fromBeat, double toBeat) noexcept;
     void pedalDue(double fromBeat, double toBeat) noexcept;
     void playSteps(double fromBeat, double toBeat) noexcept;
@@ -171,6 +177,8 @@ private:
     std::atomic<int> m_dynamics{0};
     std::atomic<bool> m_bassWithChords{true};
     std::atomic<int> m_instrument{chords::InstrumentPiano};
+    std::array<std::atomic<bool>, chords::Instruments> m_sustain{};
+    int m_userPedal = 0;                                  // the sustain pedal as it came in (CC 64): it wins
     std::atomic<int> m_guitarAutoplay{1};
     std::atomic<int> m_guitarVariation{0};
     // Settings in use (audio thread).

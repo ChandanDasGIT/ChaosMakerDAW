@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QNetworkReply>
+#include <QTimer>
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QSettings>
@@ -243,6 +244,7 @@ void UpdateDialogWrap::lookForRelease(bool anyVersion, bool report)
     QNetworkReply* reply = m_net.get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply, anyVersion, report] {
         reply->deleteLater();
+        closeIdleConnection();
         const auto release = reply->error() == QNetworkReply::NoError
             ? appupdate::parseRelease(reply->readAll().toStdString()) : std::nullopt;
         const auto answer = appupdate::releaseAnswer(release, downloading() || m_installing || m_installed,
@@ -262,6 +264,14 @@ void UpdateDialogWrap::lookForRelease(bool anyVersion, bool report)
         emit stateChanged();
         emit updateAvailable(m_version);
     });
+}
+
+// Qt keeps the connection to the server open for reuse; when the server later closes it, Qt
+// reads the closed socket and logs "QIODevice::read (QSslSocket): device not open". Nothing is
+// reused between checks, so close it once the reply is done (after Qt has finished with it).
+void UpdateDialogWrap::closeIdleConnection()
+{
+    QTimer::singleShot(0, this, [this] { m_net.clearConnectionCache(); });
 }
 
 void UpdateDialogWrap::failed(const QString& error)
@@ -339,6 +349,7 @@ void UpdateDialogWrap::downloadFinished()
     QNetworkReply* reply = m_reply;
     m_reply = nullptr;
     reply->deleteLater();
+    closeIdleConnection();
     if (reply->error() == QNetworkReply::NoError) m_part.write(reply->readAll());
     m_part.close();
     const QString part = m_part.fileName();

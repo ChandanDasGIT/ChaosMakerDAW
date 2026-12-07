@@ -52,6 +52,8 @@ void MixCompressor::processEffect(ProcessContext& context) noexcept
         return float(y);
     };
 
+    const bool keyed = context.key && context.key->frames >= frames && context.key->channelCount > 0;
+    const int keyChannels = keyed ? std::min(context.key->channelCount, 2) : 0;
     float blockMax = 0.0f;
     for (int i = 0; i < frames; ++i) {
         const float threshold = m_smoothers[0].next(control(Threshold));
@@ -62,10 +64,15 @@ void MixCompressor::processEffect(ProcessContext& context) noexcept
 
         float in[2];
         for (int c = 0; c < 2; ++c) in[c] = context.audio.channel(std::min(c, channels - 1))[i];
-        // Punchy listens to its own output (feedback); the others to the input.
+        // A sidechain key: the detector hears that track. Otherwise Punchy listens to its own
+        // output (feedback), the others to the input.
         float detect = 0.0f;
-        for (int c = 0; c < channels; ++c)
-            detect = std::max(detect, std::abs(detectorFilter(c, style == 2 ? m_lastOut[std::size_t(c)] : in[c])));
+        if (keyed)
+            for (int c = 0; c < keyChannels; ++c)
+                detect = std::max(detect, std::abs(detectorFilter(c, context.key->channel(c)[i])));
+        else
+            for (int c = 0; c < channels; ++c)
+                detect = std::max(detect, std::abs(detectorFilter(c, style == 2 ? m_lastOut[std::size_t(c)] : in[c])));
 
         float levelDb;
         if (style == 1) {
@@ -76,7 +83,7 @@ void MixCompressor::processEffect(ProcessContext& context) noexcept
             levelDb = dynamics::toDb(detect);
         }
 
-        const bool feedback = style == 2;
+        const bool feedback = style == 2 && !keyed;
         const float slope = feedback ? dynamics::feedbackSlope(ratio) : dynamics::feedForwardSlope(ratio);
         const float target = dynamics::reductionDb(levelDb, threshold, slope, knee);
         float release = releaseMs;

@@ -88,8 +88,64 @@ void Project::removeTrack(int id)
     edit.removedTrack = **it;                                    // full copy: clips, name, EQ...
     edit.removedIndex = static_cast<std::size_t>(it - m_tracks.begin());
     edit.label = "Delete track";
-    m_tracks.erase(it);
+    if ((*it)->isFolder()) {                                     // its tracks stay, one level up
+        const auto nest = nesting();
+        const int up = nest[edit.removedIndex].parentId;
+        for (std::size_t i = edit.removedIndex + 1; i < nest[edit.removedIndex].blockEnd; ++i)
+            if (nest[i].parentId == id) {
+                edit.refolded.push_back({m_tracks[i]->id, id, up});
+                m_tracks[i]->folderId = up;
+            }
+    }
+    m_tracks.erase(m_tracks.begin() + static_cast<std::ptrdiff_t>(edit.removedIndex));
     pushHistory(std::move(edit));
+}
+
+std::vector<Project::Nest> Project::nesting() const
+{
+    std::vector<Nest> out(m_tracks.size());
+    struct Open { int id; std::size_t index; bool hidden; };
+    std::vector<Open> open;                                    // the folders open at this row
+    for (std::size_t i = 0; i < m_tracks.size(); ++i) {
+        const auto& track = *m_tracks[i];
+        const auto named = std::find_if(open.begin(), open.end(), [&](const Open& f) { return f.id == track.folderId; });
+        open.erase(named == open.end() ? open.begin() : named + 1, open.end());
+        auto& nest = out[i];
+        nest.depth = int(open.size());
+        nest.blockEnd = i + 1;
+        if (!open.empty()) {
+            nest.parentId = open.back().id;
+            nest.hidden = open.back().hidden;
+            out[open.back().index].hasChildren = true;
+        }
+        for (const auto& f : open) out[f.index].blockEnd = i + 1;
+        if (track.isFolder()) open.push_back({track.id, i, nest.hidden || track.collapsed});
+    }
+    return out;
+}
+
+bool Project::moveTracks(std::size_t from, std::size_t count, std::size_t to, int folderId)
+{
+    if (count == 0 || from + count > m_tracks.size() || to > m_tracks.size() - count) return false;
+    if (folderId != 0) {
+        const auto* folder = findTrack(folderId);
+        if (!folder || !folder->isFolder()) return false;
+    }
+    std::vector<std::unique_ptr<Track>> block;
+    for (std::size_t i = 0; i < count; ++i) block.push_back(std::move(m_tracks[from + i]));
+    m_tracks.erase(m_tracks.begin() + static_cast<std::ptrdiff_t>(from), m_tracks.begin() + static_cast<std::ptrdiff_t>(from + count));
+    block.front()->folderId = folderId;
+    m_tracks.insert(m_tracks.begin() + static_cast<std::ptrdiff_t>(to), std::make_move_iterator(block.begin()),
+                    std::make_move_iterator(block.end()));
+    return true;
+}
+
+bool Project::setFolderCollapsed(int id, bool collapsed)
+{
+    auto* track = findTrack(id);
+    if (!track || !track->isFolder()) return false;
+    track->collapsed = collapsed;
+    return true;
 }
 
 std::size_t Project::indexOfTrack(int id) const
@@ -268,7 +324,7 @@ bool Project::setMasterMuted(bool muted) noexcept
 bool Project::setTrackRecordArmed(int id, bool enabled)
 {
     auto* track = findTrack(id);
-    if (!track)
+    if (!track || (enabled && track->isFolder()))         // a folder has nothing to record
         return false;
     track->recordArmed = enabled;
     return true;
@@ -508,7 +564,7 @@ bool Project::setTrackEffects(int trackId, const std::vector<std::string>& types
 int Project::addAudioClip(int trackId, AudioClip clip)
 {
     auto* track = findTrack(trackId);
-    if (!track || clip.start < 0 || clip.length <= 0 || clip.sourceOffset < 0
+    if (!track || track->isFolder() || clip.start < 0 || clip.length <= 0 || clip.sourceOffset < 0
         || clip.start > std::numeric_limits<std::int64_t>::max() - clip.length)
         return -1;
     clip.id = m_nextClipId++;
@@ -523,7 +579,7 @@ std::vector<int> Project::addAudioClips(const std::vector<std::pair<int, AudioCl
     if (clips.empty()) return {};
     for (const auto& [trackId, clip] : clips) {
         const auto* track = findTrack(trackId);
-        if (!track || clip.start < 0 || clip.length <= 0 || clip.sourceOffset < 0
+        if (!track || track->isFolder() || clip.start < 0 || clip.length <= 0 || clip.sourceOffset < 0
             || clip.start > std::numeric_limits<std::int64_t>::max() - clip.length)
             return {};
     }
@@ -768,7 +824,7 @@ bool Project::editClipGroup(const std::vector<ClipChange>& changes) {
             || clip.start<0 || clip.length<=0 || clip.sourceOffset<0 || clip.start>INT64_MAX-clip.length) return false;
         ids.push_back(clip.id);
         const int destinationId=change.remove || change.destinationTrackId<0 ? change.trackId : change.destinationTrackId;
-        if (!findTrack(destinationId)) return false;
+        if (!findTrack(destinationId) || findTrack(destinationId)->isFolder()) return false;
         for (int id:{change.trackId,destinationId}) {
             if (std::none_of(edit.tracks.begin(),edit.tracks.end(),[&](const auto& t){return t.trackId==id;})) {
                 const auto& clips=findTrack(id)->audioClips;
@@ -795,6 +851,7 @@ bool Project::replaceTrackContent(std::vector<TrackContent> contents) {
     std::vector<int> trackIds, clipIds;
     for (const auto& content : contents) {
         if (!findTrack(content.trackId) || std::find(trackIds.begin(), trackIds.end(), content.trackId) != trackIds.end()) return false;
+        if (findTrack(content.trackId)->isFolder() && !content.clips.empty()) return false;   // a folder holds no clips
         trackIds.push_back(content.trackId);
         for (const auto& clip : content.clips) {
             if (clip.id <= 0 || std::find(clipIds.begin(), clipIds.end(), clip.id) != clipIds.end()
@@ -967,6 +1024,7 @@ int Project::undo()
     if (edit.removedTrack) {
         const auto index = std::min(edit.removedIndex, m_tracks.size());
         m_tracks.insert(m_tracks.begin() + static_cast<std::ptrdiff_t>(index), std::make_unique<Track>(*edit.removedTrack));
+        for (const auto& [id, before, after] : edit.refolded) if (auto* t = findTrack(id)) t->folderId = before;
         return edit.removedTrack->id;
     }
     if (edit.envelope) {
@@ -995,6 +1053,7 @@ int Project::redo()
     if (edit.removedTrack) {
         const auto index = indexOfTrack(edit.removedTrack->id);
         if (index < m_tracks.size()) m_tracks.erase(m_tracks.begin() + static_cast<std::ptrdiff_t>(index));
+        for (const auto& [id, before, after] : edit.refolded) if (auto* t = findTrack(id)) t->folderId = after;
         return edit.removedTrack->id;
     }
     if (edit.envelope) {

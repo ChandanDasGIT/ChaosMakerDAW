@@ -181,6 +181,47 @@ TEST(acousticguitar, settings_stay_in_range_and_round_trip_through_json)
     CHECK(persistence::acousticjson::fromJson(persistence::acousticjson::toJson(t), back, error) && back == t && back.bendSemitones == 0);
     CHECK(!persistence::acousticjson::fromJson({{"bendRange", 13}}, back, error));
     CHECK(!persistence::acousticjson::fromJson({{"bendRange", 1.5}}, back, error));
+
+    // Sustain: off in older files, saved, a true or false only.
+    CHECK(!acousticguitar::Settings{}.sustain);
+    t.sustain = true;
+    CHECK(persistence::acousticjson::toJson(t)["sustain"] == true);
+    CHECK(persistence::acousticjson::fromJson(persistence::acousticjson::toJson(t), back, error) && back.sustain);
+    CHECK(!persistence::acousticjson::fromJson({{"sustain", 1}}, back, error));
+}
+
+TEST(acousticguitar, sustain_holds_the_pedal_down_whatever_comes_in)
+{
+    AcousticGuitar guitar(steelguitar::TypeId, nullptr, true, false);
+    guitar.prepare(48000.0, 256);
+    std::vector<float> l(256), r(256);
+    float* ch[2] = {l.data(), r.data()};
+    const auto block = [&](std::initializer_list<MidiEvent> events) {
+        MidiBuffer midi;
+        for (const auto& e : events) midi.add(e);
+        ProcessContext c;
+        c.audio = {ch, 2, 256};
+        c.midi = &midi;
+        c.sampleRate = 48000.0;
+        guitar.process(c);
+    };
+    block({});
+    CHECK(guitar.sampler().controller(64) == 0);                           // off: no pedal
+    block({{0, 0xB0, 64, 127}});
+    CHECK(guitar.sampler().controller(64) == 127);                         // a keyboard's pedal still works
+    block({{0, 0xB0, 64, 0}});
+    CHECK(guitar.sampler().controller(64) == 0);
+    acousticguitar::Settings s;
+    s.sustain = true;
+    guitar.setSettings(s);
+    block({});
+    CHECK(guitar.sampler().controller(64) >= 64);                          // held down
+    block({{0, 0xB0, 64, 0}});
+    CHECK(guitar.sampler().controller(64) >= 64);                          // a pedal let up does not lift it
+    s.sustain = false;
+    guitar.setSettings(s);
+    block({});
+    CHECK(guitar.sampler().controller(64) == 0);                           // the keyboard's pedal is up
 }
 
 TEST(acousticguitar, the_instrument_loads_plays_and_a_new_note_on_a_string_stops_the_old_one)

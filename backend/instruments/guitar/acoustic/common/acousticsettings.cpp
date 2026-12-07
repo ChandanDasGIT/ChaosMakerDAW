@@ -30,7 +30,7 @@ Settings sanitize(const Settings& in) noexcept
 bool operator==(const Settings& a, const Settings& b) noexcept
 {
     return a.volumeDb == b.volumeDb && a.brightness == b.brightness && a.release == b.release
-        && a.dynamics == b.dynamics && a.bendSemitones == b.bendSemitones;
+        && a.dynamics == b.dynamics && a.bendSemitones == b.bendSemitones && a.sustain == b.sustain;
 }
 
 double releaseSeconds(double release) noexcept

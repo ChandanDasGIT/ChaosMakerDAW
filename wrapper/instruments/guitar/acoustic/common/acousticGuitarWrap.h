@@ -31,6 +31,9 @@ class AcousticGuitarWrap : public QObject {
     // Semitones the pitch wheel reaches either way; 0 ignores the wheel.
     Q_PROPERTY(int bendRange READ bendRange WRITE setBendRange NOTIFY settingsChanged)
     Q_PROPERTY(int maxBendRange READ maxBendRange CONSTANT)
+    // Let the strings ring: a held sustain pedal; on a Chords track, the chord rings on when
+    // autoplay stops.
+    Q_PROPERTY(bool sustain READ sustain WRITE setSustain NOTIFY settingsChanged)
 
     // "" when the guitar is ready (or not asked for yet); otherwise what the user should know.
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
@@ -60,6 +63,8 @@ public:
     int bendRange() const { return m_s.bendSemitones; }
     void setBendRange(int v) { edit([v](auto& s) { s.bendSemitones = v; }); }
     int maxBendRange() const { return acousticguitar::MaxBendSemitones; }
+    bool sustain() const { return m_s.sustain; }
+    void setSustain(bool v) { edit([v](auto& s) { s.sustain = v; }); }
 
     QString status() const { return m_status; }
     bool missing() const { return m_missing; }

@@ -7,6 +7,7 @@
 #include "timeline/volumeenvelope.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -74,7 +75,19 @@ struct TrackRender {
     bool armed = false;
     bool monitoring = false;
     std::vector<Processor*> monitorChain;
+    // Folder tracks: busIn is a folder's own bus (what its tracks play into, its input instead
+    // of clips); busOut the bus this track plays into (-1: the master). Indexes into buses.
+    int busIn = -1;
+    int busOut = -1;
+    // Sidechain keys: keyOut, where this track leaves its sound for others' detectors
+    // (-1: nobody listens); chainKeys, per chain processor, the key it hears (-1: none; shorter
+    // than chain means none for the rest). Indexes into keys.
+    int keyOut = -1;
+    std::vector<int> chainKeys;
 };
+
+// One folder's mix for a block, two channels. Written only by the audio thread.
+using BusAudio = std::array<std::array<float, 1024>, 2>;
 
 // Flat, finished, read-only once it has been published. The keepAlive lists are why the audio thread
 // never destroys anything: the last owner of an old clip or plugin is an old snapshot, freed on the UI thread.
@@ -83,7 +96,9 @@ struct EngineSnapshot {
     std::int64_t playbackEnd = -1; // Negative: no automatic endpoint, including an empty arrangement.
     std::shared_ptr<TrackMeters> monitorMeters;
     Processor* inputStage = nullptr;                    // optional per-track trim and EQ
-    std::vector<TrackRender> tracks;
+    std::vector<TrackRender> tracks;                    // a folder's tracks come before it
+    std::vector<std::unique_ptr<BusAudio>> buses;
+    std::vector<std::unique_ptr<BusAudio>> keys;
     std::vector<Processor*> masterChain;                // the old live guitar monitor chain
     // The master track's effects (restMap G9): run on the summed mix of all tracks, before the
     // master fader and before the metronome click is added.

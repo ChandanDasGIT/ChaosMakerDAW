@@ -63,8 +63,14 @@ struct AudioClip {
 struct FadeSpan { std::int64_t start = 0, length = 0, fadeIn = 0, fadeOut = 0; };
 void playedFades(std::vector<FadeSpan>& clips);
 
-enum class TrackKind { Audio, Instrument };
-inline const char* trackKindName(TrackKind kind) noexcept { return kind == TrackKind::Instrument ? "instrument" : "audio"; }
+// A Folder track holds no clips: the tracks in it play through it (a bus), then through its
+// effects, fader and pan.
+enum class TrackKind { Audio, Instrument, Folder };
+inline const char* trackKindName(TrackKind kind) noexcept
+{
+    return kind == TrackKind::Instrument ? "instrument" : kind == TrackKind::Folder ? "folder" : "audio";
+}
+inline constexpr std::string_view FolderTrackType = "Folder";
 
 // A track's effect data (chain, EQ, Chaos EQ, mixing plugins) is its EffectState part.
 struct Track : EffectState {
@@ -73,6 +79,12 @@ struct Track : EffectState {
     std::string name;
     std::string type;
     std::string colour;   // "#rrggbb", or empty: no colour (the view draws the track plain)
+    // The folder track this one is in (0: none). A folder's tracks follow it in the list;
+    // Project::nesting() works out where each track really sits.
+    int folderId = 0;
+    bool collapsed = false;   // a folder's tracks hidden in the track list and timeline (view state)
+    bool isFolder() const { return kind == TrackKind::Folder; }
+    bool takesInput() const { return !isFolder(); }   // IN, MON and REC: a folder has nothing to take
     bool solo = false;
     bool muted = false;
     bool recordArmed = false;
@@ -167,6 +179,20 @@ public:
     // Removing a track is an undoable step: undo puts it back (same id, position and content).
     void removeTrack(int id);
     void moveTrack(int from, int to);
+    // Folder tracks. Each track's place, from the list order: a track sits in the folder it
+    // names when that folder is open just above it (it or its folder tracks run on to here);
+    // otherwise at the top level. blockEnd: one past the folder's last track (index + 1 for a
+    // track that is not a folder). hidden: inside a collapsed folder.
+    struct Nest {
+        int parentId = 0; int depth = 0; bool hidden = false; bool hasChildren = false; std::size_t blockEnd = 0;
+        bool operator==(const Nest&) const = default;
+    };
+    std::vector<Nest> nesting() const;
+    // Moves the `count` rows at `from` so that they start at `to` (an index in the list without
+    // them) and puts the first of them in folder `folderId` (0: the top level). Not undoable,
+    // like moveTrack.
+    bool moveTracks(std::size_t from, std::size_t count, std::size_t to, int folderId);
+    bool setFolderCollapsed(int id, bool collapsed);
     Track* findTrack(int id);
     const Track* findTrack(int id) const;
     bool setTrackName(int id, const std::string& name);
@@ -307,6 +333,8 @@ private:
         int fadeClipId = -1;      // a fade handle drag (G8), extended like gainClipId
         std::optional<Track> removedTrack;
         std::size_t removedIndex = 0;
+        // A folder removed: its tracks moved up to its own folder (track id, folder before, after).
+        std::vector<std::array<int, 3>> refolded;
         // Tracks this step added (an import): their ids, and while undone their copies at
         // their rows so redo can put them back.
         std::vector<int> addedTrackIds;

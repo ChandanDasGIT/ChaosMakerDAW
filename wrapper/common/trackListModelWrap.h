@@ -99,7 +99,16 @@ public:
         EnvelopeShownRole,
         EnvelopeOverClipsRole,
         EnvelopeBypassedRole,
-        EnvelopePointsRole
+        EnvelopePointsRole,
+        // Folder tracks: how deep in folders, a folder, collapsed, hidden in a collapsed one,
+        // a folder with tracks in it, in a folder.
+        FolderDepthRole,
+        IsFolderRole,
+        FolderCollapsedRole,
+        HiddenInFolderRole,
+        FolderHasTracksRole,
+        InFolderRole,
+        TakesInputRole           // IN, MON and REC apply (not on a folder)
     };
     Q_ENUM(Role)
 
@@ -173,6 +182,11 @@ public:
     Q_INVOKABLE int addInstrumentTrackOfType(const QString& instrumentType);
     Q_INVOKABLE bool removeTrack(int trackId);
     Q_INVOKABLE bool moveTrack(int trackId, int destinationRow);
+    // Folder tracks: [{id, name}] of the folders a track can go into, and the moves.
+    Q_INVOKABLE QVariantList folderTargets(int trackId) const;
+    Q_INVOKABLE bool moveIntoFolder(int trackId, int folderId);
+    Q_INVOKABLE bool moveOutOfFolder(int trackId);
+    Q_INVOKABLE bool setFolderCollapsed(int trackId, bool collapsed);
     Q_INVOKABLE bool renameTrack(int trackId, const QString& name);
     Q_INVOKABLE bool setTrackColour(int trackId, const QString& colour);
     Q_INVOKABLE bool clearTrackColour(int trackId);
@@ -227,6 +241,11 @@ public:
     // dataChanged. Not undoable.
     std::optional<mixfx::Settings> mixEffect(int trackId, std::string_view type) const;
     bool setMixEffect(int trackId, const QString& type, const mixfx::Settings& settings);
+    // Sidechain keys of the compressor and gate: what they can listen to, and choosing one
+    // (a new route, so the engine rebuilds playback through projectChanged).
+    std::vector<TrackList::KeyChoice> keyChoices(int trackId, std::string_view type) const { return m_state.keyChoices(trackId, type); }
+    int keyChoice(int trackId, std::string_view type) const { return m_state.keyChoice(trackId, type); }
+    bool setMixEffectKey(int trackId, const QString& type, int keyTrack);
     // Noise reduction (restMap G13) on an effects owner (a track, or a clip's effects id):
     // learn its noise from the time selection ("" on success, else why not), or forget it.
     QString learnNoise(int effectsId, double startBeat, double endBeat);
@@ -419,6 +438,8 @@ private:
     bool applyEqBands(int trackId, const std::array<float,10>& bands);
     void syncSelectionState();
     void syncLayout();
+    bool applyMove(const std::optional<TrackList::TrackMove>& move);
+    void notifyNesting();                                  // every row's folder roles
     void notifyEnvelope(int trackId, const QList<int>& roles);
     TrackLayout m_layout;
     QString m_eqPresetError;

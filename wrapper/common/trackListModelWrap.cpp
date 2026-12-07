@@ -46,7 +46,8 @@ QVariantMap clipMap(const TrackList::ClipInfo& clip)
         {"reversed", clip.reversed}, {"polarityInverted", clip.polarityInverted},
         {"hasEffects", clip.fx.hasEffects()},
         {"fadeInBeats", clip.fadeInBeats}, {"fadeOutBeats", clip.fadeOutBeats},
-        {"takeCount", clip.takeCount}, {"activeTake", clip.activeTake}};   // restMap G11
+        {"takeCount", clip.takeCount}, {"activeTake", clip.activeTake},   // restMap G11
+        {"hiddenInFolder", clip.hidden}};
 }
 QVariantList choices(const std::vector<TrackList::TrackChoice>& entries)
 {
@@ -99,9 +100,12 @@ void TrackListModelWrap::syncLayout()
 {
     std::vector<TrackLayout::Row> rows;
     rows.reserve(m_project.tracks().size());
-    for (const auto& track : m_project.tracks())
+    const auto nest = m_project.nesting();
+    for (std::size_t i = 0; i < m_project.tracks().size(); ++i) {
+        const auto& track = m_project.tracks()[i];
         rows.push_back({track->volumeEnvelope.shown() && !track->volumeEnvelope.overClips(),
-                        track->rowHeight, track->envelopeHeight});   // restMap U9
+                        track->rowHeight, track->envelopeHeight, nest[i].hidden});   // restMap U9
+    }
     if (rows == m_layout.rows()) return;
     m_layout.setRowSpecs(std::move(rows));
     emit layoutChanged();
@@ -331,6 +335,13 @@ QVariant TrackListModelWrap::data(const QModelIndex& index, int role) const
         return track.volumeEnvelope.overClips();
     case EnvelopeBypassedRole:
         return track.volumeEnvelope.bypassed();
+    case FolderDepthRole: return m_project.nesting()[std::size_t(index.row())].depth;
+    case IsFolderRole: return track.isFolder();
+    case FolderCollapsedRole: return track.collapsed;
+    case HiddenInFolderRole: return m_project.nesting()[std::size_t(index.row())].hidden;
+    case FolderHasTracksRole: return m_project.nesting()[std::size_t(index.row())].hasChildren;
+    case InFolderRole: return m_project.nesting()[std::size_t(index.row())].parentId != 0;
+    case TakesInputRole: return track.takesInput();
     case EnvelopePointsRole: {
         QVariantList result;
         for (const auto& point : m_state.envelopePointBeats(track.id))
@@ -402,7 +413,14 @@ QHash<int, QByteArray> TrackListModelWrap::roleNames() const
         {EnvelopeShownRole, "envelopeShown"},
         {EnvelopeOverClipsRole, "envelopeOverClips"},
         {EnvelopeBypassedRole, "envelopeBypassed"},
-        {EnvelopePointsRole, "envelopePoints"}
+        {EnvelopePointsRole, "envelopePoints"},
+        {FolderDepthRole, "folderDepth"},
+        {IsFolderRole, "isFolder"},
+        {FolderCollapsedRole, "folderCollapsed"},
+        {HiddenInFolderRole, "hiddenInFolder"},
+        {FolderHasTracksRole, "folderHasTracks"},
+        {InFolderRole, "inFolder"},
+        {TakesInputRole, "takesInput"}
     };
 }
 
@@ -574,12 +592,47 @@ bool TrackListModelWrap::setTrackColour(int id, const QString& colour)
 
 bool TrackListModelWrap::moveTrack(int id, int destination)
 {
-    if (!m_state.canMoveTrack(id, destination)) return false;
-    const int source = rowForTrackId(id);
-    if (source == destination) return true;
-    if (!beginMoveRows({}, source, source, {}, destination > source ? destination + 1 : destination)) return false;
-    m_state.moveTrack(id, destination);
-    endMoveRows(); emit clipsChanged(); return true;
+    return applyMove(m_state.trackMove(id, destination));
+}
+
+bool TrackListModelWrap::moveIntoFolder(int id, int folderId) { return applyMove(m_state.folderMove(id, folderId)); }
+bool TrackListModelWrap::moveOutOfFolder(int id) { return applyMove(m_state.outOfFolderMove(id)); }
+
+bool TrackListModelWrap::applyMove(const std::optional<TrackList::TrackMove>& move)
+{
+    if (!move) return false;
+    // Qt's rows: [first, last] go before `destination`, counted in the list as it is now.
+    const int first = int(move->from), last = int(move->from + move->count) - 1;
+    const int destination = int(move->to > move->from ? move->to + move->count : move->to);
+    const bool rowsMove = move->to != move->from;          // Qt refuses a move to the same place
+    if (rowsMove && !beginMoveRows({}, first, last, {}, destination)) return false;
+    const auto change = m_state.applyMove(*move);
+    if (rowsMove) endMoveRows();
+    if (change.changed) notifyNesting();
+    if (rowsMove || change.changed) emit clipsChanged();
+    return change.accepted;
+}
+
+QVariantList TrackListModelWrap::folderTargets(int id) const
+{
+    QVariantList result;
+    for (const auto& target : m_state.folderTargets(id))
+        result.append(QVariantMap{{QStringLiteral("id"), target.id}, {QStringLiteral("name"), QString::fromStdString(target.name)}});
+    return result;
+}
+
+bool TrackListModelWrap::setFolderCollapsed(int id, bool collapsed)
+{
+    const auto change = m_state.setFolderCollapsed(id, collapsed);
+    if (change.changed) { notifyNesting(); emit clipsChanged(); emit projectChanged(); }
+    return change.accepted;
+}
+
+void TrackListModelWrap::notifyNesting()
+{
+    if (count() > 0)
+        emit dataChanged(index(0), index(count() - 1), {FolderDepthRole, IsFolderRole, FolderCollapsedRole, HiddenInFolderRole,
+                                                        FolderHasTracksRole, InFolderRole});
 }
 
 bool TrackListModelWrap::removeTrack(int id)
@@ -588,6 +641,7 @@ bool TrackListModelWrap::removeTrack(int id)
     const int row = rowForTrackId(id);
     beginRemoveRows({}, row, row); m_state.removeTrack(id); endRemoveRows();
     notifyTrackCountChanged();
+    notifyNesting();
     return true;
 }
 
@@ -697,6 +751,13 @@ bool TrackListModelWrap::setMixEffect(int trackId, const QString& type, const mi
 {
     const auto change = m_state.setMixEffect(trackId, type.toStdString(), settings);
     if (change.changed) emit mixEffectChanged(trackId, type);
+    return change.accepted;
+}
+
+bool TrackListModelWrap::setMixEffectKey(int trackId, const QString& type, int keyTrack)
+{
+    const auto change = m_state.setMixEffectKey(trackId, type.toStdString(), keyTrack);
+    if (change.changed) { emit mixEffectChanged(trackId, type); emit projectChanged(); }
     return change.accepted;
 }
 
@@ -1270,6 +1331,7 @@ bool TrackListModelWrap::undo()
         const bool ok = m_state.undo();
         endInsertRows();
         notifyTrackCountChanged();
+        notifyNesting();
         return ok;
     }
     if (!m_state.undo()) return false;
@@ -1290,6 +1352,7 @@ bool TrackListModelWrap::redo()
         const bool ok = m_state.redo();
         endRemoveRows();
         notifyTrackCountChanged();
+        notifyNesting();
         return ok;
     }
     if (!m_state.redo()) return false;

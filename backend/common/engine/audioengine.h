@@ -36,6 +36,12 @@ public:
     // MIDI input, so it reaches the same tracks as a MIDI keyboard (MON or REC) and is recorded
     // the same way. False when the queue is full.
     bool sendKeyboardMidi(const MidiEvent& event) noexcept { return m_keyboardMidi.push(event); }
+    // A track's page is open (the Chords page) or closed: while open, that track takes the MIDI
+    // keyboard and the typing keyboard without being armed, alongside any armed track. Closing a
+    // page that is not the open one changes nothing. Any thread.
+    void setOpenPage(int trackId, bool open) noexcept;
+    // The keys reach a Chords track this block: the typing keyboard plays its chord layout.
+    bool keysPlayChords() const noexcept { return m_keysPlayChords.load(std::memory_order_relaxed); }
     bool nextEvent(EngineEvent& event) noexcept { return m_events.pop(event); }
     void publish(std::unique_ptr<EngineSnapshot> snapshot);   // also frees retired snapshots
     bool tryPublish(std::unique_ptr<EngineSnapshot>& snapshot);
@@ -109,7 +115,7 @@ private:
     void mixClipWithEffects(const ClipRender& clip, int count, bool reset, float* const into[2]) noexcept;
     void mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot, int frames, TrackMeters* liveMeters) noexcept;
     void populateTrackMidi(const TrackRender& track, std::int64_t position, int count, bool loopWrapped, bool includeLiveMidi = true, const MidiBuffer* hwMidi = nullptr, bool routeHwMidi = false) noexcept;
-    static bool trackReceivesHwMidi(const TrackRender& track, const EngineSnapshot* snapshot) noexcept;
+    bool trackReceivesHwMidi(const TrackRender& track, const EngineSnapshot* snapshot) const noexcept;
     TakeRecorder* m_recorder = nullptr;
     std::atomic<TakeRecorder*> m_releasedRecorder{nullptr};
     std::atomic<std::int64_t> m_reportedPosition{0}, m_recordingStart{0}, m_countInRemaining{0};
@@ -125,6 +131,8 @@ private:
     bool m_metronomeEnabled = false;
     bool m_stopAtEnd = true; // Stop playback at the end of the arrangement (user setting).
     std::atomic<bool> m_suspended{false};
+    std::atomic<int> m_openPage{-1};                    // the track whose page takes the keys, -1 none
+    std::atomic<bool> m_keysPlayChords{false};
     std::atomic<std::uint64_t> m_suspendedBlocks{0};
     static constexpr double RingOutSeconds = 2.0;
     std::int64_t m_ringOut = 0;                             // frames of ring-out left after the end

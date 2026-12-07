@@ -2,6 +2,8 @@
 #include "common/trackEffectsPanel/plugins/chaosEq/chaoseqjson.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxjson.h"
 #include "common/persistence/effectstatejson.h"
+#include "common/persistence/trackfoldersjson.h"
+#include "common/persistence/sidechainjson.h"
 #include "instruments/drums/acoustic/drumkitjson.h"
 #include "instruments/drums/electronic/electrodrumsjson.h"
 #include "instruments/piano/pianojson.h"
@@ -163,6 +165,8 @@ std::string ProjectDocument::serialize(const Project& project,
         trackObj["clips"] = clipsJson;
         tracksJson.push_back(trackObj);
     }
+    trackfoldersjson::write(project, tracksJson);
+    sidechainjson::write(project, tracksJson);
 
     const auto& tempo = project.tempo();
     json projectJson;
@@ -316,7 +320,8 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
         const std::string name = item.value("name", "");
         const std::string type = item.value("type", "");
 
-        auto& track = candidate.addTrack(isInstrument ? TrackKind::Instrument : TrackKind::Audio, name, type);
+        auto& track = candidate.addTrack(type == FolderTrackType ? TrackKind::Folder
+                                         : isInstrument ? TrackKind::Instrument : TrackKind::Audio, name, type);
         track.recordDry = item.value("recordDry", track.type == "Audio");
 
         if (item.contains("colour")) {
@@ -682,6 +687,8 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
         }
     }
 
+    if (!trackfoldersjson::read(tracksJson, candidate, error)) return false;
+    sidechainjson::read(tracksJson, candidate);
     candidate.clearHistory();
 
     std::vector<std::string> effects;

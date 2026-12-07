@@ -301,6 +301,12 @@ void AudioEngine::processInput(const AudioIO& io) noexcept
     EngineSnapshot* snapshot = m_snapshot.acquire();
     EngineSnapshot* playback = m_playback.acquire();
     const auto* currentSnap = playback ? playback : snapshot;
+    bool keysPlayChords = false;
+    if (currentSnap)
+        for (const auto& t : currentSnap->tracks)
+            if (!t.chain.empty() && t.chain.front() && t.chain.front()->takesChordTriggers() && trackReceivesHwMidi(t, currentSnap))
+                keysPlayChords = true;
+    m_keysPlayChords.store(keysPlayChords, std::memory_order_relaxed);
     if (io.midiIn && !io.midiIn->events().empty() && currentSnap) {
         for (const auto& t : currentSnap->tracks) {
             if (trackReceivesHwMidi(t, currentSnap)) {
@@ -550,22 +556,52 @@ bool AudioEngine::anyAuditionActive() const noexcept
     return false;
 }
 
-bool AudioEngine::trackReceivesHwMidi(const TrackRender& track, const EngineSnapshot* snapshot) noexcept
+void AudioEngine::setOpenPage(int trackId, bool open) noexcept
 {
-    if (!snapshot || track.chain.empty()) return false;
+    if (open) { m_openPage.store(trackId, std::memory_order_relaxed); return; }
+    int expected = trackId;
+    m_openPage.compare_exchange_strong(expected, -1, std::memory_order_relaxed);
+}
+
+// Armed (or monitored) tracks and the track whose page is open take the keys; with none of
+// those, the only instrument track does.
+namespace {
+// A track's effects in order; one that listens to another track (a sidechain) hears its key.
+void processChain(const TrackRender& track, const EngineSnapshot& snapshot, ProcessContext& context) noexcept
+{
+    for (std::size_t p = 0; p < track.chain.size(); ++p) {
+        float* channels[2]{};
+        AudioView key;
+        context.key = nullptr;
+        if (p < track.chainKeys.size() && track.chainKeys[p] >= 0) {
+            auto& buffer = *snapshot.keys[std::size_t(track.chainKeys[p])];
+            channels[0] = buffer[0].data(); channels[1] = buffer[1].data();
+            key = {channels, 2, context.audio.frames};
+            context.key = &key;
+        }
+        if (track.chain[p]) track.chain[p]->process(context);
+    }
+    context.key = nullptr;
+}
+} // namespace
+
+bool AudioEngine::trackReceivesHwMidi(const TrackRender& track, const EngineSnapshot* snapshot) const noexcept
+{
+    if (!snapshot || track.chain.empty() || track.busIn >= 0) return false;   // a folder takes no keys
+    const int openPage = m_openPage.load(std::memory_order_relaxed);
     bool anyArmed = false;
     for (const auto& t : snapshot->tracks) {
-        if (!t.chain.empty() && (t.armed || t.monitoring)) {
+        if (!t.chain.empty() && t.busIn < 0 && (t.armed || t.monitoring || t.trackId == openPage)) {
             anyArmed = true;
             break;
         }
     }
     if (anyArmed) {
-        return track.armed || track.monitoring;
+        return track.armed || track.monitoring || track.trackId == openPage;
     }
     int instrumentCount = 0;
     for (const auto& t : snapshot->tracks) {
-        if (!t.chain.empty()) instrumentCount++;
+        if (!t.chain.empty() && t.busIn < 0) instrumentCount++;
     }
     return instrumentCount == 1;
 }
@@ -708,11 +744,17 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
             if (io.output.channelCount>0) std::copy_n(io.output.channel(std::min(c,io.output.channelCount-1))+offset,count,m_liveAudio[c].data());
             else std::fill_n(m_liveAudio[c].data(),count,0);
         }
+        if (snapshot) for (const auto& bus : snapshot->buses) for (auto& channel : *bus) std::fill_n(channel.data(),count,0.0f);
         if (snapshot) for (const auto& track : snapshot->tracks) {
             const bool live = liveMeters && track.meters.get()==liveMeters;
             const bool audible = !track.muted && (!anySolo || track.soloed);
             float* channels[]{m_playbackAudio[0].data(),m_playbackAudio[1].data()};
             std::fill_n(channels[0],count,0); std::fill_n(channels[1],count,0);
+            if (track.busIn >= 0)                               // a folder: its tracks' mix
+                for (int c=0;c<2;++c) std::copy_n((*snapshot->buses[std::size_t(track.busIn)])[std::size_t(c)].data(),count,channels[c]);
+            float* bus[]{nullptr,nullptr};
+            if (track.busOut >= 0)
+                for (int c=0;c<2;++c) bus[c]=(*snapshot->buses[std::size_t(track.busOut)])[std::size_t(c)].data();
             for (auto& channel : m_printedAudio) std::fill_n(channel.data(),count,0);
             if (m_playing) for (const auto& clip : track.clips) {
                 if (!clip.audio || clip.audio->channels.empty()) continue;
@@ -753,7 +795,7 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
             const bool routeHw = trackReceivesHwMidi(track, snapshot);
             populateTrackMidi(track, m_position, count, blockLoopWrapped, offset == 0, io.midiIn, routeHw);
             const bool liveTrackActive = isAuditionActive(track.trackId);
-            if ((m_playing || liveTrackActive || m_ringOut > 0 || chainKeepsRunning(track)) && !track.chain.empty()) {
+            if ((m_playing || liveTrackActive || m_ringOut > 0 || chainKeepsRunning(track) || track.busIn >= 0) && !track.chain.empty()) {
                 ProcessContext context;
                 context.audio = {channels, 2, count};
                 context.midi = &m_trackMidi;
@@ -766,7 +808,7 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
                 context.timeSigDenominator = snapshot ? snapshot->tempo.denominator() : 4;
                 if (snapshot) sectionInto(context, snapshot->tempo);
                 context.playing = m_playing;
-                for (auto* processor : track.chain) if (processor) processor->process(context);
+                processChain(track, *snapshot, context);
             }
             fillEnvelopeGain(track, count);
             for(int c=0;c<2;++c) {
@@ -778,11 +820,16 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
                     float measured=sample+(live ? m_liveAudio[c][i] : 0.0f);
                     if(std::isfinite(measured)) peak=std::max(peak,std::abs(measured));
                 }
-                if(c<io.output.channelCount) io.output.channel(c)[offset+i]+=sample;
+                if(bus[c]) bus[c][i]+=sample;
+                else if(c<io.output.channelCount) io.output.channel(c)[offset+i]+=sample;
+              }
+              if(track.keyOut>=0) {                             // heard by others even when muted
+                auto& key=(*snapshot->keys[std::size_t(track.keyOut)])[std::size_t(c)];
+                for(int i=0;i<count;++i) key[std::size_t(i)]=(channels[c][i]+m_printedAudio[c][i])*gain*m_envelopeGain[i];
               }
               if(track.meters)track.meters->output[c].capturePeak(peak);
             }
-            for(int c=2;c<io.output.channelCount;++c) for(int i=0;i<count;++i)
+            if(!bus[0]) for(int c=2;c<io.output.channelCount;++c) for(int i=0;i<count;++i)
                 if(audible)io.output.channel(c)[offset+i]+=(channels[0][i]+m_printedAudio[0][i])*track.gain*m_envelopeGain[i];
         }
         m_endNoteOffs = false;                              // sent to every track in this block
@@ -855,6 +902,7 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
         if (bounded && m_playing) count=int(std::min<std::int64_t>(count,snapshot.playbackEnd-m_position));
         if(m_playing && m_looping && m_countInTarget<0)count=int(std::min<std::int64_t>(count,m_loopEnd-m_position));
         bool failed=false;
+        for(const auto& bus:snapshot.buses) for(auto& channel:*bus) std::fill_n(channel.data(),count,0.0f);
         for(const auto& track:snapshot.tracks) {
             RecordingGroup::Entry* recording=nullptr;
             if(m_recordingGroup)for(auto& entry:m_recordingGroup->entries)
@@ -868,6 +916,7 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
             for(int c=0;c<2;++c) {
                 std::fill_n(liveAudio[c],count,0); std::fill_n(dry[c],count,0);
                 std::fill_n(m_printedAudio[c].data(),count,0);
+                if(track.busIn>=0) std::copy_n((*snapshot.buses[std::size_t(track.busIn)])[std::size_t(c)].data(),count,dry[c]);   // a folder
             }
             if(live) {
                 float* raw[]{io.input.channel(inputChannel)+offset};
@@ -935,7 +984,7 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
                 }
             }
             const bool liveTrackActive = isAuditionActive(track.trackId);
-            if((m_playing || liveTrackActive || m_ringOut > 0 || chainKeepsRunning(track)) && !track.chain.empty()) {
+            if((m_playing || liveTrackActive || m_ringOut > 0 || chainKeepsRunning(track) || track.busIn >= 0) && !track.chain.empty()) {
                 ProcessContext context;
                 context.audio = {dry, 2, count};
                 context.midi = &m_trackMidi;
@@ -948,7 +997,7 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
                 context.timeSigDenominator = snapshot.tempo.denominator();
                 sectionInto(context, snapshot.tempo);
                 context.playing = m_playing;
-                for(auto* processor:track.chain)if(processor)processor->process(context);
+                processChain(track, snapshot, context);
             }
             fillEnvelopeGain(track, count);
             for(int c=0;c<2;++c) {
@@ -960,9 +1009,16 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
                     liveAudio[c][i]=value;
                     if(std::isfinite(value))peak=std::max(peak,std::abs(value));
                 }
+                if(track.keyOut>=0) {                           // heard by others even when muted
+                    auto& key=(*snapshot.keys[std::size_t(track.keyOut)])[std::size_t(c)];
+                    for(int i=0;i<count;++i) key[std::size_t(i)]=(dry[c][i]+m_printedAudio[c][i])*gain*m_envelopeGain[i];
+                }
                 if(track.meters)track.meters->output[c].capturePeak(peak);
             }
-            for(int c=0;c<io.output.channelCount;++c)for(int i=0;i<count;++i)
+            if(track.busOut>=0) {                               // into its folder
+                auto& bus=*snapshot.buses[std::size_t(track.busOut)];
+                for(int c=0;c<2;++c)for(int i=0;i<count;++i) bus[std::size_t(c)][std::size_t(i)]+=liveAudio[c][i];
+            } else for(int c=0;c<io.output.channelCount;++c)for(int i=0;i<count;++i)
                 io.output.channel(c)[offset+i]+=liveAudio[c==1?1:0][i];
         }
         m_endNoteOffs = false;                              // sent to every track in this block

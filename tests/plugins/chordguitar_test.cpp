@@ -330,6 +330,52 @@ TEST(chordguitar, the_player_publishes_the_shape_its_strings_play)
     CHECK(!rig.player.playingShape().valid());                              // the piano has no shape
 }
 
+TEST(chordguitar, sustain_lets_the_strings_ring_when_autoplay_stops_until_the_next_press)
+{
+    Rig plain(1, 0);
+    plain.press(0, 0);                                                      // C, strummed
+    plain.press(plain.beatSample(2.0), 0);                                  // the same strip: stop
+    plain.run(plain.beatSample(3.0));
+    int offs = 0;
+    for (const auto& e : plain.out) if (!e.on && e.sample >= plain.beatSample(2.0) - 300 && e.sample < plain.beatSample(2.0) + 300) ++offs;
+    CHECK(offs > 0);                                                        // without sustain: stopped
+
+    Rig rig(1, 0);
+    rig.player.setGuitarSustain(InstrumentSteel, true);
+    CHECK(rig.player.guitarSustain(InstrumentSteel) && !rig.player.guitarSustain(InstrumentNylon));
+    CHECK(!rig.player.guitarSustain(InstrumentPiano));
+    rig.press(0, 0);
+    const long stop = rig.beatSample(2.0);
+    rig.press(stop, 0);                                                     // stop: the strings ring on
+    rig.run(rig.beatSample(6.0));
+    std::map<int, int> sounding;
+    for (const auto& e : rig.out) sounding[e.key] += e.on ? 1 : -1;
+    int ringing = 0;
+    for (const auto& [key, n] : sounding) ringing += n;
+    CHECK(ringing >= 3);                                                    // the chord still sounds
+    CHECK(!rig.player.running());
+    for (const auto& e : rig.out) if (e.sample > stop + 300) CHECK(!e.on);  // and nothing new plays
+    // The next press stops them, like a hand on the strings, and plays its own chord.
+    const long next = rig.beatSample(6.0);
+    rig.press(next, 1);
+    rig.run(rig.beatSample(7.0));
+    int offsAtNext = 0;
+    for (const auto& e : rig.out) if (!e.on && e.sample >= next && e.sample < next + 300) ++offsAtNext;
+    CHECK(offsAtNext >= 3);
+}
+
+TEST(chordguitar, the_chords_instrument_gives_a_guitars_sustain_to_the_player_not_the_pedal)
+{
+    ChordsInstrument chords(std::make_shared<piano::Library>("/nonexistent/chaosmaker/piano"));
+    chords.prepare(48000.0, 256);
+    acousticguitar::Settings s;
+    s.sustain = true;
+    chords.setGuitarSettings(InstrumentNylon, s);
+    CHECK(chords.player().guitarSustain(InstrumentNylon) && !chords.player().guitarSustain(InstrumentSteel));
+    CHECK(!chords.guitar(InstrumentNylon).settings().sustain);              // no held pedal on the guitar
+    CHECK(!chords.keepsRunning());                                          // nothing sounds
+}
+
 TEST(chordguitar, travis_picking_alternates_the_thumb_between_bass_strings)
 {
     Rig rig(4, 0);                                                          // Travis, Basic

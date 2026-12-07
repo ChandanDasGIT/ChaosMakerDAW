@@ -568,6 +568,58 @@ TEST(audioengine_midi, typing_keyboard_notes_join_the_midi_input)
     CHECK(sounding(*armedSynth, 67));
 }
 
+TEST(audioengine_midi, an_open_chords_page_takes_the_keys_without_arming)
+{
+    struct Chords : MidiRecordingProcessor {
+        bool takesChordTriggers() const noexcept override { return true; }
+    };
+    AudioEngine engine{nullptr};
+    engine.deviceChanged(48000.0, 128);
+    auto chords = std::make_shared<Chords>();
+    auto piano = std::make_shared<MidiRecordingProcessor>(), armedSynth = std::make_shared<MidiRecordingProcessor>();
+    const auto publish = [&](bool arm) {
+        auto snapshot = std::make_unique<EngineSnapshot>();
+        snapshot->tempo.set(120.0, 4, 4, 48000.0);
+        TrackRender a, b, c;
+        a.trackId = 1; a.chain.push_back(chords.get());
+        b.trackId = 2; b.chain.push_back(piano.get());
+        c.trackId = 3; c.chain.push_back(armedSynth.get()); c.armed = arm;
+        snapshot->tracks = {a, b, c};
+        engine.publishPlayback(std::move(snapshot));
+    };
+    const auto key = [&](int note) {
+        for (auto* p : {static_cast<MidiRecordingProcessor*>(chords.get()), piano.get(), armedSynth.get()}) p->events.clear();
+        CHECK(engine.sendKeyboardMidi(MidiEvent{0, 0x90, std::uint8_t(note), 100}));
+        renderEngine(engine, 128);
+    };
+    const auto got = [](const MidiRecordingProcessor& p) {
+        for (const auto& r : p.events) if ((r.event.status & 0xF0) == 0x90) return true;
+        return false;
+    };
+
+    publish(false);
+    key(60);                                                        // three tracks, none armed: nobody
+    CHECK(!got(*chords) && !got(*piano) && !got(*armedSynth));
+    CHECK(!engine.keysPlayChords());
+
+    engine.setOpenPage(1, true);                                    // the Chords page opens
+    key(60);
+    CHECK(got(*chords) && !got(*piano) && !got(*armedSynth));
+    CHECK(engine.keysPlayChords());
+
+    publish(true);                                                  // an armed track plays along
+    key(62);
+    CHECK(got(*chords) && !got(*piano) && got(*armedSynth));
+
+    engine.setOpenPage(2, false);                                   // another page closing changes nothing
+    key(64);
+    CHECK(got(*chords));
+    engine.setOpenPage(1, false);                                   // closed: back to arming
+    key(65);
+    CHECK(!got(*chords) && got(*armedSynth));
+    CHECK(!engine.keysPlayChords());
+}
+
 TEST(audioengine_midi, playback_stops_at_the_end_and_instruments_ring_out)
 {
     for (bool multi : {false, true}) {

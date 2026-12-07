@@ -2,6 +2,7 @@
 #include "wrapper/topBar/appSettings/appSettingsWrap.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/common/trackListModelWrap.h"
+#include "common/engine/audioengine.h"
 
 #include <QVariantMap>
 
@@ -53,11 +54,23 @@ void ChordsWrap::setTrackModel(QObject* model)
     reload();
 }
 
+ChordsWrap::~ChordsWrap()
+{
+    tellPageOpen(false);
+}
+
+void ChordsWrap::tellPageOpen(bool open) const
+{
+    if (auto* engine = m_engine ? m_engine->engine() : nullptr) engine->setOpenPage(m_trackId, open);
+}
+
 void ChordsWrap::setTrackId(int id)
 {
     if (id == m_trackId) return;
     send(m_presses.releaseAll());                         // let go on the old track
+    tellPageOpen(false);
     m_trackId = id;
+    tellPageOpen(m_watch);
     emit trackIdChanged();
     reload();
 }
@@ -68,7 +81,9 @@ void ChordsWrap::setEngine(QObject* engine)
 {
     auto* controller = qobject_cast<EngineController*>(engine);
     if (controller == m_engine) return;
+    tellPageOpen(false);
     m_engine = controller;
+    tellPageOpen(m_watch);
     emit engineChanged();
 }
 
@@ -76,6 +91,7 @@ void ChordsWrap::setWatchActive(bool watch)
 {
     if (watch == m_watch) return;
     m_watch = watch;
+    tellPageOpen(watch);
     if (m_watch) { m_timer.start(); pollActive(); }
     else m_timer.stop();
     emit watchActiveChanged();

@@ -228,10 +228,33 @@ void ChordPlayer::stopAll(int offset) noexcept
         send(offset, 0x80, s.key, 0);
         s.key = -1;
     }
-    if (m_pedalDown) send(offset, 0xB0, SustainPedal, 0);
+    if (m_pedalDown && m_userPedal < 64) send(offset, 0xB0, SustainPedal, 0);   // never lift a pedal held down
     m_pedalDown = m_pedalPending = false;
     m_changePending = false;
     m_rootPending = false;
+}
+
+void ChordPlayer::endAutoplay(int offset) noexcept
+{
+    if (!guitar() || !m_sustain[std::size_t(m_playing)].load(std::memory_order_relaxed)) { stopAll(offset); return; }
+    for (auto& s : m_sounding)
+        if (s.key >= 0) s.offBeat = Forever;                          // ringing until the next press
+    m_pedalPending = false;
+    m_changePending = false;
+    m_rootPending = false;
+    m_strumAt = -1;
+}
+
+void ChordPlayer::setGuitarSustain(int instrument, bool on) noexcept
+{
+    if (instrument > chords::InstrumentPiano && instrument < chords::Instruments)
+        m_sustain[std::size_t(instrument)].store(on, std::memory_order_relaxed);
+}
+
+bool ChordPlayer::guitarSustain(int instrument) const noexcept
+{
+    return instrument > chords::InstrumentPiano && instrument < chords::Instruments
+        && m_sustain[std::size_t(instrument)].load(std::memory_order_relaxed);
 }
 
 void ChordPlayer::dampChanged(int offset) noexcept
@@ -497,7 +520,7 @@ void ChordPlayer::press(int strip, bool bass, int zone, int key, int velocity, d
     const bool latched = m_strip >= 0 && !m_held;
     zone = bass ? m_zone : std::clamp(zone, 0, 2);                     // the bass keeps the hand where it was
     if (mode != chords::AutoplayOff && latched && m_strip == strip && m_bass == bass && (bass || m_zone == zone)) {
-        stopAll(offset);                                               // the same strip again: stop
+        endAutoplay(offset);                                           // the same strip again: stop
         m_strip = -1;
         return;
     }
@@ -575,7 +598,7 @@ void ChordPlayer::press(int strip, bool bass, int zone, int key, int velocity, d
 void ChordPlayer::releaseTrigger(int key, int offset) noexcept
 {
     if (!m_held || m_strip < 0 || key != m_triggerKey) return;         // autoplay keeps going
-    stopAll(offset);
+    endAutoplay(offset);
     m_strip = -1;
     m_held = false;
 }
@@ -643,7 +666,7 @@ void ChordPlayer::process(ProcessContext& context) noexcept
         else start = m_expectedBeat;
     } else {
         m_blockStart = m_freeBeat;
-        if (m_wasPlaying) { stopAll(0); m_strip = -1; m_held = false; m_zoneSelect = Middle; }
+        if (m_wasPlaying) { endAutoplay(0); m_strip = -1; m_held = false; m_zoneSelect = Middle; }
         start = m_freeBeat - half;
     }
     const double end = m_blockStart + m_frames * m_beatsPerSample - half;
@@ -681,6 +704,7 @@ void ChordPlayer::process(ProcessContext& context) noexcept
             releaseTrigger(e.data1, e.offset);
         } else {
             if (isAllOff(e)) { stopAll(e.offset); m_strip = -1; m_held = false; }
+            if ((e.status & 0xF0) == 0xB0 && e.data1 == SustainPedal) m_userPedal = e.data2;
             if (m_outCount < MaxEvents) m_out[std::size_t(m_outCount++)] = e;   // not ours: to the piano
         }
     }

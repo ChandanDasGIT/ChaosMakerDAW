@@ -22,9 +22,14 @@ public:
     void prepare(double sampleRate, int maxFrames) override;
     void reset() noexcept override;
     void process(ProcessContext& context) noexcept override;
-    bool keepsRunning() const noexcept override { return m_player.running(); }
+    // A latched pattern plays, or notes still sound (a pedal held, sustained strings, releases):
+    // the track keeps running after the transport stops until they have died away.
+    bool keepsRunning() const noexcept override;
+    bool takesChordTriggers() const noexcept override { return true; }
 
-    // Control thread: the instrument the strips play (chords::Instrument*), and a guitar's settings.
+    // Control thread: the instrument the strips play (chords::Instrument*), and a guitar's
+    // settings. A guitar's sustain goes to the player (strings ring on when autoplay stops), not
+    // to the guitar as a held pedal, so strings still stop each other while the pattern plays.
     void setInstrument(int instrument);
     void setGuitarSettings(int instrument, const acousticguitar::Settings& settings);
 

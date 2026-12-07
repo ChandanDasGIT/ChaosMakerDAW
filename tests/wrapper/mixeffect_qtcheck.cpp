@@ -232,3 +232,29 @@ TEST(qtmixeffect, a_clips_effects_get_processors_that_follow_its_settings)
     CHECK(tracks.removeAudioClip(vocal, middle));
     CHECK(!controller.mixEffectProcessor(tracks.clipEffectsId(middle), "compressor", true));
 }
+
+TEST(qtmixeffect, the_compressor_and_gate_pages_choose_a_sidechain_track)
+{
+    TrackListModelWrap tracks;
+    const int bass = tracks.addAudioTrack(), kick = tracks.addAudioTrack();
+    MixEffectWrap page;
+    page.setTrackModel(&tracks);
+    page.setTrackId(bass);
+    page.setEffectType("reverb");
+    CHECK(page.keyNames().isEmpty());                                  // only the dynamics listen
+    page.setEffectType("compressor");
+    const QString kickName = QString::fromStdString(tracks.project().findTrack(kick)->name);
+    CHECK((page.keyNames() == QStringList{"Own input", kickName}));
+    CHECK(page.keyIndex() == 0);
+    int keys = 0, projects = 0;
+    QObject::connect(&page, &MixEffectWrap::keysChanged, [&] { ++keys; });
+    QObject::connect(&tracks, &TrackListModelWrap::projectChanged, [&] { ++projects; });
+    CHECK(page.setKey(1));
+    CHECK(page.keyIndex() == 1 && tracks.mixEffect(bass, "compressor")->keyTrack == kick);
+    CHECK(keys >= 1 && projects == 1);                                 // the engine rebuilds its routes
+    CHECK(!page.setKey(5) && !page.setKey(-1));
+    page.setTrackId(kick);
+    CHECK((page.keyNames() == QStringList{"Own input"}));              // the bass already hears it
+    page.setTrackId(bass);
+    CHECK(page.setKey(0) && page.keyIndex() == 0);
+}

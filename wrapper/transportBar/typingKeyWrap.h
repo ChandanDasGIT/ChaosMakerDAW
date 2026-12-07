@@ -46,6 +46,7 @@ protected:
 private:
     void send(int note, int velocity, bool on);
     void releaseAll();
+    bool keysPlayChords() const;
 
     TypingKeyboard m_keys;
     QPointer<QObject> m_engine;

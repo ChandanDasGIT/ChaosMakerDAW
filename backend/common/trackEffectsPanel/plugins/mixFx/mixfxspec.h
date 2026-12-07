@@ -52,6 +52,8 @@ struct Spec {
 };
 
 std::span<const Spec> all();
+// The plugins that can listen to another track (a sidechain): the compressor and the gate.
+bool takesKey(std::string_view type) noexcept;
 const Spec* find(std::string_view type);
 const Control* findControl(const Spec& spec, std::string_view id);
 
@@ -61,6 +63,9 @@ struct Settings {
     std::map<std::string, float, std::less<>> values;
     // Noise reduction only (restMap G13): the learned noise level per bin; empty = none yet.
     std::vector<float> profile;
+    // The compressor and the gate: the track whose sound their detector hears
+    // instead of their own input (a sidechain key); 0 for none.
+    int keyTrack = 0;
     bool operator==(const Settings&) const = default;
 };
 

@@ -1,6 +1,9 @@
 #include "transportBar/typingkeyboard.h"
 
+#include "common/midi/chordtriggerkeys.h"
+
 #include <algorithm>
+#include <string_view>
 
 namespace {
 
@@ -31,12 +34,21 @@ int TypingKeyboard::semitoneFor(char key) noexcept
     }
 }
 
-bool TypingKeyboard::handles(char key) noexcept
+int TypingKeyboard::chordKeyFor(char key) noexcept
 {
-    return semitoneFor(key) != NoNote || key == 'z' || key == 'x' || key == 'c' || key == 'v';
+    constexpr std::string_view high = "12345678", middle = "qwertyui", low = "asdfghjk";
+    if (const auto i = high.find(key); key && i != high.npos) return chordtriggers::HighChordKeys[i];
+    if (const auto i = middle.find(key); key && i != middle.npos) return chordtriggers::ChordKeys[i];
+    if (const auto i = low.find(key); key && i != low.npos) return chordtriggers::LowChordKeys[i];
+    return NoNote;
 }
 
-TypingKeyboard::Action TypingKeyboard::press(char key) noexcept
+bool TypingKeyboard::handles(char key, bool chords) noexcept
+{
+    return (chords ? chordKeyFor(key) : semitoneFor(key)) != NoNote || key == 'z' || key == 'x' || key == 'c' || key == 'v';
+}
+
+TypingKeyboard::Action TypingKeyboard::press(char key, bool chords) noexcept
 {
     if (!known(key)) return {};
     auto& held = m_held[std::size_t(key)];
@@ -47,6 +59,12 @@ TypingKeyboard::Action TypingKeyboard::press(char key) noexcept
     case 'c': held = ControlHeld; m_velocity = std::max(1, m_velocity - VelocityStep); return {Action::Kind::Changed};
     case 'v': held = ControlHeld; m_velocity = std::min(127, m_velocity + VelocityStep); return {Action::Kind::Changed};
     default: break;
+    }
+    if (chords) {
+        const int note = chordKeyFor(key);
+        if (note == NoNote) return {};
+        held = note + 1;
+        return {Action::Kind::NoteOn, note, m_velocity};
     }
     const int semitone = semitoneFor(key);
     if (semitone == NoNote) return {};
@@ -86,16 +104,16 @@ int TypingKeyboard::heldCount() const noexcept
 
 TypingKeyboard::Handled TypingKeyboard::handle(const KeyEvent& e) noexcept
 {
-    if (!handles(e.key)) return {};
-    if (e.type == KeyEvent::Type::Release) {
+    if (e.type == KeyEvent::Type::Release) {               // before the layout check: a layout change keeps no note held
         if (!e.atWindow || e.autoRepeat) return {};
         const auto action = release(e.key);
         if (action.kind != Action::Kind::NoteOff) return {};
         return {true, action};
     }
+    if (!handles(e.key, e.chords)) return {};
     if (e.modifier || e.typingInText) return {};
     if (e.type == KeyEvent::Type::ShortcutCheck) return {true, {}};
     if (!e.atWindow) return {};
     if (e.autoRepeat) return {true, {}};
-    return {true, press(e.key)};
+    return {true, press(e.key, e.chords)};
 }

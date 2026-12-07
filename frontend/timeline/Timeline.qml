@@ -622,6 +622,7 @@ Item {
                 y: root.rulerHeight + root.rowTop(index)
                 width: root.contentWidth
                 height: root.rowHeight(index)
+                visible: height > 0                         // a track in a collapsed folder has no row
                 color: isSelected ? Theme.timeline.laneSelected : (index % 2 ? Theme.timeline.laneAlt : Theme.timeline.lane)
                 border.color: isSelected ? Theme.timeline.laneSelectedBorder : Theme.timeline.laneBorder
             }
@@ -722,6 +723,8 @@ Item {
                 required property real fadeOutBeats
                 required property int takeCount
                 required property int activeTake
+                required property bool hiddenInFolder
+                visible: !hiddenInFolder
                 // Fade handle drags (restMap G8): the dragged length in beats, -1 when not dragging.
                 property real dragFadeIn: -1
                 property real dragFadeOut: -1
@@ -1190,8 +1193,9 @@ Item {
                 required property bool envelopeOverClips
                 required property bool envelopeBypassed
                 required property var envelopePoints
+                required property bool hiddenInFolder
                 objectName: "volumeEnvelope" + trackId
-                visible: envelopeShown
+                visible: envelopeShown && !hiddenInFolder
                 trackModel: root.trackModel
                 envelopeTrackId: trackId
                 points: envelopePoints
@@ -1230,6 +1234,8 @@ Item {
                 required property int trackId
                 required property bool envelopeShown
                 required property bool envelopeOverClips
+                required property bool hiddenInFolder
+                visible: !hiddenInFolder
                 x: 0; y: 0; width: root.contentWidth; height: 0
                 z: 6
                 component EdgeHandle: Item {

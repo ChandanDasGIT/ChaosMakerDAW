@@ -1,3 +1,4 @@
+#include "common/persistence/trackfoldersjson.h"
 #include "common/persistence/sessionstate.h"
 
 #include "common/recording/takerecorder.h"
@@ -77,6 +78,7 @@ std::string sessionState(const Project& project, const TrackList::MediaPaths& me
         if (!track->colour.empty()) entry["colour"] = track->colour;
         tracks.push_back(std::move(entry));
     }
+    trackfoldersjson::write(project, tracks);
     const auto& tempo = project.tempo();
     return json{{"version", 1}, {"tracks", tracks}, {"bpm", tempo.bpm()}, {"numerator", tempo.numerator()},
                 {"denominator", tempo.denominator()}, {"sampleRate", tempo.sampleRate()}}.dump();
@@ -99,7 +101,8 @@ RestoredSession restoreSessionState(std::string_view text_, double rate)
     std::string missing;
     for (const auto& item : tracks) {
         if (!item.is_object()) return failed("Invalid session track.");
-        auto& track = candidate.addTrack(boolean(item, "instrument") ? TrackKind::Instrument : TrackKind::Audio,
+        auto& track = candidate.addTrack(text(item, "type") == FolderTrackType ? TrackKind::Folder
+                                         : boolean(item, "instrument") ? TrackKind::Instrument : TrackKind::Audio,
                                          text(item, "name"), text(item, "type"));
         track.recordDry = boolean(item, "recordDry", track.type == "Audio");
         // An empty colour is a track without one (as a new track is).
@@ -158,6 +161,7 @@ RestoredSession restoreSessionState(std::string_view text_, double rate)
             if (candidate.addAudioClip(track.id, std::move(clip)) < 0) return failed("Invalid clip.");
         }
     }
+    if (std::string error; !trackfoldersjson::read(tracks, candidate, error)) return failed(error);
     candidate.clearHistory();
     if (!missing.empty()) r.missing = "Missing audio (clips kept offline): " + missing;
     r.ok = true;

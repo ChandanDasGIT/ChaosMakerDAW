@@ -901,3 +901,25 @@ TEST(chordplayer, the_bass_part_is_root_third_fifth_octave)
     for (const auto& e : slash.out) if (e.on) lowest = std::min(lowest, e.key);
     CHECK(lowest == 47);                                             // B2
 }
+
+TEST(chordplayer, a_pedal_held_down_is_never_lifted_by_autoplay)
+{
+    Rig rig(1);                                                      // Flowing: pedalled
+    rig.at(100, 0xB0, 64, 127);                                      // the piano page's pedal, down
+    rig.press(1000, 0);
+    rig.press(rig.beatSample(4.0), 1);                               // a chord change
+    rig.press(rig.beatSample(8.0), 1);                               // the same strip: stop
+    rig.run(rig.beatSample(9.0));
+    for (const auto& [sample, value] : rig.pedal) CHECK(value >= 64);   // never lifted
+    CHECK(!rig.player.running());
+    // Let up: it goes through to the piano.
+    rig.at(rig.beatSample(9.5), 0xB0, 64, 0);
+    rig.run(rig.beatSample(10.0));
+    CHECK(!rig.pedal.empty() && rig.pedal.back().second == 0);
+    // Without the pedal the pattern lifts its own on a stop, as before.
+    Rig plain(1);
+    plain.press(1000, 0);
+    plain.press(plain.beatSample(4.0), 0);
+    plain.run(plain.beatSample(5.0));
+    CHECK(!plain.pedal.empty() && plain.pedal.back().second == 0);
+}

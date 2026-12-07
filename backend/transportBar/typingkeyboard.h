@@ -14,6 +14,11 @@
 // case, '\t' for Tab and '\b' for Backspace. Holding a key does not repeat its note (the
 // computer's key repeat is ignored), and releasing a key always ends the note it started, even
 // after the octave changed. Pure logic: the wrapper feeds it keys and sends out the notes.
+//
+// The chord layout, while the keys reach a Chords track, plays its strips (no bass):
+//   1 .. 8   high zone, strips 1 to 8
+//   q .. i   middle zone
+//   a .. k   low zone            c / v  velocity as before
 class TypingKeyboard {
 public:
     static constexpr int MinOctave = 0, MaxOctave = 8;     // octave 4: 'e' (Sa) plays C4, MIDI 60
@@ -27,11 +32,13 @@ public:
 
     // Whether the key belongs to the layout (notes or controls): the caller keeps it from
     // reaching anything else while the typing keyboard is on.
-    static bool handles(char key) noexcept;
+    static bool handles(char key, bool chords = false) noexcept;
     static constexpr int NoNote = -100;
     // Semitones from the octave's C (Sa) for a note key: Tab is -5 (lower Pa), Backspace 17
     // (upper Ma), backslash 18 (upper tivra Ma). NoNote for other keys.
     static int semitoneFor(char key) noexcept;
+    // The chord layout: the strip trigger key a key plays, or NoNote.
+    static int chordKeyFor(char key) noexcept;
 
     // A key event from the window: whether the typing keyboard takes it, and what it does.
     // A release always ends its note; with Ctrl, Alt or Meta held, or while typing into a text
@@ -41,6 +48,7 @@ public:
         enum class Type { Press, Release, ShortcutCheck } type = Type::Press;
         char key = 0;
         bool modifier = false, typingInText = false, atWindow = false, autoRepeat = false;
+        bool chords = false;                               // the keys reach a Chords track
     };
     struct Handled {
         bool taken = false;
@@ -48,7 +56,7 @@ public:
     };
     Handled handle(const KeyEvent& event) noexcept;
 
-    Action press(char key) noexcept;
+    Action press(char key, bool chords = false) noexcept;
     Action release(char key) noexcept;
     // Ends every held note (the keyboard is turned off, the window loses focus). Writes the notes
     // to end into `out` and returns how many.

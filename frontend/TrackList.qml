@@ -152,6 +152,12 @@ Rectangle {
                     required property bool envelopeBypassed
                     required property real trackHeight      // restMap U9: dragged on the timeline or here
                     required property real envelopeHeight
+                    required property int folderDepth       // folder tracks: how far in, and the folder's own state
+                    required property bool isFolder
+                    required property bool folderCollapsed
+                    required property bool hiddenInFolder
+                    required property bool inFolder
+                    required property bool takesInput
                     property bool renaming: false
                     readonly property bool isSelected: !!root.trackModel && root.trackModel.selectedTrackId === trackCard.trackId
 
@@ -176,6 +182,7 @@ Rectangle {
                        ? root.trackModel.rowTops[index] : Math.max(0, index) * root.laneHeight
                     width: trackScroll.width
                     height: trackCard.trackHeight
+                    visible: !trackCard.hiddenInFolder
                     color: isSelected ? Theme.trackList.rowSelected : (index % 2 ? Theme.trackList.rowAlt : Theme.trackList.row)
                     // Selected: the lighter background and a thin dim edge. Bright only as a drop target.
                     border.color: root.dropRow === index ? Theme.accent : isSelected ? Theme.trackList.rowSelectedBorder : Theme.divider
@@ -190,8 +197,13 @@ Rectangle {
                     }
 
                     MouseArea {
+                        objectName: "trackCardArea" + trackCard.trackId
                         anchors.fill: parent
-                        onPressed: if (root.trackModel) root.trackModel.selectTrack(trackCard.trackId)
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onPressed: mouse => {
+                            if (root.trackModel) root.trackModel.selectTrack(trackCard.trackId)
+                            if (mouse.button === Qt.RightButton) folderMenu.openFor(trackCard, mouse.x, mouse.y, this)
+                        }
                     }
 
                     EdgeDrag {
@@ -248,13 +260,30 @@ Rectangle {
                     ColumnLayout {
                         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                         height: root.laneHeight - 8
-                        anchors.leftMargin: 8
+                        anchors.leftMargin: 8 + trackCard.folderDepth * 12   // a folder's tracks sit in under it
                         anchors.rightMargin: 6
                         anchors.topMargin: 4
                         spacing: 3
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 4
+                            ToolButton {
+                                objectName: "folderToggle" + trackCard.trackId
+                                visible: trackCard.isFolder
+                                implicitWidth: 14; implicitHeight: 18
+                                padding: 0
+                                onClicked: root.trackModel.setFolderCollapsed(trackCard.trackId, !trackCard.folderCollapsed)
+                                contentItem: Text {
+                                    text: trackCard.folderCollapsed ? Icons.collapsed : Icons.menuArrow
+                                    color: parent.hovered ? Theme.text : Theme.textMuted
+                                    font.pixelSize: Theme.bodySize
+                                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Item {}
+                                ToolTip.visible: hovered
+                                ToolTip.text: trackCard.folderCollapsed ? "Show the folder's tracks" : "Hide the folder's tracks"
+                                ToolTip.delay: 450
+                            }
                             Item {
                                 id: nameItem
                                 Layout.fillWidth: true
@@ -385,6 +414,7 @@ Rectangle {
                             ToggleChip {
                                 id: inputButton
                                 objectName: "trackInputButton" + trackCard.trackId
+                                visible: trackCard.takesInput
                                 // Lit (accent text and border) once an input is chosen; still lightens on hover.
                                 // Instrument tracks without an audio input show the shared MIDI input.
                                 readonly property string shownInput: trackCard.hasLiveInput ? trackCard.inputPort
@@ -401,6 +431,7 @@ Rectangle {
                             ToggleChip {
                                 id: monitorButton
                                 objectName: "trackMonitorButton" + trackCard.trackId
+                                visible: trackCard.takesInput
                                 active: trackCard.monitorEnabled
                                 enabled: trackCard.canMonitor
                                 implicitWidth: 30; implicitHeight: chipFlow.chipHeight
@@ -413,6 +444,7 @@ Rectangle {
                             ToggleChip {
                                 id: recordButton
                                 objectName: "trackRecordButton" + trackCard.trackId
+                                visible: trackCard.takesInput
                                 active: trackCard.isRecordArmed
                                 activeBg: Theme.recordBg; activeBorder: Theme.record; activeText: Theme.textStrong
                                 implicitWidth: 30; implicitHeight: chipFlow.chipHeight
@@ -470,6 +502,47 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    // A track card's right-click menu: into one of the folders, or out of the one it is in.
+    ThemedMenu {
+        id: folderMenu
+        objectName: "trackFolderMenu"
+        property int trackId: -1
+        property bool inFolder: false
+        property var targets: []
+        width: 210
+        function openFor(card, x, y, item) {
+            trackId = card.trackId
+            inFolder = card.inFolder
+            targets = root.trackModel ? root.trackModel.folderTargets(card.trackId) : []
+            popup(item, x, y)
+        }
+        ThemedMenu {
+            id: intoFolderMenu
+            objectName: "trackMoveIntoFolder"
+            title: "Move into folder"
+            enabled: folderMenu.targets.length > 0
+            width: 200
+            Instantiator {
+                model: folderMenu.targets
+                delegate: ThemedMenuItem {
+                    required property var modelData
+                    required property int index
+                    objectName: "trackMoveIntoFolder" + index
+                    text: modelData.name
+                    onTriggered: root.trackModel.moveIntoFolder(folderMenu.trackId, modelData.id)
+                }
+                onObjectAdded: (index, object) => intoFolderMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => intoFolderMenu.removeItem(object)
+            }
+        }
+        ThemedMenuItem {
+            objectName: "trackMoveOutOfFolder"
+            text: "Move out of folder"
+            enabled: folderMenu.inFolder
+            onTriggered: root.trackModel.moveOutOfFolder(folderMenu.trackId)
         }
     }
 

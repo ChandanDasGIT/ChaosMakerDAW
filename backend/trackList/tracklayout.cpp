@@ -85,6 +85,7 @@ double TrackLayout::rowTop(int row) const noexcept
 
 double TrackLayout::rowHeight(int row) const noexcept
 {
+    if (row >= 0 && row < count() && m_rows[static_cast<std::size_t>(row)].hidden) return 0.0;
     return trackHeightOf(row) + (hasEnvelopeLane(row) ? envelopeHeightOf(row) : 0.0);
 }
 

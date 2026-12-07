@@ -23,11 +23,16 @@ void MixEffectWrap::setTrackModel(QObject* model)
     auto* tracks = qobject_cast<TrackListModelWrap*>(model);
     if (tracks == m_model) return;
     if (m_changeConnection) disconnect(m_changeConnection);
+    if (m_projectConnection) disconnect(m_projectConnection);
     m_model = tracks;
-    if (m_model)
+    if (m_model) {
         m_changeConnection = connect(m_model, &TrackListModelWrap::mixEffectChanged, this, [this](int id, const QString& type) {
             if (id == m_trackId && type == m_type) emit valuesChanged();
         });
+        // Tracks added, removed, renamed or moved change what it can listen to.
+        m_projectConnection = connect(m_model, &TrackListModelWrap::projectChanged, this, &MixEffectWrap::keysChanged);
+    }
+    emit keysChanged();
     emit trackModelChanged();
     emit valuesChanged();
 }
@@ -38,6 +43,7 @@ void MixEffectWrap::setTrackId(int id)
     m_trackId = id;
     m_reductionDb = 0.0;
     emit trackIdChanged();
+    emit keysChanged();
     emit valuesChanged();
     emit reductionChanged();
 }
@@ -47,6 +53,7 @@ void MixEffectWrap::setEffectType(const QString& type)
     if (type == m_type) return;
     m_type = type;
     emit effectTypeChanged();
+    emit keysChanged();
     emit valuesChanged();
 }
 
@@ -123,6 +130,27 @@ void MixEffectWrap::setBypassed(bool bypassed)
     if (!m_model) return;
     auto settings = m_model->mixEffect(m_trackId, m_type.toStdString());
     if (settings && mixfx::withBypass(*settings, bypassed)) m_model->setMixEffect(m_trackId, m_type, *settings);
+}
+
+QStringList MixEffectWrap::keyNames() const
+{
+    QStringList names;
+    if (m_model)
+        for (const auto& choice : m_model->keyChoices(m_trackId, m_type.toStdString())) names << QString::fromStdString(choice.name);
+    return names;
+}
+
+int MixEffectWrap::keyIndex() const
+{
+    return m_model ? m_model->keyChoice(m_trackId, m_type.toStdString()) : 0;
+}
+
+bool MixEffectWrap::setKey(int index)
+{
+    if (!m_model) return false;
+    const auto choices = m_model->keyChoices(m_trackId, m_type.toStdString());
+    const int key = index >= 0 && index < int(choices.size()) ? choices[std::size_t(index)].id : -1;
+    return m_model->setMixEffectKey(m_trackId, m_type, key);
 }
 
 bool MixEffectWrap::setValue(const QString& id, double value)

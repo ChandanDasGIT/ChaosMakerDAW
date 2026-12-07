@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -33,6 +34,10 @@ class MixEffectWrap : public QObject {
     Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
     Q_PROPERTY(bool bypassed READ bypassed WRITE setBypassed NOTIFY valuesChanged)
     Q_PROPERTY(double reductionDb READ reductionDb NOTIFY reductionChanged)
+    // Sidechain (compressor and gate): the names of what it can listen to ("Own input" first),
+    // empty for the other plugins; keyIndex, the one it listens to now.
+    Q_PROPERTY(QStringList keyNames READ keyNames NOTIFY keysChanged)
+    Q_PROPERTY(int keyIndex READ keyIndex NOTIFY keysChanged)
 
 public:
     explicit MixEffectWrap(QObject* parent = nullptr);
@@ -55,6 +60,10 @@ public:
     bool bypassed() const;
     void setBypassed(bool bypassed);
     double reductionDb() const { return m_reductionDb; }
+    QStringList keyNames() const;
+    int keyIndex() const;
+    // Listens to the keyNames entry at index; false when it cannot.
+    Q_INVOKABLE bool setKey(int index);
 
     // False for an unknown control, a bad track or while the type is not a mixing plugin.
     Q_INVOKABLE bool setValue(const QString& id, double value);
@@ -72,6 +81,7 @@ signals:
     void meteringChanged();
     void valuesChanged();
     void reductionChanged();
+    void keysChanged();
 
 private:
     void pollMeter();
@@ -83,4 +93,5 @@ private:
     double m_reductionDb = 0.0;
     QTimer m_meterTimer;
     QMetaObject::Connection m_changeConnection;
+    QMetaObject::Connection m_projectConnection;
 };

@@ -2715,6 +2715,11 @@ private slots:
             QTRY_COMPARE(bend->property("valueText").toString(),QString("Off"));
             QVERIFY(bridge->setProperty("release",0.8)); QTRY_COMPARE(settings().release,0.8);
             QVERIFY(bridge->setProperty("brightness",0.4)); QTRY_COMPARE(settings().brightness,0.4);
+            auto* sustain=visualItem(window->contentItem(),prefix+"Sustain"); QVERIFY(sustain && sustain->isVisible());
+            QVERIFY(!sustain->property("active").toBool());
+            QMetaObject::invokeMethod(sustain,"clicked");
+            QTRY_VERIFY(settings().sustain);
+            QTRY_VERIFY(sustain->property("active").toBool());
             QVERIFY(tracks.setAcousticGuitar(page.id,[&]{ auto s=settings(); s.dynamics=0.2; return s; }()));
             QTRY_COMPARE(bridge->property("dynamics").toDouble(),0.2);              // follows other edits
             auto* reset=visualItem(window->contentItem(),prefix+"Reset"); QVERIFY(reset); click(reset);
@@ -3092,6 +3097,18 @@ private slots:
             QMetaObject::invokeMethod(combo,"activated",Q_ARG(int,1));
             QTRY_COMPARE(settings().values.at(choice.toStdString()),1.0f);
             combo->setProperty("currentIndex",1);
+        }
+        // Sidechain (compressor and gate): listen to the other track, then to its own input again.
+        auto* key=visualItem(page,"mixEffectKey"); QVERIFY(key);
+        QCOMPARE(key->isVisible(),mixfx::takesKey(type.toStdString()));
+        if(key->isVisible()) {
+            const int other=tracks.addAudioTrack();
+            QTRY_COMPARE(key->property("count").toInt(),2);
+            QMetaObject::invokeMethod(key,"activated",Q_ARG(int,1));
+            QTRY_COMPARE(settings().keyTrack,other);
+            QTRY_COMPARE(key->property("currentIndex").toInt(),1);
+            QMetaObject::invokeMethod(key,"activated",Q_ARG(int,0));
+            QTRY_COMPARE(settings().keyTrack,0);
         }
         // Bypass on the header, then back on.
         auto* bypass=visualItem(page,"mixEffectBypass"); QVERIFY(bypass);
@@ -4603,6 +4620,80 @@ private slots:
         QVERIFY(tracks.removeTrack(a)); QTest::qWait(10);
         auto* card=visualItem(list,"trackColourAccent"+QString::number(tracks.trackIdAt(0))); QVERIFY(card);
         QCOMPARE(card->parentItem()->y(),0.0);
+    }
+    void folder_tracks_indent_their_tracks_collapse_and_move_by_the_card_menu() {
+        QTest::failOnWarning(QRegularExpression("Unable to assign|TypeError|ReferenceError"));
+        TrackListModelWrap tracks;
+        const int a=tracks.addAudioTrack();
+        const int folder=tracks.addTrackChoice("Folder");
+        const int b=tracks.addAudioTrack();
+        const int clipB=tracks.addClipAtBeat(b,0,2);
+        auto* list=window->findChild<QQuickItem*>("testTrackList"); QVERIFY(list);
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] {
+            list->setVisible(false); list->setProperty("trackModel",QVariant());
+            timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
+        });
+        list->setProperty("trackModel",QVariant::fromValue(&tracks)); list->setVisible(true);
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks));   // shown only to look: it lies over the list
+        QTest::qWait(30);
+        const auto item=[&](const char* name,int id){ return visualItem(list,name+QString::number(id)); };
+
+        QVERIFY(folder>=0);
+        for(const char* name:{"folderToggle","trackInputButton","trackMonitorButton","trackRecordButton","trackNameLabel","trackCardArea","trackColourAccent"})
+            for(int id:{a,folder,b}) QVERIFY2(item(name,id),qPrintable(QString(name)+QString::number(id)));
+        // A folder card: the collapse arrow, no IN / MON / REC. Other cards as before.
+        QVERIFY(item("folderToggle",folder)->isVisible());
+        for(const char* chip:{"trackInputButton","trackMonitorButton","trackRecordButton"}) {
+            QVERIFY2(!item(chip,folder)->isVisible(),chip);
+            QVERIFY2(item(chip,a)->isVisible(),chip);
+        }
+        QVERIFY(!item("folderToggle",a)->isVisible());
+        const qreal plainX=item("trackNameLabel",b)->mapToItem(list,0,0).x();
+        QCOMPARE(item("trackNameLabel",a)->mapToItem(list,0,0).x(),plainX);
+
+        // Right-click b's card: Move into folder > Folder 1.
+        auto* area=item("trackCardArea",b); QVERIFY(area);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,area->mapToScene(QPointF(area->width()-10,area->height()-6)).toPoint());
+        auto* menu=list->findChild<QObject*>("trackFolderMenu"); QVERIFY(menu);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        auto* into=list->findChild<QObject*>("trackMoveIntoFolder0"); QVERIFY(into);
+        QCOMPARE(into->property("text").toString(),QString("Folder 1"));
+        QVERIFY(!list->findChild<QObject*>("trackMoveOutOfFolder")->property("enabled").toBool());
+        QMetaObject::invokeMethod(into,"triggered");
+        QMetaObject::invokeMethod(menu,"close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_COMPARE(tracks.project().nesting()[2].parentId,folder);
+        QTRY_VERIFY(item("trackNameLabel",b)->mapToItem(list,0,0).x()>plainX+10);   // in under the folder
+        // Move the folder above a: b goes with it.
+        QVERIFY(tracks.moveTrack(folder,0));
+        QCOMPARE(tracks.trackIdAt(1),b);
+        QTest::qWait(10);
+
+        // Collapsed: b's card and clip are hidden and a moves up under the folder.
+        click(item("folderToggle",folder));
+        QTRY_VERIFY(tracks.project().findTrack(folder)->collapsed);
+        QTRY_VERIFY(!item("trackNameLabel",b)->isVisible());
+        QTRY_COMPARE(item("trackColourAccent",a)->parentItem()->y(),64.0);
+        timeline->setVisible(true); QTest::qWait(20);
+        auto* block=visualItem(timeline,"clipBlock"+QString::number(clipB)); QVERIFY(block);
+        QTRY_VERIFY(!block->isVisible());
+        timeline->setVisible(false);
+        click(item("folderToggle",folder));
+        QTRY_VERIFY(!tracks.project().findTrack(folder)->collapsed);
+        QTRY_COMPARE(item("trackColourAccent",a)->parentItem()->y(),128.0);
+        timeline->setVisible(true); QTest::qWait(20);
+        block=visualItem(timeline,"clipBlock"+QString::number(clipB)); QVERIFY(block);   // the clips were rebuilt
+        QTRY_VERIFY(block->isVisible());
+        QCOMPARE(block->y(),38.0+64+2);                                // b's row, under the folder
+        timeline->setVisible(false);
+
+        // Out again, then remove the folder and undo: no warnings on the way.
+        QVERIFY(tracks.moveOutOfFolder(b)); QTest::qWait(10);
+        QVERIFY(tracks.moveIntoFolder(b,folder)); QTest::qWait(10);
+        QVERIFY(tracks.removeTrack(folder)); QTest::qWait(10);
+        QVERIFY(tracks.undo()); QTest::qWait(10);
+        QCOMPARE(tracks.project().nesting()[1].parentId,folder);
     }
     void volume_envelope_lane_edits_points_bypasses_and_keeps_rows_aligned() {
         TrackListModelWrap tracks; const int a=tracks.addAudioTrack(),b=tracks.addAudioTrack();

@@ -185,6 +185,11 @@ Settings defaults(std::string_view type)
     return result;
 }
 
+bool takesKey(std::string_view type) noexcept
+{
+    return type == Compressor || type == Gate;
+}
+
 Settings sanitize(std::string_view type, const Settings& settings)
 {
     Settings result;
@@ -198,6 +203,7 @@ Settings sanitize(std::string_view type, const Settings& settings)
         if (whole(control.kind)) v = std::round(v);
         result.values.emplace(std::string(control.id), v);
     }
+    if (takesKey(type) && settings.keyTrack > 0) result.keyTrack = settings.keyTrack;
     if (type == Denoise && settings.profile.size() == std::size_t(DenoiseBins)
         && std::all_of(settings.profile.begin(), settings.profile.end(), [](float v) { return std::isfinite(v) && v >= 0.0f; }))
         result.profile = settings.profile;

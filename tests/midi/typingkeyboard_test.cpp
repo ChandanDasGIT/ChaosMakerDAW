@@ -1,4 +1,5 @@
 #include "testkit.h"
+#include "common/midi/chordtriggerkeys.h"
 #include "transportBar/typingkeyboard.h"
 
 #include <array>
@@ -82,4 +83,43 @@ TEST(typingkeyboard, release_all_ends_every_held_note_once)
     CHECK(keys.releaseAll(notes) == 0);
     CHECK(keys.release('e').kind == Kind::None);                   // already ended
     CHECK(keys.press('x').kind == Kind::Changed);                  // 'x' was let go as well
+}
+
+TEST(typingkeyboard, the_chord_layout_plays_the_strips_of_each_zone)
+{
+    TypingKeyboard keys;
+    using Event = TypingKeyboard::KeyEvent;
+    const auto press = [&](char k, bool chords) {
+        Event e; e.key = k; e.atWindow = true; e.chords = chords;
+        return keys.handle(e);
+    };
+    const auto release = [&](char k, bool chords) {
+        Event e; e.type = Event::Type::Release; e.key = k; e.atWindow = true; e.chords = chords;
+        return keys.handle(e);
+    };
+    const std::string high = "12345678", middle = "qwertyui", low = "asdfghjk";
+    for (int i = 0; i < 8; ++i) {
+        for (const auto& [row, trigger] : {std::pair{high, chordtriggers::HighChordKeys}, {middle, chordtriggers::ChordKeys},
+                                           {low, chordtriggers::LowChordKeys}}) {
+            const auto on = press(row[std::size_t(i)], true);
+            CHECK(on.taken && on.action.kind == TypingKeyboard::Action::Kind::NoteOn);
+            CHECK(on.action.note == trigger[std::size_t(i)] && on.action.velocity == keys.velocity());
+            const auto off = release(row[std::size_t(i)], true);
+            CHECK(off.taken && off.action.note == trigger[std::size_t(i)]);
+        }
+    }
+    CHECK(!press('9', true).taken && !press('\t', true).taken && !press('o', true).taken);   // no bass, nothing else
+    const int before = keys.velocity();
+    CHECK(press('c', true).action.kind == TypingKeyboard::Action::Kind::Changed && keys.velocity() < before);
+    release('c', true);
+    CHECK(press('e', false).action.note == 60);                      // the piano layout is unchanged
+    release('e', false);
+    CHECK(!press('a', false).taken);
+
+    // A key pressed in one layout ends its own note after the layout changed.
+    CHECK(press('\t', false).action.note == 55);
+    const auto off = release('\t', true);
+    CHECK(off.taken && off.action.note == 55);
+    CHECK(press('a', true).action.note == chordtriggers::LowChordKeys[0]);
+    CHECK(release('a', false).action.note == chordtriggers::LowChordKeys[0]);
 }

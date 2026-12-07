@@ -231,6 +231,44 @@ TEST(qtchords, strips_and_midi_keys_play_and_autoplay_keeps_going_while_stopped)
     controller.shutdownSession();
 }
 
+TEST(qtchords, an_open_page_takes_the_keys_without_arming_among_other_instrument_tracks)
+{
+    Storage storage;
+    auto device = std::make_unique<OfflineDevice>();
+    auto* io = device.get();
+    EngineController controller(std::move(device), false);
+    TrackListModelWrap tracks;
+    controller.attachProject(&tracks);
+    const int id = tracks.addTrackChoice("Chords");
+    tracks.addTrackChoice("Piano");                                  // a second instrument track, not armed
+    ChordsWrap page;
+    page.setTrackModel(&tracks); page.setTrackId(id); page.setEngine(&controller);
+    tick(); io->process();
+    const auto* player = playerOf(controller, id);
+    CHECK(player);
+    if (!player) return;
+    const auto key = [&](int note) {
+        MidiBuffer keys;
+        keys.add(MidiEvent{0, 0x90, std::uint8_t(note), 100});
+        io->process(&keys);
+        io->process(nullptr, 2);
+    };
+
+    key(62);                                                         // page closed: the keys go nowhere
+    CHECK(player->activeStrip() == -1);
+    CHECK(!controller.engine()->keysPlayChords());
+    page.setWatchActive(true);                                       // the page opens
+    key(62);
+    CHECK(player->activeStrip() == 1);
+    CHECK(controller.engine()->keysPlayChords());                    // the typing keyboard's chord layout
+    key(62);                                                         // stop
+    page.setWatchActive(false);
+    key(64);
+    CHECK(player->activeStrip() == -1);
+    CHECK(!controller.engine()->keysPlayChords());
+    controller.shutdownSession();
+}
+
 TEST(qtchords, a_time_signature_change_reaches_the_patterns)
 {
     Storage storage;

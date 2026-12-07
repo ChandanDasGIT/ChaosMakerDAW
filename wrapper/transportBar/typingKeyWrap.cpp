@@ -91,6 +91,13 @@ void TypingKeyWrap::send(int note, int velocity, bool on)
     emit noteSent(note, velocity, on);
 }
 
+bool TypingKeyWrap::keysPlayChords() const
+{
+    const auto* wrapper = qobject_cast<AudioEngineWrap*>(m_engine.data());
+    const auto* engine = wrapper ? wrapper->engine() : nullptr;
+    return engine && engine->keysPlayChords();
+}
+
 void TypingKeyWrap::releaseAll()
 {
     std::array<int, 128> notes{};
@@ -112,6 +119,7 @@ bool TypingKeyWrap::eventFilter(QObject* watched, QEvent* event)
     e.typingInText = e.key && typingIntoText();
     e.atWindow = watched->isWindowType();
     e.autoRepeat = key->isAutoRepeat();
+    e.chords = keysPlayChords();
     const auto handled = m_keys.handle(e);
     switch (handled.action.kind) {
     case TypingKeyboard::Action::Kind::NoteOn: send(handled.action.note, handled.action.velocity, true); break;

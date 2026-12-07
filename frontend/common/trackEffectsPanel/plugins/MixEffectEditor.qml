@@ -43,6 +43,25 @@ Item {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
+            // Sidechain: the compressor and gate can listen to another track.
+            Text {
+                visible: fx.keyNames.length > 0
+                text: "SIDECHAIN"
+                color: Theme.textMuted; font.pixelSize: Theme.captionSize; font.letterSpacing: 0.7
+            }
+            ThemedComboBox {
+                objectName: "mixEffectKey"
+                visible: fx.keyNames.length > 0
+                Layout.preferredWidth: 170
+                Layout.preferredHeight: 22                   // the header row's height, as the ON chip
+                model: fx.keyNames
+                currentIndex: fx.keyIndex
+                // Keep following the track's setting after a pick (a pick replaces the binding).
+                onActivated: index => { fx.setKey(index); currentIndex = Qt.binding(() => fx.keyIndex) }
+                ToolTip.visible: hovered
+                ToolTip.delay: 450
+                ToolTip.text: "What this effect listens to: its own track, or another track (a sidechain)"
+            }
             ToggleChip {
                 objectName: "mixEffectBypass"
                 active: !fx.bypassed

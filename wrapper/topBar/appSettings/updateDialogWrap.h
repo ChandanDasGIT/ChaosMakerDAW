@@ -93,6 +93,7 @@ private:
     void downloadFinished();
     void verifyAndInstall(const QString& file);
     void failed(const QString& error);
+    void closeIdleConnection();
     void setCheckState(appupdate::CheckState state);
 
     QNetworkAccessManager m_net;

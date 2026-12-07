@@ -351,6 +351,12 @@ int main(int argc, char* argv[])
     }
     shots.closeOthers();
 
+    // An acoustic guitar track's own page.
+    const int steelTrack = addTrack(*tracks, "Acoustic Guitar", nullptr);
+    QTest::qWait(300);
+    if (click("trackFxButton" + QString::number(steelTrack))) shots.takeOthers("26b-fx-steel-guitar");
+    shots.closeOthers();
+
     shots.main->setProperty("mixerVisible", true);
 
     // Tool windows.
@@ -387,6 +393,18 @@ int main(int argc, char* argv[])
     shots.closeOthers();
     if (click("trackColourButton" + QString::number(demo.vocal))) shots.take("51-track-colour");
     shots.closeOthers();
+
+    // A folder track holding the drums and the bass, then closed.
+    for (auto* popup : shots.main->findChildren<QObject*>())
+        if (popup->objectName().startsWith("trackColourPopup")) QMetaObject::invokeMethod(popup, "close");
+    const int folder = addTrack(*tracks, "Folder", "Rhythm section");
+    tracks->moveIntoFolder(demo.drums, folder);
+    tracks->moveIntoFolder(demo.bass, folder);
+    QTest::qWait(300);
+    shots.take("52-folder-track");
+    tracks->setFolderCollapsed(folder, true);
+    QTest::qWait(300);
+    shots.take("53-folder-track-closed");
 
     std::printf("uishots: %d pictures in %s\n", shots.saved, qPrintable(shots.folder.path()));
     EngineController::instance()->shutdownSession();

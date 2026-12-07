@@ -2,6 +2,7 @@
 
 #include "instruments/guitar/acoustic/nylon/nylonguitar.h"
 #include "instruments/guitar/acoustic/steel/steelguitar.h"
+#include "instruments/common/sampler/sampler.h"
 
 ChordsInstrument::ChordsInstrument(std::shared_ptr<piano::Library> library)
     : m_piano(std::make_shared<Piano>(std::move(library))),
@@ -34,7 +35,19 @@ void ChordsInstrument::setInstrument(int instrument)
 
 void ChordsInstrument::setGuitarSettings(int instrument, const acousticguitar::Settings& settings)
 {
-    if (instrument == chords::InstrumentSteel || instrument == chords::InstrumentNylon) guitar(instrument).setSettings(settings);
+    if (instrument != chords::InstrumentSteel && instrument != chords::InstrumentNylon) return;
+    auto noPedal = settings;
+    noPedal.sustain = false;
+    guitar(instrument).setSettings(noPedal);
+    m_player.setGuitarSustain(instrument, settings.sustain);
+}
+
+bool ChordsInstrument::keepsRunning() const noexcept
+{
+    if (m_player.running()) return true;
+    const Sampler& sampler = m_sounding == chords::InstrumentSteel ? m_steel->sampler()
+                           : m_sounding == chords::InstrumentNylon ? m_nylon->sampler() : m_piano->sampler();
+    return sampler.activeVoices() > 0;
 }
 
 AcousticGuitar& ChordsInstrument::guitar(int instrument) noexcept

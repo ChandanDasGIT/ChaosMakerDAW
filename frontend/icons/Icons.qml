@@ -22,6 +22,7 @@ QtObject {
 
     // ---- menus and common buttons ----
     readonly property string menuArrow:   "\u25BE"       // ▾ opens a menu or list
+    readonly property string collapsed:   "\u25B8"       // ▸ a closed folder track
     readonly property string signalFlow:  "\u25B6"       // ▶ arrow head on a guitar chain cable
     readonly property string chainArrow:  "\u2192"       // → between chips in the guitar chain bar
     readonly property string submenu:     "\u203A"       // › menu item with a submenu

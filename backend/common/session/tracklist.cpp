@@ -1,4 +1,5 @@
 #include "tracklist.h"
+#include "common/session/trackorder.h"
 #include "common/persistence/effectchainjson.h"
 #include "common/trackEffectsPanel/plugins/denoise.h"
 #include "common/dsp/panlaw.h"
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <unordered_map>
 
 namespace {
 bool space(char32_t c)
@@ -238,6 +240,7 @@ std::vector<TrackList::TrackChoice> TrackList::trackChoices()
     std::vector<TrackChoice> choices{{"Vocal", "Vocal", false}, {"Instrument", "Instrument", true}};
     for (const auto& entry : instrumentcatalog::instruments())
         if (entry.ownKind) choices.push_back({std::string(entry.id), std::string(entry.name), false});
+    choices.push_back({std::string(FolderTrackType), std::string(FolderTrackType), false});
     return choices;
 }
 
@@ -285,8 +288,84 @@ std::vector<TrackList::TrackChoice> TrackList::variantChoices(const std::string&
 }
 
 bool TrackList::isInstrumentType(const std::string& type) { return instrumentcatalog::find(type); }
-bool TrackList::canAddChoice(const std::string& id) const { return id == "Vocal" || isInstrumentType(id); }
-int TrackList::addTrackChoice(const std::string& id) { return id == "Vocal" ? addVocalTrack() : addInstrumentTrackOfType(id); }
+bool TrackList::canAddChoice(const std::string& id) const { return id == "Vocal" || id == FolderTrackType || isInstrumentType(id); }
+int TrackList::addTrackChoice(const std::string& id)
+{
+    if (id == FolderTrackType) return addFolderTrack();
+    return id == "Vocal" ? addVocalTrack() : addInstrumentTrackOfType(id);
+}
+int TrackList::addFolderTrack()
+{
+    const int id = startTrack(m_project.addTrack(TrackKind::Folder, "Folder " + std::to_string(m_nextFolderNumber++),
+                                                 std::string(FolderTrackType)));
+    if (m_selectedTrackId < 0) m_selectedTrackId = id;
+    return id;
+}
+std::vector<TrackList::FolderTarget> TrackList::folderTargets(int id) const
+{
+    const int from = indexOfTrack(id);
+    if (from < 0) return {};
+    const auto nest = m_project.nesting();
+    const auto& tracks = m_project.tracks();
+    std::vector<FolderTarget> out;
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const bool own = i >= std::size_t(from) && i < nest[std::size_t(from)].blockEnd;
+        if (tracks[i]->isFolder() && !own && tracks[i]->id != nest[std::size_t(from)].parentId)
+            out.push_back({tracks[i]->id, tracks[i]->name});
+    }
+    return out;
+}
+std::optional<TrackList::TrackMove> TrackList::folderMove(int id, int folderId) const
+{
+    const auto targets = folderTargets(id);
+    if (std::none_of(targets.begin(), targets.end(), [&](const FolderTarget& t) { return t.id == folderId; })) return {};
+    const auto nest = m_project.nesting();
+    const std::size_t from = std::size_t(indexOfTrack(id)), count = nest[from].blockEnd - from;
+    std::size_t at = nest[std::size_t(indexOfTrack(folderId))].blockEnd;
+    if (at > from) at -= count;
+    return TrackMove{from, count, at, folderId};
+}
+bool TrackList::moveIntoFolder(int id, int folderId)
+{
+    const auto move = folderMove(id, folderId);
+    return move && applyMove(*move).accepted;
+}
+TrackList::Change TrackList::applyMove(const TrackMove& move)
+{
+    const auto before = m_project.nesting();
+    if (!m_project.moveTracks(move.from, move.count, move.to, move.folderId)) return {};
+    return {true, m_project.nesting() != before};
+}
+bool TrackList::canMoveOutOfFolder(int id) const
+{
+    const int from = indexOfTrack(id);
+    return from >= 0 && m_project.nesting()[std::size_t(from)].parentId != 0;
+}
+std::optional<TrackList::TrackMove> TrackList::outOfFolderMove(int id) const
+{
+    if (!canMoveOutOfFolder(id)) return {};
+    const auto nest = m_project.nesting();
+    const std::size_t from = std::size_t(indexOfTrack(id)), count = nest[from].blockEnd - from;
+    const std::size_t folder = std::size_t(indexOfTrack(nest[from].parentId));
+    return TrackMove{from, count, nest[folder].blockEnd - count, nest[folder].parentId};
+}
+bool TrackList::moveOutOfFolder(int id)
+{
+    const auto move = outOfFolderMove(id);
+    return move && applyMove(*move).accepted;
+}
+TrackList::Change TrackList::setFolderCollapsed(int id, bool collapsed)
+{
+    const auto* track = m_project.findTrack(id);
+    if (!track || !track->isFolder()) return {};
+    if (track->collapsed == collapsed) return {true, false};
+    return result(m_project.setFolderCollapsed(id, collapsed));
+}
+bool TrackList::holdsClips(int id) const
+{
+    const auto* track = m_project.findTrack(id);
+    return track && !track->isFolder();
+}
 int TrackList::startTrack(Track& track)
 {
     if (m_newTrackRecordDry) track.recordDry = *m_newTrackRecordDry;
@@ -364,10 +443,28 @@ void TrackList::selectNeighbourOfRemoved(int id, int removedRow)
     m_selectedTrackId = count() > 0 ? trackIdAt(std::min(removedRow, count() - 1)) : -1;
 }
 bool TrackList::canMoveTrack(int id, int row) const { return indexOfTrack(id) >= 0 && row >= 0 && row < count(); }
+std::optional<TrackList::TrackMove> TrackList::trackMove(int id, int row) const
+{
+    if (!canMoveTrack(id, row)) return {};
+    const auto nest = m_project.nesting();
+    const auto& tracks = m_project.tracks();
+    const std::size_t from = std::size_t(indexOfTrack(id)), end = nest[from].blockEnd, r = std::size_t(row);
+    if (r == from) return TrackMove{from, end - from, from, nest[from].parentId};   // stays
+    if (r > from && r < end) return {};                    // into its own folder: no
+    std::size_t at = r;
+    int folder = nest[r].parentId;                         // moving up: beside the track at the row
+    if (r > from) {
+        const auto& anchor = *tracks[r];
+        if (anchor.isFolder() && !anchor.collapsed) { at = r + 1; folder = anchor.id; }
+        else at = nest[r].blockEnd;
+        at -= end - from;                                  // where it goes in the list without it
+    }
+    return TrackMove{from, end - from, at, folder};
+}
 bool TrackList::moveTrack(int id, int row)
 {
-    if (!canMoveTrack(id, row)) return false;
-    m_project.moveTrack(indexOfTrack(id), row); return true;
+    const auto move = trackMove(id, row);
+    return move && applyMove(*move).accepted;
 }
 TrackList::Change TrackList::renameTrack(int id, const std::string& name)
 {
@@ -457,6 +554,63 @@ TrackList::Change TrackList::setMixEffect(int id, std::string_view type, const m
     if (!before) return {};
     if (!m_project.setTrackMixEffect(id, type, settings)) return {};
     return {true, *before != *mixEffect(id, type)};
+}
+
+namespace {
+// Whether the tracks would wait on each other in a loop if the effect `type` on track `id`
+// listened to `keyTrack`: folders play after their tracks, a track after the ones it hears.
+bool keysLoop(const Project& project, int id, std::string_view type, int keyTrack)
+{
+    const auto& tracks = project.tracks();
+    const auto nest = project.nesting();
+    std::unordered_map<int, std::size_t> rowOf;
+    for (std::size_t i = 0; i < tracks.size(); ++i) rowOf[tracks[i]->id] = i;
+    std::vector<int> parents(tracks.size(), -1);
+    std::vector<std::vector<std::size_t>> keys(tracks.size());
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        if (const auto up = rowOf.find(nest[i].parentId); nest[i].parentId != 0 && up != rowOf.end()) parents[i] = int(up->second);
+        bool stored = false;
+        for (const auto& [effect, settings] : tracks[i]->mixEffects) {
+            const bool edited = tracks[i]->id == id && effect == type;
+            stored |= edited;
+            const int key = edited ? keyTrack : settings.keyTrack;
+            if (const auto it = rowOf.find(key); mixfx::takesKey(effect) && key != 0 && it != rowOf.end()) keys[i].push_back(it->second);
+        }
+        if (tracks[i]->id == id && !stored)
+            if (const auto it = rowOf.find(keyTrack); it != rowOf.end()) keys[i].push_back(it->second);
+    }
+    return !trackorder::renderOrder(parents, keys);
+}
+} // namespace
+
+std::vector<TrackList::KeyChoice> TrackList::keyChoices(int id, std::string_view type) const
+{
+    if (!mixfx::takesKey(type) || !m_project.findTrack(id)) return {};
+    std::vector<KeyChoice> out{{0, "Own input"}};
+    for (const auto& track : m_project.tracks())
+        if (track->id != id && !keysLoop(m_project, id, type, track->id)) out.push_back({track->id, track->name});
+    return out;
+}
+
+int TrackList::keyChoice(int id, std::string_view type) const
+{
+    const auto* track = m_project.findTrack(id);
+    if (!track) return 0;
+    const int key = track->mixEffect(type).keyTrack;
+    const auto choices = keyChoices(id, type);
+    for (std::size_t i = 0; i < choices.size(); ++i)
+        if (choices[i].id == key) return int(i);
+    return 0;
+}
+
+TrackList::Change TrackList::setMixEffectKey(int id, std::string_view type, int keyTrack)
+{
+    const auto choices = keyChoices(id, type);
+    if (std::none_of(choices.begin(), choices.end(), [&](const KeyChoice& c) { return c.id == keyTrack; })) return {};
+    auto settings = m_project.findTrack(id)->mixEffect(type);
+    if (settings.keyTrack == keyTrack) return {true, false};
+    settings.keyTrack = keyTrack;
+    return setMixEffect(id, type, settings);
 }
 
 std::vector<float> TrackList::ownerAudio(int effectsId, std::int64_t from, std::int64_t to) const
@@ -646,6 +800,8 @@ std::vector<TrackList::ClipInfo> TrackList::clips() const
             info.fadeOutBeats = tempo.beatAt(end) - tempo.beatAt(end - spans[i].fadeOut);
         }
     }
+    const auto nest = m_project.nesting();
+    for (auto& clip : result) clip.hidden = nest[std::size_t(clip.laneIndex)].hidden;
     return result;
 }
 bool TrackList::isPatternClip(const AudioClip& clip) const

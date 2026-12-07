@@ -165,6 +165,16 @@ Item {
                     tooltip: "How far the pitch wheel bends the notes either way; Off ignores the wheel"
                     onMoved: v => root.bridge.bendRange = Math.round(v)
                 }
+                ToggleChip {
+                    objectName: root.namePrefix + "Sustain"
+                    Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                    text: "Sustain"
+                    textSize: Theme.smallSize; leftPadding: 10; rightPadding: 10; implicitHeight: 28
+                    hoverHighlight: true
+                    active: root.bridge.sustain
+                    tooltip: "Let the strings ring, like a held sustain pedal. On a Chords track the last chord rings on when autoplay stops"
+                    onClicked: root.bridge.sustain = !root.bridge.sustain
+                }
             }
         }
     }

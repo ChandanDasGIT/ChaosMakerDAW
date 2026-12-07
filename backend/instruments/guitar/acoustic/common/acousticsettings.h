@@ -18,6 +18,9 @@ struct Settings {
     double release = DefaultRelease;      // 0..1: how long a let-go note rings, 0.05 s to 3 s
     double dynamics = DefaultDynamics;    // 0..1: how much quieter soft playing is, 0 to 20 dB
     int bendSemitones = DefaultBendSemitones;   // the pitch wheel's reach either way; 0 ignores it
+    // Let the strings ring: a held sustain pedal on a guitar track; on a Chords track the last
+    // chord rings on when autoplay stops (while it plays, strings still stop each other).
+    bool sustain = false;
 };
 
 // Every value in range; non-finite numbers fall back to the defaults.

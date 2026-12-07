@@ -1,4 +1,6 @@
 #include "common/engine/snapshotbuilder.h"
+#include <optional>
+#include "common/session/trackorder.h"
 #include "common/session/tracklist.h"
 #include "instruments/chords/chordsinstrument.h"
 #include "instruments/drums/acoustic/drumkit.h"
@@ -21,8 +23,10 @@ SnapshotBuilder::Context SnapshotBuilder::Context::fromProject(const Project& pr
     ctx.masterVolume = project.masterVolume();
     ctx.masterMuted = project.masterMuted();
     ctx.tracks.reserve(project.tracks().size());
+    const auto nest = project.nesting();
     for (const auto& track : project.tracks()) {
         TrackInfo info;
+        info.parentId = nest[ctx.tracks.size()].parentId;
         info.id = track->id;
         info.kind = track->kind;
         info.type = track->type;
@@ -35,7 +39,10 @@ SnapshotBuilder::Context SnapshotBuilder::Context::fromProject(const Project& pr
         info.hasLiveInput = track->hasLiveInput();
         info.audioClips = track->audioClips;
         info.volumeEnvelope = track->volumeEnvelope;
-        for (const auto& slot : track->effects) info.effects.push_back(slot.type);
+        for (const auto& slot : track->effects) {
+            info.effects.push_back(slot.type);
+            info.effectKeys.push_back(mixfx::takesKey(slot.type) ? track->mixEffect(slot.type).keyTrack : 0);
+        }
         ctx.tracks.push_back(std::move(info));
     }
     for (const auto& slot : project.master().effects) ctx.masterEffects.push_back(slot.type);
@@ -232,16 +239,65 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildPlaybackSnapshot(
     snapshot->masterMuted = context.masterMuted;
     snapshot->playbackEnd = -1;
 
-    for (const auto& track : context.tracks) {
+    // Folder tracks: a solo inside a folder lets the folder play, and a soloed folder plays all
+    // its tracks. A folder's tracks go to its bus, so they are rendered before it.
+    std::unordered_map<int, std::size_t> rowOf;
+    for (std::size_t i = 0; i < context.tracks.size(); ++i) rowOf[context.tracks[i].id] = i;
+    const auto parentRow = [&](std::size_t i) -> std::optional<std::size_t> {
+        const auto it = rowOf.find(context.tracks[i].parentId);
+        if (context.tracks[i].parentId == 0 || it == rowOf.end()) return std::nullopt;
+        return it->second;
+    };
+    std::vector<bool> soloed(context.tracks.size(), false);
+    for (std::size_t i = 0; i < context.tracks.size(); ++i) {
+        if (!context.tracks[i].solo) continue;
+        soloed[i] = true;
+        for (auto up = parentRow(i); up; up = parentRow(*up)) soloed[*up] = true;
+    }
+    for (std::size_t i = 0; i < context.tracks.size(); ++i)          // parents come first in the list
+        if (const auto up = parentRow(i); up && context.tracks[*up].solo) soloed[i] = true;
+    std::vector<int> busOf(context.tracks.size(), -1);
+    for (std::size_t i = 0; i < context.tracks.size(); ++i)
+        if (context.tracks[i].kind == TrackKind::Folder) {
+            busOf[i] = int(snapshot->buses.size());
+            snapshot->buses.push_back(std::make_unique<BusAudio>());
+        }
+    // Sidechain keys: a track another one listens to is rendered first and leaves its
+    // sound (after its effects and fader, before mute) in a key buffer.
+    std::vector<int> parents(context.tracks.size(), -1);
+    std::vector<std::vector<std::size_t>> keyRows(context.tracks.size());
+    for (std::size_t i = 0; i < context.tracks.size(); ++i) {
+        if (const auto up = parentRow(i)) parents[i] = int(*up);
+        for (const int key : context.tracks[i].effectKeys)
+            if (const auto it = rowOf.find(key); key != 0 && it != rowOf.end() && it->second != i) keyRows[i].push_back(it->second);
+    }
+    auto order = trackorder::renderOrder(parents, keyRows);
+    if (!order) {                                                     // a loop: no keys at all
+        for (auto& keys : keyRows) keys.clear();
+        order = trackorder::renderOrder(parents, keyRows);
+    }
+    std::vector<int> keyOf(context.tracks.size(), -1);
+    for (const auto& keys : keyRows)
+        for (const auto key : keys)
+            if (keyOf[key] < 0) {
+                keyOf[key] = int(snapshot->keys.size());
+                snapshot->keys.push_back(std::make_unique<BusAudio>());
+            }
+
+    for (const std::size_t row : *order) {
+        const auto& track = context.tracks[row];
         TrackRender render;
         render.trackId = track.id;
+        render.busIn = busOf[row];
+        render.keyOut = keyOf[row];
+        if (const auto up = parentRow(row)) render.busOut = busOf[*up];
         render.gain = track.volume;
         render.envelope = track.volumeEnvelope;
         const auto pan = panlaw::balance(track.pan);
         render.panLeft = pan.left;
         render.panRight = pan.right;
         render.muted = track.muted;
-        render.soloed = track.solo;
+        render.soloed = soloed[row];
 
         for (const auto& clip : track.audioClips) {
             // Playback ends exactly where the last clip ends; what still rings fades out after
@@ -344,10 +400,16 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildPlaybackSnapshot(
                 // Input trim first, then the track's effects in list order (plan 6.1). An effect
                 // that is not on the list does not run.
                 const auto addEffects = [&](std::vector<Processor*>& out, bool playback) {
-                    for (const auto& type : track.effects) {
-                        auto processor = processorFor(*fx, type, playback);
+                    for (std::size_t e = 0; e < track.effects.size(); ++e) {
+                        auto processor = processorFor(*fx, track.effects[e], playback);
                         if (!processor) continue;
                         out.push_back(processor.get());
+                        if (playback) {                               // its key buffer, if it listens to a track
+                            const auto it = rowOf.find(e < track.effectKeys.size() ? track.effectKeys[e] : 0);
+                            const bool keyed = it != rowOf.end() && std::find(keyRows[row].begin(), keyRows[row].end(), it->second) != keyRows[row].end();
+                            render.chainKeys.resize(out.size() - 1, -1);
+                            render.chainKeys.push_back(keyed ? keyOf[it->second] : -1);
+                        }
                         snapshot->keepProcessors.push_back(std::move(processor));
                     }
                 };
@@ -365,7 +427,7 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildPlaybackSnapshot(
                     }
                 }
 
-                if (hasUnprintedClips || !render.notes.empty()) {
+                if (hasUnprintedClips || !render.notes.empty() || render.busIn >= 0) {   // a folder: always
                     if (fx->playbackInput) {
                         render.chain.push_back(fx->playbackInput.get());
                         snapshot->keepProcessors.push_back(fx->playbackInput);

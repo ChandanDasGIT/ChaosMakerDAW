@@ -3,6 +3,7 @@
 #include "instruments/guitar/acoustic/common/acousticsettings.h"
 #include "common/processor/processor.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -16,7 +17,8 @@ class Sampler;
 // sustain pedal (CC 64) live. setSettings() runs on the control thread and has the zones
 // rebuilt in the background; the playing sampler takes them at a block boundary. A guitar made
 // with `loadNow` false stays silent and loads nothing until load(); `stringGroups` false lets
-// two notes from samples of one string sound together (see Library::request).
+// two notes from samples of one string sound together (see Library::request). With the
+// settings' sustain on, the pedal is held down whatever comes in; off, it follows the MIDI.
 class AcousticGuitar final : public Processor {
 public:
     static constexpr int Polyphony = 32;                   // six strings, with release tails
@@ -45,4 +47,6 @@ private:
     acousticguitar::Settings m_settings;
     const bool m_stringGroups;
     bool m_loading = false;                                // requested from the library (m_mutex)
+    std::atomic<bool> m_sustain{false};                    // the pedal held down (Settings::sustain)
+    int m_pedalIn = 0;                                     // audio thread: the pedal as it came in
 };

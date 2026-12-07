@@ -73,6 +73,7 @@ class ChordsWrap : public QObject {
 
 public:
     explicit ChordsWrap(QObject* parent = nullptr);
+    ~ChordsWrap() override;
 
     QObject* trackModel() const;
     void setTrackModel(QObject* model);
@@ -163,6 +164,7 @@ private:
 
     QPointer<TrackListModelWrap> m_trackModel;
     QPointer<EngineController> m_engine;
+    void tellPageOpen(bool open) const;                  // the engine routes the keys to an open page
     int m_trackId = -1;
     chords::Settings m_s;
     bool m_watch = false;

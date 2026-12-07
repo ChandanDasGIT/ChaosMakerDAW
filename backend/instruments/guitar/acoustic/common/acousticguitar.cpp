@@ -38,6 +38,16 @@ void AcousticGuitar::reset() noexcept
 
 void AcousticGuitar::process(ProcessContext& context) noexcept
 {
+    constexpr int Pedal = 64;
+    const bool hold = m_sustain.load(std::memory_order_relaxed);
+    if (context.midi)
+        for (auto& e : context.midi->events())
+            if ((e.status & 0xF0) == 0xB0 && e.data1 == Pedal) {
+                m_pedalIn = e.data2;
+                if (hold) e.data2 = 127;                    // the held pedal stays down
+            }
+    const int want = hold ? 127 : m_pedalIn;
+    if ((m_sampler->controller(Pedal) >= 64) != (want >= 64)) m_sampler->controlChange(Pedal, want);
     m_sampler->process(context);
 }
 
@@ -48,9 +58,11 @@ void AcousticGuitar::setSettings(const acousticguitar::Settings& input)
         std::lock_guard lock(m_mutex);
         if (settings == m_settings) return;
         m_sampler->setBendRange(float(settings.bendSemitones));
+        m_sustain.store(settings.sustain, std::memory_order_relaxed);
         auto zonesAlike = settings;
         zonesAlike.bendSemitones = m_settings.bendSemitones;
-        const bool zonesChange = !(zonesAlike == m_settings);   // the bend range needs no new zones
+        zonesAlike.sustain = m_settings.sustain;
+        const bool zonesChange = !(zonesAlike == m_settings);   // the bend range and pedal need no new zones
         m_settings = settings;
         if (!zonesChange) return;
         if (!m_loading) return;                            // load() takes them

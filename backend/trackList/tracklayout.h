@@ -29,6 +29,7 @@ public:
         bool envelopeLane = false;
         double trackHeight = 0.0;
         double envelopeHeight = 0.0;
+        bool hidden = false;              // in a collapsed folder: no height at all
         bool operator==(const Row&) const = default;
     };
     // trackHeight: a track's own part; envelopeHeight: an envelope lane under it.

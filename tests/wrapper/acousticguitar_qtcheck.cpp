@@ -81,6 +81,11 @@ TEST(qtacousticguitar, each_guitar_page_edits_only_its_own_tracks_and_follows_ot
     CHECK(tracks.acousticGuitar(steel)->bendSemitones == 7 && b.bendRange() == 7);
     a.setBendRange(30);
     CHECK(a.bendRange() == 12);
+    CHECK(!a.sustain());
+    a.setSustain(true);
+    CHECK(tracks.acousticGuitar(steel)->sustain && a.sustain() && b.sustain());
+    a.setSustain(false);
+    CHECK(!tracks.acousticGuitar(steel)->sustain);
 
     CHECK(a.resetToDefaults() && *tracks.acousticGuitar(steel) == acousticguitar::Settings{});
 

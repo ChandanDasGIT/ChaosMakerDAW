@@ -21,6 +21,9 @@ struct ProcessContext {
     int timeSigNumerator = 4;
     int timeSigDenominator = 4;
     bool playing = false;
+    // A sidechain key: another track's sound for this processor's detector, as many
+    // frames as audio; null for none. Set per processor by the engine.
+    const AudioView* key = nullptr;
 };
 
 // Every effect and instrument is one of these.
@@ -45,6 +48,9 @@ public:
     // True while the processor makes sound on its own with no note held and the transport
     // stopped (the Chords track's latched autoplay): the engine keeps running its track. Any thread.
     virtual bool keepsRunning() const noexcept { return false; }
+    // True for an instrument played by chord trigger keys (the Chords track): the typing keyboard
+    // switches to its chord layout while its keys reach this one. Any thread.
+    virtual bool takesChordTriggers() const noexcept { return false; }
 
     std::span<const std::unique_ptr<Parameter>> parameters() const { return m_parameters; }
 

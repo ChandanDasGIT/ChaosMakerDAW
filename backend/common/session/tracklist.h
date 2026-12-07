@@ -38,6 +38,7 @@ public:
         // where audio clips overlap. Audio clips only; 0 for pattern clips.
         double fadeInBeats = 0.0, fadeOutBeats = 0.0;
         int takeCount = 1, activeTake = 0;   // restMap G11
+        bool hidden = false;                 // its track is in a collapsed folder
     };
     struct ClipboardClip {
         std::string poolId;
@@ -133,6 +134,26 @@ public:
     int addVocalTrack();
     int addInstrumentTrack();
     int addInstrumentTrackOfType(const std::string& type);
+    int addFolderTrack();
+    // Folder tracks. A folder moves with its tracks; moveTrack puts a track beside the
+    // one at `row` when it moves up, and when it moves down after it (into it, first, when it
+    // is an open folder; after all its tracks when it is a closed one).
+    struct FolderTarget { int id; std::string name; };
+    // A move worked out before it is made (the models announce it first): the rows [from,
+    // from + count) go to start at `to` (counted without them), the first into folderId.
+    struct TrackMove { std::size_t from = 0, count = 0, to = 0; int folderId = 0; };
+    std::optional<TrackMove> trackMove(int id, int row) const;
+    std::optional<TrackMove> folderMove(int id, int folderId) const;
+    std::optional<TrackMove> outOfFolderMove(int id) const;
+    // changed: some row's place in the folders is not what it was (not only the order).
+    Change applyMove(const TrackMove& move);
+    // The folders a track can be moved into: not itself, its own tracks or the folder it is in.
+    std::vector<FolderTarget> folderTargets(int id) const;
+    bool moveIntoFolder(int id, int folderId);             // as the folder's last track
+    bool canMoveOutOfFolder(int id) const;
+    bool moveOutOfFolder(int id);                          // just after its folder, one level up
+    Change setFolderCollapsed(int id, bool collapsed);     // view state, not undoable
+    bool holdsClips(int id) const;                         // every track but a folder
     int count() const { return static_cast<int>(m_project.tracks().size()); }
     int indexOfTrack(int id) const;
     int trackIdAt(int row) const;
@@ -166,6 +187,17 @@ public:
     // nullopt for a bad track or type. Not undoable, like the EQs.
     std::optional<mixfx::Settings> mixEffect(int id, std::string_view type) const;
     Change setMixEffect(int id, std::string_view type, const mixfx::Settings& settings);
+    // Sidechain: what a compressor or gate on a track can listen to instead of the
+    // track itself: "Own input" (id 0) first, then every other track it can hear without a
+    // loop (not a folder it plays through, not a track that already listens to it). Empty for
+    // the other effects and unknown tracks.
+    struct KeyChoice { int id; std::string name; };
+    std::vector<KeyChoice> keyChoices(int id, std::string_view type) const;
+    // The place in keyChoices of the track it listens to now (0: its own input, also when that
+    // track is gone).
+    int keyChoice(int id, std::string_view type) const;
+    // Listens to keyTrack (0: its own input); refused when keyChoices does not offer it.
+    Change setMixEffectKey(int id, std::string_view type, int keyTrack);
     // Noise reduction (restMap G13). ownerAudio: an effects owner's recorded audio (a track's
     // audio clips, or the one clip for a clip-effects id) over [from, to) project samples,
     // mixed to mono at the project's rate with clip gain, before any effects; empty when no
@@ -410,5 +442,6 @@ private:
     int m_selectedTrackId = -1;
     int m_selectedClipId = -1;
     int m_nextAudioNumber = 1, m_nextVocalNumber = 1, m_nextInstrumentNumber = 1, m_nextClipNumber = 1;
+    int m_nextFolderNumber = 1;
     std::unordered_map<std::string, int> m_instrumentNumbers;
 };
