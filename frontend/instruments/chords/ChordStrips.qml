@@ -11,7 +11,7 @@ import QtQuick.Controls
 Item {
     id: root
     property var bridge
-    signal editRequested(int strip)
+    signal editRequested(int strip, Item anchor)   // the chord menu opens under `anchor`
 
     readonly property int count: 8
     readonly property real gap: 8
@@ -115,7 +115,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         // An empty strip has nothing to play: its name picks a chord.
-                        onPressed: if (strip.empty) root.editRequested(strip.index); else root.bridge.pressWhole(strip.index, 100)
+                        onPressed: if (strip.empty) root.editRequested(strip.index, nameChip); else root.bridge.pressWhole(strip.index, 100)
                         onReleased: if (!strip.empty) root.bridge.releaseWhole(strip.index)
                         onCanceled: if (!strip.empty) root.bridge.releaseWhole(strip.index)
                     }
@@ -143,14 +143,14 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.editRequested(strip.index)
+                            onClicked: root.editRequested(strip.index, nameChip)
                         }
                         ToolTip.visible: caretArea.containsMouse
                         ToolTip.delay: 500
                         ToolTip.text: "Change the chord"
                         Accessible.role: Accessible.Button
                         Accessible.name: "Change the chord of strip " + (strip.index + 1)
-                        function click() { root.editRequested(strip.index) }
+                        function click() { root.editRequested(strip.index, nameChip) }
                     }
                 }
 

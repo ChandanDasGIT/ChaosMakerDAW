@@ -90,7 +90,6 @@ TEST(chordspage, chord_key_and_progression_edits_say_why_or_change_nothing)
     const auto g = *page::withKey(s, 7 + 24, false);                         // any octave: G
     CHECK(g.key.tonic == 7 && g.chords[0] == "G");                           // the key chords follow
     CHECK(!page::withKey(s, 0, false) && !page::withProgression(s, -1));
-    CHECK(page::degreeChordName(s, 5, true) == "G7");
     CHECK(page::tonicNames().size() == 12);
 }
 
@@ -116,4 +115,39 @@ TEST(chordspage, convert_to_piano_says_what_is_missing)
     CHECK(page::pianoClip(nullptr, {}, true, 1, 1).error == "Pick a Chords track first.");
     CHECK(page::pianoClip(&tracks, {}, false, 1, 1).error == "Pick a Chords track first.");
     CHECK(page::pianoClip(&tracks, {}, true, 1, 1).error == "Select a Chords clip on this track first.");
+}
+
+TEST(chordspage, the_chord_menu_lists_the_key_every_chord_and_bass_notes)
+{
+    chords::Settings s;                                                    // C major: C Dm Em F G Am Bdim G7
+    const auto menu = page::chordMenu(s, 2);
+    CHECK(menu.keyTitle == "C major chords" && menu.keyChords.size() == 7 && menu.sevenths.size() == 7);
+    CHECK(menu.keyChords[4].label == "V   G" && menu.keyChords[4].chord == "G" && menu.keyChords[2].checked);
+    CHECK(menu.sevenths[4].chord == "G7" && menu.sevenths[6].chord == "Bm7b5" && !menu.seventhsChecked);
+    CHECK(menu.roots.size() == 12 && menu.roots[4].checked && menu.rootsChecked);       // Em: root E
+    CHECK(menu.roots[1].title == "C#/Db" && menu.roots[1].chords[1].chord == "C#m");   // sharps in C major
+    CHECK(menu.roots[0].chords.size() == chords::chordTypes().size());
+    CHECK(menu.roots[0].chords[0].chord == "C" && menu.roots[0].chords[0].tooltip == "Major");
+    // Every entry reads back as the chord it names.
+    for (const auto& root : menu.roots)
+        for (const auto& item : root.chords) CHECK(chords::parse(item.chord) && chords::parse(item.chord)->name == item.chord);
+    // Bass notes: its own root first (no slash), then the other eleven notes.
+    CHECK(menu.canClear && menu.basses.size() == 12);
+    CHECK(menu.basses[0].label == "Root (no slash)" && menu.basses[0].chord == "Em" && menu.basses[0].checked);
+    CHECK(menu.basses[1].chord == "Em/C" && menu.basses[11].chord == "Em/B");
+    // A slash chord ticks its bass and keeps its type ticked nowhere else.
+    s.chords[2] = "G7/B";
+    const auto slash = page::chordMenu(s, 2);
+    CHECK(slash.basses[0].chord == "G7" && !slash.basses[0].checked && slash.basses[11].checked);
+    CHECK(!slash.rootsChecked && slash.roots[7].checked);
+    // In F major the menu spells with flats.
+    s.key = {5, false};
+    CHECK(page::chordMenu(s, 0).roots[10].chords[0].chord == "Bb");
+    // An empty strip: nothing to clear, no bass to put under it.
+    s.chords[0].clear();
+    const auto empty = page::chordMenu(s, 0);
+    CHECK(!empty.canClear && empty.basses.size() == 1 && !empty.basses[0].enabled);
+    CHECK(page::chordMenu(s, 8).keyChords.empty());                       // no such strip
+    // Picking an entry is a chord edit.
+    CHECK(page::withChord(s, 0, menu.sevenths[4].chord).settings->chords[0] == "G7");
 }

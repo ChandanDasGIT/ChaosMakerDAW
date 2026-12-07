@@ -128,3 +128,15 @@ TEST(chordsymbol, the_strips_progression_is_found_or_is_your_own)
     own[3] = "F7";
     CHECK(matchProgression(own, Key{0, false}) == -1);
 }
+
+TEST(chordsymbol, every_chord_type_in_the_menu_reads_back_as_itself)
+{
+    std::set<std::string> seen;
+    for (const auto& type : chords::chordTypes()) {
+        const std::string name = "D" + std::string(type.suffix);
+        const auto chord = chords::parse(name);
+        CHECK(chord && chord->name == name && !type.name.empty());
+        CHECK(seen.insert(std::string(type.suffix)).second);              // each type once
+    }
+    CHECK(seen.size() == 22 && seen.count("") && seen.count("m7b5"));
+}

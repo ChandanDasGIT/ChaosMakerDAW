@@ -14,7 +14,7 @@ Item {
     property var trackModel
     property int trackId: -1
     property string trackName: ""
-    property int editing: -1                                   // the strip whose chord is being changed
+    property int editing: -1                                   // the strip whose chord menu is open
 
     ChordsWrap {
         id: bridge
@@ -252,7 +252,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 220
-            onEditRequested: strip => chordDialog.edit(strip)
+            onEditRequested: (strip, anchor) => chordMenu.edit(strip, anchor)
         }
 
         RowLayout {
@@ -282,87 +282,115 @@ Item {
         }
     }
 
-    // Changes one strip's chord: typed, or picked from the key's own chords.
-    Popup {
-        id: chordDialog
-        objectName: "chordEditDialog"
-        property bool seventh: false
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: 420
-        modal: true
-        padding: 14
-        background: Rectangle { color: Theme.popupBg; border.color: Theme.popupBorder; radius: Theme.panelRadius }
-        function edit(strip) {
+    // Changes one strip's chord: the key's chords, every chord by root, or a bass note under the
+    // strip's chord. The entries come from ChordsWrap.chordMenu; each names the chord it sets.
+    component ChordEntry: ThemedMenuItem {
+        required property var modelData
+        required property int index
+        text: modelData.label
+        enabled: modelData.enabled
+        checkable: true
+        checked: modelData.checked
+        ToolTip.visible: hovered && ToolTip.text.length > 0
+        ToolTip.text: modelData.tooltip
+        ToolTip.delay: 450
+        onTriggered: chordMenu.pick(modelData.chord)
+    }
+
+    ThemedMenu {
+        id: chordMenu
+        objectName: "chordMenu"
+        property var entries: ({})
+        width: 190
+        function edit(strip, anchor) {
             root.editing = strip
-            chordField.text = bridge.chords[strip]
-            open()
-            chordField.forceActiveFocus()
-            chordField.selectAll()
+            entries = bridge.chordMenu(strip)
+            popup(anchor, 0, anchor.height + 4)
         }
-        function accept() {
-            if (bridge.setChord(root.editing, chordField.text)) close()
+        function pick(chord) {
+            bridge.setChord(root.editing, chord)
+            close()
         }
-        contentItem: ColumnLayout {
-            spacing: 10
-            Text {
-                text: "Strip " + (root.editing + 1)
-                color: Theme.text; font.pixelSize: Theme.bodySize; font.bold: true
+        // A submenu's entry is ticked when the strip's chord is in it.
+        delegate: ThemedMenuItem {
+            checkable: true
+            checked: !!subMenu && subMenu.ticked === true
+        }
+
+        ThemedMenuItem {
+            objectName: "chordMenuKeyTitle"
+            text: chordMenu.entries.keyTitle ?? ""
+            enabled: false
+        }
+        Instantiator {
+            model: chordMenu.entries.keyChords ?? []
+            delegate: ChordEntry { objectName: "chordMenuKey" + index }
+            onObjectAdded: (index, object) => chordMenu.insertItem(index + 1, object)
+            onObjectRemoved: (index, object) => chordMenu.removeItem(object)
+        }
+        ThemedMenu {
+            id: seventhsMenu
+            objectName: "chordMenuSevenths"
+            readonly property bool ticked: chordMenu.entries.seventhsChecked === true
+            title: "Sevenths"
+            width: 190
+            Instantiator {
+                model: chordMenu.entries.sevenths ?? []
+                delegate: ChordEntry { objectName: "chordMenuSeventh" + index }
+                onObjectAdded: (index, object) => seventhsMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => seventhsMenu.removeItem(object)
             }
-            TextField {
-                id: chordField
-                objectName: "chordEditField"
-                Layout.fillWidth: true
-                maximumLength: 16
-                selectByMouse: true
-                color: Theme.text
-                font.pixelSize: Theme.bodySize
-                placeholderText: "A chord: C, Am7, G/B, F#m7b5, Dsus4 … (empty: no chord)"
-                placeholderTextColor: Theme.textDisabled
-                background: Rectangle { color: Theme.field; border.color: chordField.activeFocus ? Theme.accent : Theme.fieldBorder; radius: Theme.controlRadius }
-                onAccepted: chordDialog.accept()
-                Keys.onEscapePressed: chordDialog.close()
+        }
+        ThemedMenuSeparator {}
+        ThemedMenu {
+            id: allChordsMenu
+            objectName: "chordMenuAll"
+            readonly property bool ticked: chordMenu.entries.rootsChecked === true
+            title: "All chords"
+            width: 120
+            delegate: ThemedMenuItem {
+                checkable: true
+                checked: !!subMenu && subMenu.ticked === true
             }
-            RowLayout {
-                spacing: 6
-                Text { text: "From " + bridge.keyName + ":"; color: Theme.textMuted; font.pixelSize: Theme.captionSize }
-                Item { Layout.fillWidth: true }
-                ToggleChip {
-                    objectName: "chordEditSeventh"
-                    text: "7th"; textSize: Theme.smallSize; leftPadding: 10; rightPadding: 10; implicitHeight: 26
-                    hoverHighlight: true
-                    active: chordDialog.seventh
-                    tooltip: "Four-note chords (maj7, m7, 7, m7b5)"
-                    onClicked: chordDialog.seventh = !chordDialog.seventh
-                }
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: 6
-                Repeater {
-                    model: 7
-                    delegate: PanelButton {
-                        required property int index
-                        objectName: "chordEditDegree" + (index + 1)
-                        text: bridge.degreeLabels[index] + "  " + bridge.degreeChord(index + 1, chordDialog.seventh)
-                        tooltip: "Use " + bridge.degreeChord(index + 1, chordDialog.seventh)
-                        onClicked: chordField.text = bridge.degreeChord(index + 1, chordDialog.seventh)
+            Instantiator {
+                model: chordMenu.entries.roots ?? []
+                delegate: ThemedMenu {
+                    id: rootMenu
+                    required property var modelData
+                    required property int index
+                    readonly property bool ticked: modelData.checked
+                    objectName: "chordMenuRoot" + index
+                    title: modelData.title
+                    width: 130
+                    Instantiator {
+                        model: rootMenu.modelData.chords
+                        delegate: ChordEntry { objectName: "chordMenuRoot" + rootMenu.index + "_" + index }
+                        onObjectAdded: (index, object) => rootMenu.insertItem(index, object)
+                        onObjectRemoved: (index, object) => rootMenu.removeItem(object)
                     }
                 }
+                onObjectAdded: (index, object) => allChordsMenu.insertMenu(index, object)
+                onObjectRemoved: (index, object) => allChordsMenu.removeMenu(object)
             }
-            Text {
-                visible: bridge.lastError.length > 0 && chordDialog.visible
-                text: bridge.lastError
-                color: Theme.meterWarning; font.pixelSize: Theme.captionSize
-                wrapMode: Text.WordWrap; Layout.fillWidth: true
+        }
+        ThemedMenu {
+            id: bassMenu
+            objectName: "chordMenuBass"
+            title: "Bass note"
+            width: 170
+            Instantiator {
+                model: chordMenu.entries.basses ?? []
+                delegate: ChordEntry { objectName: "chordMenuBass" + index }
+                onObjectAdded: (index, object) => bassMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => bassMenu.removeItem(object)
             }
-            RowLayout {
-                Layout.fillWidth: true
-                PanelButton { text: "Clear"; tooltip: "Leave this strip empty"; onClicked: chordField.text = "" }
-                Item { Layout.fillWidth: true }
-                PanelButton { text: "Cancel"; onClicked: chordDialog.close() }
-                PanelButton { objectName: "chordEditOk"; text: "OK"; onClicked: chordDialog.accept() }
-            }
+        }
+        ThemedMenuSeparator {}
+        ThemedMenuItem {
+            objectName: "chordMenuClear"
+            text: "Clear strip"
+            enabled: chordMenu.entries.canClear === true
+            onTriggered: chordMenu.pick("")
         }
     }
 }

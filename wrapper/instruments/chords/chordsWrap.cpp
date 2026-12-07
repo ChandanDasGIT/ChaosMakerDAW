@@ -157,12 +157,6 @@ QStringList ChordsWrap::tonicNames() const
     return out;
 }
 
-QStringList ChordsWrap::degreeLabels() const
-{
-    QStringList out;
-    for (const auto& label : chords::degreeLabels(m_s.key)) out << QString::fromStdString(label);
-    return out;
-}
 
 QVariantList ChordsWrap::autoplayModes() const
 {
@@ -190,6 +184,31 @@ QVariantList ChordsWrap::zoneRanges() const
     QVariantList out;
     for (const auto& zones : page::zoneLabels(m_s)) out.append(textList(zones));
     return out;
+}
+
+namespace {
+QVariantList menuItems(const std::vector<page::ChordMenuItem>& items)
+{
+    QVariantList out;
+    for (const auto& i : items)
+        out.append(QVariantMap{{QStringLiteral("label"), text(i.label)}, {QStringLiteral("chord"), text(i.chord)},
+                               {QStringLiteral("tooltip"), text(i.tooltip)}, {QStringLiteral("checked"), i.checked},
+                               {QStringLiteral("enabled"), i.enabled}});
+    return out;
+}
+} // namespace
+
+QVariantMap ChordsWrap::chordMenu(int strip) const
+{
+    const auto menu = page::chordMenu(m_s, strip);
+    QVariantList roots;
+    for (const auto& r : menu.roots)
+        roots.append(QVariantMap{{QStringLiteral("title"), text(r.title)}, {QStringLiteral("checked"), r.checked},
+                                 {QStringLiteral("chords"), menuItems(r.chords)}});
+    return {{QStringLiteral("keyTitle"), text(menu.keyTitle)}, {QStringLiteral("keyChords"), menuItems(menu.keyChords)},
+            {QStringLiteral("sevenths"), menuItems(menu.sevenths)}, {QStringLiteral("roots"), roots},
+            {QStringLiteral("basses"), menuItems(menu.basses)}, {QStringLiteral("canClear"), menu.canClear},
+            {QStringLiteral("seventhsChecked"), menu.seventhsChecked}, {QStringLiteral("rootsChecked"), menu.rootsChecked}};
 }
 
 QVariantList ChordsWrap::zoneShapes() const
@@ -233,13 +252,6 @@ bool ChordsWrap::setChord(int strip, const QString& name)
     if (!edit.settings) return false;
     clearError();
     return commit(edit.settings);
-}
-
-QString ChordsWrap::degreeChord(int degree, bool seventh) const { return text(page::degreeChordName(m_s, degree, seventh)); }
-
-bool ChordsWrap::setDegree(int strip, int degree, bool seventh)
-{
-    return setChord(strip, degreeChord(degree, seventh));
 }
 
 void ChordsWrap::setKey(int tonic, bool minor) { commit(page::withKey(m_s, tonic, minor)); }

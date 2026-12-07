@@ -90,7 +90,19 @@ const Quality* qualityNamed(std::string_view canonical)
 constexpr std::array<int, 7> MajorScale{0, 2, 4, 5, 7, 9, 11};
 constexpr std::array<int, 7> MinorScale{0, 2, 3, 5, 7, 8, 10};
 
+constexpr std::array<ChordType, 22> Types{{
+    {"", "Major"}, {"m", "Minor"}, {"7", "Dominant seventh"}, {"maj7", "Major seventh"},
+    {"m7", "Minor seventh"}, {"6", "Sixth"}, {"m6", "Minor sixth"}, {"9", "Ninth"},
+    {"maj9", "Major ninth"}, {"m9", "Minor ninth"}, {"add9", "Added ninth"}, {"madd9", "Minor added ninth"},
+    {"sus2", "Suspended second"}, {"sus4", "Suspended fourth"}, {"7sus4", "Seventh, suspended fourth"},
+    {"5", "Power chord (root and fifth)"}, {"dim", "Diminished"}, {"dim7", "Diminished seventh"},
+    {"m7b5", "Half-diminished"}, {"aug", "Augmented"}, {"aug7", "Augmented seventh"},
+    {"mMaj7", "Minor, major seventh"},
+}};
+
 } // namespace
+
+std::span<const ChordType> chordTypes() { return Types; }
 
 std::optional<Chord> parse(std::string_view text)
 {

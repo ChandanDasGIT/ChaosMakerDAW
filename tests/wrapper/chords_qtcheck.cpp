@@ -110,7 +110,17 @@ TEST(qtchords, the_page_edits_the_track_and_its_player_follows)
     const auto u = [](const char* text) { return QString::fromUtf8(text); };
     CHECK((page.zoneRanges()[0].toStringList() == QStringList{u("C3\u2013C5"), u("C4\u2013C6"), u("C5\u2013C7")}));
     CHECK((page.zoneRanges()[4].toStringList() == QStringList{u("G3\u2013G5"), u("G4\u2013G6"), u("G5\u2013G7")}));
-    CHECK(page.degreeLabels().size() == 7 && page.degreeLabels()[4] == "V");
+    {
+        // The chord menu: what the strip's caret opens.
+        const auto menu = page.chordMenu(4);
+        CHECK(menu.value("keyTitle").toString() == "C major chords" && menu.value("canClear").toBool());
+        const auto key = menu.value("keyChords").toList();
+        CHECK(key.size() == 7 && key[4].toMap().value("chord").toString() == "G" && key[4].toMap().value("checked").toBool());
+        const auto roots = menu.value("roots").toList();
+        CHECK(roots.size() == 12 && roots[1].toMap().value("chords").toList()[1].toMap().value("chord").toString() == "C#m");
+        CHECK(menu.value("basses").toList()[0].toMap().value("enabled").toBool() && menu.value("rootsChecked").toBool());
+        CHECK(page.chordMenu(-1).value("keyChords").toList().isEmpty());
+    }
 
     int changes = 0;
     QObject::connect(&tracks, &TrackListModelWrap::chordsChanged, &tracks, [&changes] { ++changes; });
@@ -119,11 +129,12 @@ TEST(qtchords, the_page_edits_the_track_and_its_player_follows)
     CHECK(page.setChord(1, "") && page.chords()[1].isEmpty());
     CHECK(page.zoneRanges()[1].toStringList().isEmpty());              // an empty strip: no ranges
     CHECK(page.zoneRanges()[0].toStringList().first() == QString::fromUtf8("A3\u2013A5"));   // Am7 now
-    CHECK(page.degreeChord(5, true) == "G7" && page.setDegree(2, 5, true) && page.chords()[2] == "G7");
+    const auto seventh = page.chordMenu(2).value("sevenths").toList()[4].toMap().value("chord").toString();
+    CHECK(seventh == "G7" && page.setChord(2, seventh) && page.chords()[2] == "G7");
     // Chords of your own: no progression; a new key or mode fills the key chords.
     CHECK(page.currentProgression() == -1);
     page.setKey(0, true);
-    CHECK(page.keyName() == "C minor" && page.degreeLabels()[0] == "i" && page.currentProgression() == 0);
+    CHECK(page.keyName() == "C minor" && page.chordMenu(0).value("keyChords").toList()[0].toMap().value("label").toString().startsWith("i ") && page.currentProgression() == 0);
     CHECK((page.chords() == QStringList{"Cm", "Ddim", "Eb", "Fm", "Gm", "Ab", "Bb", "G7"}));
     page.setKey(0, false);
     CHECK((page.chords() == QStringList{"C", "Dm", "Em", "F", "G", "Am", "Bdim", "G7"}));

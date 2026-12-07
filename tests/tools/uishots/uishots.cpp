@@ -331,6 +331,23 @@ int main(int argc, char* argv[])
                 if (!chords && QByteArray(o->metaObject()->className()).startsWith("ChordsWrap")) chords = o;
         if (chords && chords->setProperty("instrument", 1)) shots.takeOthers("27-fx-chords-guitar");
         else std::fprintf(stderr, "uishots: no Chords page to switch to a guitar\n");
+        // The chord menu from a strip's caret, then its "All chords" list with one root open.
+        if (click("chordStripCaret2")) {
+            shots.takeOthers("28-fx-chords-menu");
+            QObject* all = nullptr;
+            QObject* root = nullptr;
+            for (auto* w : openWindows())
+                for (auto* o : w->findChildren<QObject*>()) {
+                    if (!all && o->objectName() == "chordMenuAll") all = o;
+                    if (!root && o->objectName() == "chordMenuRoot9") root = o;
+                }
+            if (all && root) {
+                QMetaObject::invokeMethod(all, "open");
+                QTest::qWait(200);
+                QMetaObject::invokeMethod(root, "open");
+                shots.takeOthers("29-fx-chords-menu-all");
+            } else std::fprintf(stderr, "uishots: no \"All chords\" submenu\n");
+        }
     }
     shots.closeOthers();
 

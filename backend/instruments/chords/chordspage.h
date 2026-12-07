@@ -74,11 +74,36 @@ struct ProgressionItem {
 };
 std::vector<ProgressionItem> progressionList(const Settings& s);
 int currentProgression(const Settings& s);
-std::string degreeChordName(const Settings& s, int degree, bool seventh);
 // What a key plays, for the piano roll's rows: "Zone low", "3 · F", "Bass 3 · F", "3 high · F".
 std::string keyLabel(const Settings& s, int key);
 
-// A typed chord for a strip ("" empties it): the new settings, or why not.
+// The menu that changes a strip's chord. Every entry names the chord it puts on the strip
+// (for withChord); the strip's own chord is ticked.
+struct ChordMenuItem {
+    std::string label;                    // "ii   Dm", "Cm7", "Bass E"
+    std::string chord;                    // what it puts on the strip: "Dm", "C/E"
+    std::string tooltip;
+    bool checked = false;
+    bool enabled = true;
+};
+struct ChordMenuRoot {
+    std::string title;                    // "C", "C#/Db" ...
+    bool checked = false;                 // the strip's chord has this root
+    std::vector<ChordMenuItem> chords;    // every chord type on it, spelled for the key
+};
+struct ChordMenu {
+    std::string keyTitle;                 // "C major chords"
+    std::vector<ChordMenuItem> keyChords; // the key's seven triads
+    std::vector<ChordMenuItem> sevenths;  // and its seven four-note chords
+    std::vector<ChordMenuRoot> roots;     // all chords, by root
+    std::vector<ChordMenuItem> basses;    // the strip's chord over each bass note (an empty strip: a disabled hint)
+    bool canClear = false;                // the strip holds a chord
+    bool seventhsChecked = false;         // the strip's chord is among the sevenths
+    bool rootsChecked = false;            // ... among all chords (no slash bass)
+};
+ChordMenu chordMenu(const Settings& s, int strip);
+
+// A chord for a strip by name ("" empties it): the new settings, or why not.
 struct ChordEdit {
     std::optional<Settings> settings;
     std::string error;

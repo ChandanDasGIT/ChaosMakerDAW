@@ -33,6 +33,14 @@ struct Chord {
 // the root's sharp or flat. Nothing for anything else.
 std::optional<Chord> parse(std::string_view text);
 
+// The chord types parse() reads, in the order a chord menu lists them: the suffix as a chord
+// name writes it ("" major, "m7", "sus4" ...) and a plain name ("Minor seventh").
+struct ChordType {
+    std::string_view suffix;
+    std::string_view name;
+};
+std::span<const ChordType> chordTypes();
+
 // "C", "C#", "Db" ... for a pitch class, with sharps or flats.
 std::string noteName(int pitchClass, bool flats);
 // A key's tonic as the key list shows it, the same whatever key is chosen: "C", "C#/Db", "D",

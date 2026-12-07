@@ -38,7 +38,6 @@ class ChordsWrap : public QObject {
     Q_PROPERTY(bool keyMinor READ keyMinor NOTIFY settingsChanged)
     Q_PROPERTY(QString keyName READ keyName NOTIFY settingsChanged)
     Q_PROPERTY(QStringList tonicNames READ tonicNames CONSTANT)   // 12: "C", "C#/Db", "D", "D#/Eb" ...
-    Q_PROPERTY(QStringList degreeLabels READ degreeLabels NOTIFY settingsChanged)
     Q_PROPERTY(int variation READ variation NOTIFY settingsChanged)    // of the autoplay's style
     // The instrument the strips play: 0 piano, 1 steel guitar, 2 nylon guitar (instrumentNames).
     // The autoplay, its variation and the two lists below are the instrument's: the piano's
@@ -106,7 +105,6 @@ public:
     bool keyMinor() const { return m_s.key.minor; }
     QString keyName() const;
     QStringList tonicNames() const;
-    QStringList degreeLabels() const;
     QVariantList autoplayModes() const;
     QVariantList autoplayStyles() const;
     QVariantList zoneRanges() const;
@@ -121,9 +119,10 @@ public:
 
     // A chord typed for strip 0..7 ("" empties it). False (lastError says why) if it does not read.
     Q_INVOKABLE bool setChord(int strip, const QString& name);
-    // The key's chord on degree 1..7 (seventh: the four-note one), and putting it on a strip.
-    Q_INVOKABLE QString degreeChord(int degree, bool seventh) const;
-    Q_INVOKABLE bool setDegree(int strip, int degree, bool seventh);
+    // The menu that changes a strip's chord: {keyTitle, keyChords, sevenths, roots: [{title,
+    // checked, chords}], basses, canClear, seventhsChecked, rootsChecked}; each entry {label, chord, tooltip, checked, enabled}, `chord`
+    // being what setChord takes.
+    Q_INVOKABLE QVariantMap chordMenu(int strip) const;
     // A new key or mode refills the strips: the same progression in the new key (chords of your
     // own become the key chords).
     Q_INVOKABLE void setKey(int tonic, bool minor);

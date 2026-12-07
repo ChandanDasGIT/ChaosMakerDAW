@@ -2248,33 +2248,53 @@ private slots:
         for(const auto& entry:bridge->property("autoplayModes").toList())
             QVERIFY(!entry.toMap().value("title").toString().contains(QRegularExpression("[0-9]")));
 
-        // A strip's chord: click its name, pick the key's V7, OK.
+        // A strip's chord: its caret opens a menu of chords, no typing.
         QVERIFY(visualItem(window->contentItem(),"chordStripName2"));
-        auto* dialog=visualObject(window->contentItem(),"chordEditDialog"); if(!dialog) dialog=fxWindow()->findChild<QObject*>("chordEditDialog");
-        QVERIFY(dialog);
-        QMetaObject::invokeMethod(visualItem(window->contentItem(),"chordStripCaret2"),"click");   // the caret opens it
-        QTRY_VERIFY(dialog->property("visible").toBool());
-        auto* content=dialog->property("contentItem").value<QQuickItem*>(); QVERIFY(content);
-        const auto inDialog=[&](const char* n) { return visualItem(content,n); };
-        auto* field=inDialog("chordEditField"); QVERIFY(field);
-        QCOMPARE(field->property("text").toString(),QString("Em"));
-        QMetaObject::invokeMethod(inDialog("chordEditDegree5"),"click");
-        QCOMPARE(field->property("text").toString(),QString("G"));
-        QMetaObject::invokeMethod(inDialog("chordEditSeventh"),"click");
-        QMetaObject::invokeMethod(inDialog("chordEditDegree5"),"click");
-        QCOMPARE(field->property("text").toString(),QString("G7"));
-        QMetaObject::invokeMethod(inDialog("chordEditOk"),"click");
-        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QObject* menu=visualObject(window->contentItem(),"chordMenu"); if(!menu) menu=fxWindow()->findChild<QObject*>("chordMenu");
+        QVERIFY(menu);
+        const auto entry=[&](const char* n) { return menu->findChild<QObject*>(n); };
+        const auto openMenu=[&](int strip) {
+            QMetaObject::invokeMethod(visualItem(window->contentItem(),"chordStripCaret"+QString::number(strip)),"click");
+            QTRY_VERIFY(menu->property("visible").toBool());
+        };
+        const auto pick=[&](const char* n) {
+            QObject* e=entry(n); QVERIFY2(e,n);
+            QVERIFY(e->property("enabled").toBool());
+            QMetaObject::invokeMethod(e,"triggered");
+            QTRY_VERIFY(!menu->property("visible").toBool());
+        };
+        QVERIFY(!visualItem(window->contentItem(),"chordEditField"));
+        openMenu(2);
+        QCOMPARE(entry("chordMenuKeyTitle")->property("text").toString(),QString("C major chords"));
+        QVERIFY(entry("chordMenuKey2")->property("checked").toBool());                // Em, the strip's chord
+        QCOMPARE(entry("chordMenuKey4")->property("text").toString(),QString("V   G"));
+        pick("chordMenuKey4");
+        QCOMPARE(tracks.chords(id)->chords[2],std::string("G"));
+        openMenu(2);
+        pick("chordMenuSeventh4");                                                     // V7
         QCOMPARE(tracks.chords(id)->chords[2],std::string("G7"));
-        QTRY_VERIFY(visualItem(window->contentItem(),"chordStripName2"));
-        // A chord that does not read keeps the dialog open with a message.
-        QMetaObject::invokeMethod(dialog,"edit",Q_ARG(QVariant,QVariant(0)));
-        QTRY_VERIFY(dialog->property("visible").toBool());
-        field->setProperty("text","Hm7");
-        QMetaObject::invokeMethod(inDialog("chordEditOk"),"click");
-        QVERIFY(dialog->property("visible").toBool());
-        QVERIFY(bridge->property("lastError").toString().contains("Hm7"));
-        QMetaObject::invokeMethod(dialog,"close");
+        openMenu(2);
+        QCOMPARE(entry("chordMenuBass0")->property("text").toString(),QString("Root (no slash)"));
+        pick("chordMenuBass11");                                                       // over B (G itself is left out)
+        QCOMPARE(tracks.chords(id)->chords[2],std::string("G7/B"));
+        openMenu(2);
+        pick("chordMenuBass0");
+        QCOMPARE(tracks.chords(id)->chords[2],std::string("G7"));
+        // All chords, by root: D# (sharps in C major), then its chord types.
+        openMenu(7);
+        QCOMPARE(entry("chordMenuRoot3_1")->property("text").toString(),QString("D#m"));
+        pick("chordMenuRoot3_1");
+        QCOMPARE(tracks.chords(id)->chords[7],std::string("D#m"));
+        openMenu(7);
+        pick("chordMenuClear");
+        QCOMPARE(tracks.chords(id)->chords[7],std::string());
+        // An empty strip: nothing to clear and no bass to set.
+        QMetaObject::invokeMethod(visualItem(window->contentItem(),"chordStripCaret7"),"click");
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QVERIFY(!entry("chordMenuClear")->property("enabled").toBool());
+        QVERIFY(!entry("chordMenuBass0")->property("enabled").toBool());
+        QMetaObject::invokeMethod(menu,"close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
 
         // Minor refills the strips with the key chords at once; there is no Fill button.
         QVERIFY(!visualItem(window->contentItem(),"chordsFill"));

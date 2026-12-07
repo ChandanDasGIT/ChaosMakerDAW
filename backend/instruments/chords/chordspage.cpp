@@ -238,10 +238,50 @@ std::vector<ProgressionItem> progressionList(const Settings& s)
 
 int currentProgression(const Settings& s) { return matchProgression(s.chords, s.key); }
 
-std::string degreeChordName(const Settings& s, int degree, bool seventh)
+ChordMenu chordMenu(const Settings& s, int strip)
 {
-    const auto chord = degreeChord(s.key, degree, seventh);
-    return chord ? chord->name : std::string{};
+    ChordMenu menu;
+    if (!validStrip(strip)) return menu;
+    const std::string& current = s.chords[std::size_t(strip)];
+    const auto chord = current.empty() ? std::nullopt : parse(current);
+    const bool flats = usesFlats(s.key);
+    const auto labels = degreeLabels(s.key);
+    menu.keyTitle = keyName(s.key) + " chords";
+    for (int degree = 1; degree <= 7; ++degree)
+        for (const bool seventh : {false, true}) {
+            const auto c = degreeChord(s.key, degree, seventh);
+            if (!c) continue;
+            ChordMenuItem item{labels[std::size_t(degree - 1)] + "   " + c->name, c->name,
+                               "Degree " + labels[std::size_t(degree - 1)] + " of " + keyName(s.key), c->name == current};
+            (seventh ? menu.sevenths : menu.keyChords).push_back(std::move(item));
+        }
+    for (int pc = 0; pc < 12; ++pc) {
+        ChordMenuRoot root{tonicLabel(pc), chord && chord->root == pc, {}};
+        for (const auto& type : chordTypes()) {
+            const auto c = parse(noteName(pc, flats) + std::string(type.suffix));
+            if (!c) continue;
+            root.chords.push_back({c->name, c->name, std::string(type.name), chord && c->root == chord->root
+                                                                                   && c->intervals == chord->intervals && chord->bass < 0});
+        }
+        menu.roots.push_back(std::move(root));
+    }
+    for (const auto& item : menu.sevenths) menu.seventhsChecked = menu.seventhsChecked || item.checked;
+    for (const auto& root : menu.roots)
+        for (const auto& item : root.chords) menu.rootsChecked = menu.rootsChecked || item.checked;
+    if (chord) {
+        menu.canClear = true;
+        const std::string plain = current.substr(0, current.find('/'));
+        menu.basses.push_back({"Root (no slash)", plain, "Play " + plain + " over its own root", chord->bass < 0});
+        for (int pc = 0; pc < 12; ++pc) {
+            if (pc == chord->root) continue;
+            const auto c = parse(plain + "/" + noteName(pc, flats));
+            if (!c) continue;
+            menu.basses.push_back({"Bass " + noteName(pc, flats), c->name, "Play " + c->name, chord->bass == pc});
+        }
+    } else {
+        menu.basses.push_back({"Pick a chord first", "", "", false, false});
+    }
+    return menu;
 }
 
 ChordEdit withChord(const Settings& s, int strip, std::string_view text)
