@@ -62,6 +62,10 @@ public:
     // Transport state
     State state() const noexcept { return m_state; }
     void setState(State s) noexcept;
+    // The engine's playing / recording flags; false when nothing changed. Recording ending
+    // leaves it playing if it still plays.
+    bool setPlaying(bool playing) noexcept;
+    bool setRecording(bool recording) noexcept;
 
     bool isPlaying() const noexcept { return m_state == State::Playing || m_state == State::Recording; }
     bool isRecording() const noexcept { return m_state == State::Recording; }
@@ -73,7 +77,7 @@ public:
 
     // Repeat loop range
     RepeatRange repeatRange() const noexcept { return m_repeatRange; }
-    bool setRepeatRange(double startBeat, double endBeat, double sampleRate, double bpm);
+    bool setRepeatRange(double startBeat, double endBeat, double sampleRate = 48000.0, double bpm = 120.0);
     bool hasExplicitRepeatRange() const noexcept { return m_repeatRange.endBeat > m_repeatRange.startBeat; }
 
     LoopSamples calculateLoopSamples(double contentEndBeats, int numerator, int denominator,

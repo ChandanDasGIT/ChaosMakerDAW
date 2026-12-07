@@ -73,4 +73,20 @@ Settings sanitize(std::string_view type, const Settings& settings);
 // A control's value from settings (its default when missing; 0 for an unknown control).
 float value(const Spec& spec, const Settings& settings, std::string_view id);
 
+// What a page shows and how it edits: the kind's name ("slider", "choice", "switch"), a value
+// as text with its unit ("2.40 kHz", "−3.0 dB", "On"), the step a slider moves by, a setting
+// changed (nothing for an unknown control, a value that is not a number, or no change), and
+// whether a gain-reduction reading moved enough to show.
+std::string_view kindName(ControlKind kind);
+struct Card {
+    std::string_view title;
+    std::vector<const Control*> controls;
+};
+std::vector<Card> cards(const Spec& spec);       // the controls, by the card each sits on, in order
+std::string valueText(const Control& control, double value);
+double step(const Control& control);
+bool withValue(const Spec& spec, Settings& settings, std::string_view id, double value);
+bool withBypass(Settings& settings, bool bypassed);
+bool reductionMoved(double shownDb, double nowDb);
+
 } // namespace mixfx

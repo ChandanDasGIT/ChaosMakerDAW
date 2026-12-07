@@ -67,3 +67,8 @@ bool roomFromName(std::string_view name, Room& room) noexcept
 }
 
 } // namespace drumkit
+
+std::vector<drumkit::RoomChoice> drumkit::roomChoices()
+{
+    return {{"close", "Close mics"}, {"front", "Close + front room"}, {"full", "Full room"}};
+}

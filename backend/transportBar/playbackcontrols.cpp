@@ -12,6 +12,18 @@ void PlaybackControls::setState(State s) noexcept {
     m_state = s;
 }
 
+bool PlaybackControls::setPlaying(bool playing) noexcept {
+    if (isPlaying() == playing) return false;
+    m_state = playing ? State::Playing : State::Stopped;
+    return true;
+}
+
+bool PlaybackControls::setRecording(bool recording) noexcept {
+    if (isRecording() == recording) return false;
+    m_state = recording ? State::Recording : (isPlaying() ? State::Playing : State::Stopped);
+    return true;
+}
+
 bool PlaybackControls::setRepeatRange(double startBeat, double endBeat, double sampleRate, double bpm) {
     if (!std::isfinite(startBeat) || !std::isfinite(endBeat) || startBeat < 0.0)
         return false;

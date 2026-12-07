@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 // Everything the user sets on one sampled acoustic guitar (the steel-string and the nylon-string
 // guitar have the same controls). Plain data: the track keeps one copy and the engine's
@@ -24,6 +25,7 @@ Settings sanitize(const Settings& settings) noexcept;
 bool operator==(const Settings&, const Settings&) noexcept;
 
 double releaseSeconds(double release) noexcept;
+std::string releaseText(double release);   // "0.80 s", "1.5 s"
 // Level at velocity 1 against velocity 127, in dB (0 or less).
 double dynamicsRangeDb(double dynamics) noexcept;
 // The low-pass cutoff for a brightness, in Hz; 0 for none (brightness 1: as recorded).

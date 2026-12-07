@@ -4,6 +4,7 @@
 #include "common/audiofile/wavreader.h"
 #include "common/audiofile/wavwriter.h"
 
+#include <cctype>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -113,3 +114,22 @@ std::shared_ptr<AudioData> saveAsTake(const AudioData& audio, const std::string&
 }
 
 } // namespace audioimport
+
+bool audioimport::isImportable(std::string_view path)
+{
+    std::string suffix(std::filesystem::path(std::string(path)).extension().string());
+    for (auto& c : suffix) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return suffix == ".wav" || suffix == ".wave" || suffix == ".flac" || suffix == ".mp3";
+}
+
+std::string audioimport::importing(std::size_t files) { return "Importing " + std::to_string(files) + " file(s)\u2026"; }
+std::string audioimport::reading(std::string_view fileName) { return "Reading " + std::string(fileName) + "\u2026"; }
+
+std::string audioimport::finished(bool cancelled, int clips, int problems)
+{
+    std::string status = cancelled ? "Import cancelled."
+        : clips > 0 ? "Imported " + std::to_string(clips) + " file(s)."
+                    : "Nothing was imported.";
+    if (problems > 0) status += " " + std::to_string(problems) + " could not be read.";
+    return status;
+}

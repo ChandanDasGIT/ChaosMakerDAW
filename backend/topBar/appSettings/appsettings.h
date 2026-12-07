@@ -97,6 +97,7 @@ public:
     // Defaults and validation
     void resetToDefaults() noexcept;
     static bool validateAutoSaveInterval(int seconds) noexcept;
+    static const char* boolText(bool on) noexcept { return on ? "true" : "false"; }   // as stored
 
     // Key-value adaptation for platform storage (e.g. QSettings migration)
     void importValue(std::string_view key, std::string_view value);

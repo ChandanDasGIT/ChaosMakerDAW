@@ -78,6 +78,27 @@ public:
     // time selection, on everything inside it on every track (clips and envelope points).
     bool hasTimeRange() const { return m_range.end > m_range.start; }
     bool rangeMode() const { return m_selectedIds.empty() && hasTimeRange(); }
+    // What a clipboard edit works on now; where a paste goes (the selected track, else the
+    // first; never before the song); then the clips it made selected, each on its own track
+    // (added: all on `trackId`); and the selection cleared when the selected clips went.
+    TrackList::Selection clipboardSelection() const;
+    // A MIDI clip's notes as its block shows them: those inside the visible part (shifted by
+    // the trim), each on a row counted from the top, with at least an octave of rows so a
+    // single note does not fill the block.
+    struct PreviewNote {
+        double start = 0.0, length = 0.0;
+        int row = 0;
+    };
+    struct NotePreview {
+        int rows = 0;
+        std::vector<PreviewNote> notes;
+    };
+    static NotePreview notePreview(const std::vector<MidiNote>& notes, double trimShift, double visibleLength);
+    int pasteTrack(int requested) const;
+    static double pasteBeat(double beat) { return beat < 0.0 ? 0.0 : beat; }
+    void selectPasted(const std::vector<int>& clips, int trackId);
+    void selectAdded(const std::vector<int>& clips, int trackId);
+    void afterRemoval(const TrackList::Selection& selection, bool removed);
     // Ripple editing (the user's toggle, off by default): deletes close their gap, pastes and
     // duplicates make room.
     void setRipple(bool on) { m_ripple = on; }

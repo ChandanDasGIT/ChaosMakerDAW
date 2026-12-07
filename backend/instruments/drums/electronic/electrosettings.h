@@ -4,6 +4,7 @@
 #include <array>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Everything the user sets on one electronic drum kit. Plain data: the track keeps one copy and
 // the engine's ElectroDrums receives it through ElectroDrums::setSettings().
@@ -35,6 +36,10 @@ bool operator==(const Settings&, const Settings&) noexcept;
 bool styleFromId(std::string_view id, Style& style) noexcept;
 // The name a style is shown with: "STUDIO" for "studio", the id itself otherwise.
 std::string styleTitle(std::string_view id);
+struct StyleChoice {
+    std::string_view id, title;
+};
+std::vector<StyleChoice> styleChoices();     // the page's style menu: Deep, Bright, Studio
 // A kit volume set from the picture's knob: kept to MinLevelDb..MaxLevelDb, in 0.5 dB steps.
 double steppedVolume(double db);
 bool drumFromId(std::string_view id, Drum& drum) noexcept;

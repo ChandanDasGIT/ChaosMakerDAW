@@ -1,6 +1,41 @@
 #include "synthvaluetext.h"
 
 #include "common/core/valueformat.h"
+#include "instruments/common/tempodivision.h"
+
+#include <charconv>
+#include <map>
+
+std::string synth::choiceTitle(std::string_view key, std::string_view id)
+{
+    if (key == "lfo.division") {
+        int i = -1;
+        std::from_chars(id.data(), id.data() + id.size(), i);
+        if (i >= 0 && std::size_t(i) < std::size(tempo::divisionNames)) return tempo::divisionNames[std::size_t(i)];
+        return std::string(id);
+    }
+    static const std::map<std::string_view, std::string_view> titles{
+        {"saw", "Saw"}, {"pulse", "Pulse"}, {"triangle", "Triangle"}, {"sine", "Sine"},
+        {"square", "Square"}, {"random", "Random"},
+        {"lowpass12", "Low-pass 12 dB"}, {"lowpass24", "Low-pass 24 dB"},
+        {"highpass", "High-pass"}, {"bandpass", "Band-pass"},
+        {"pitch", "Pitch"}, {"filter", "Filter"}, {"volume", "Volume"}, {"pulsewidth", "Pulse width"},
+        {"poly", "Poly"}, {"mono", "Mono"}, {"legato", "Legato"},
+    };
+    const auto it = titles.find(id);
+    return std::string(it == titles.end() ? id : it->second);
+}
+
+std::string_view synth::kindName(ControlKind kind)
+{
+    switch (kind) {
+    case ControlKind::Number: return "number";
+    case ControlKind::Integer: return "integer";
+    case ControlKind::Toggle: return "toggle";
+    case ControlKind::Choice: return "choice";
+    }
+    return {};
+}
 
 std::string synth::valueText(std::string_view kind, double value)
 {

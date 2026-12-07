@@ -8,6 +8,7 @@
 namespace steelguitar {
 
 constexpr const char* TypeId = "steelguitar";              // the instrument and its FX page
+constexpr const char* TrackType = "Acoustic Guitar";                  // the track type that plays it
 
 const acousticguitar::Layout& layout() noexcept;
 std::shared_ptr<acousticguitar::Library> library();

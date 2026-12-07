@@ -449,16 +449,23 @@ TEST(qtchords, the_instrument_brings_its_page_its_autoplay_and_its_own_guitar_se
     CHECK(steel.valid() && !nylon.valid());
     const auto* player = playerOf(controller, id);
     CHECK(player && player->instrument() == chords::InstrumentSteel);
-    // The guitars' autoplay: Off and six styles of four, its own choice (Strum · Down-up).
-    CHECK(page.autoplayModes().size() == 25 && page.autoplayStyles().size() == 6);
+    // The guitars' autoplay: Off and seven styles of four, its own choice (Strum · Down-up).
+    CHECK(page.autoplayModes().size() == 29 && page.autoplayStyles().size() == 7);
+    CHECK(page.autoplayStyles()[6].toMap().value("title").toString() == "Rhythm");
     CHECK(page.autoplay() == 1 && page.autoplayChoice() == 1);
     CHECK(page.autoplayStyles()[3].toMap().value("title").toString() == "Travis");
     page.setAutoplayChoice(14);                                            // Travis · Pinch
     CHECK(page.autoplay() == 4 && page.variation() == 1 && player->guitarAutoplay() == 4 && player->guitarVariation() == 1);
     CHECK(player->autoplay() == 3);                                        // the piano's Comping is untouched
-    // Each strip shows its shapes: C in the low, middle and high zones.
-    const auto shapes = page.zoneRanges()[0].toStringList();
-    CHECK(shapes.size() == 3 && shapes[1] == "x32010" && shapes[0].endsWith('x'));
+    // Each strip shows its shapes as diagrams, not ranges: C in the low, middle and high zones.
+    CHECK((page.zoneRanges()[0].toStringList() == QStringList{"", "", ""}));
+    const auto shapes = page.zoneShapes()[0].toList();
+    CHECK(shapes.size() == 3 && shapes[1].toMap().value("tab").toString() == "x32010");
+    CHECK(shapes[0].toMap().value("tab").toString().endsWith('x'));
+    const auto middle = shapes[1].toMap();
+    CHECK(middle.value("nut").toBool() && middle.value("fretLabel").toString().isEmpty() && middle.value("rows").toInt() == 4);
+    CHECK((middle.value("marks").toList() == QVariantList{-1, 3, 2, 0, 1, 0}));
+    CHECK(shapes[2].toMap().value("fretLabel").toString().endsWith("fr"));
 
     steel.setVolume(-6.0);
     CHECK(tracks.acousticGuitar(id)->volumeDb == -6.0);

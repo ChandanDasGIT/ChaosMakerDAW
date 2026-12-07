@@ -1,4 +1,5 @@
 #include "tracklist.h"
+#include "common/persistence/effectchainjson.h"
 #include "common/trackEffectsPanel/plugins/denoise.h"
 #include "common/dsp/panlaw.h"
 #include "common/mixerpanel.h"
@@ -1648,6 +1649,135 @@ TrackList::Change TrackList::deleteActiveTake(const std::vector<int>& ids)
     const StepName step(m_project, "Delete take");
     const auto ratioOf = [this](const std::string& pool, bool reversed) { return takeRatio(pool, reversed); };
     return editTakes(ids, [&](AudioClip& clip) { return cliptakes::remove(clip, cliptakes::active(clip), ratioOf); });
+}
+
+TrackList::Change TrackList::takeAction(const std::vector<int>& ids, std::string_view action, int index)
+{
+    if (action == "set") return setActiveTake(ids, index);
+    if (action == "next") return nextTake(ids);
+    if (action == "delete") return deleteActiveTake(ids);
+    if (action == "crop") return cropToActiveTake(ids);
+    return {};
+}
+
+std::optional<TrackList::ClipTool> TrackList::clipToolNamed(std::string_view name) noexcept
+{
+    if (name == "reverse") return ClipTool::Reverse;
+    if (name == "invertPolarity") return ClipTool::InvertPolarity;
+    if (name == "normalise") return ClipTool::Normalise;
+    return std::nullopt;
+}
+
+std::string TrackList::clipEffectsName(const AudioClip& clip)
+{
+    return clip.poolId.empty() ? std::string("Audio clip") : std::filesystem::path(clip.poolId).filename().string();
+}
+
+void TrackList::selectClipById(int clipId)
+{
+    if (clipId < 0) { clearSelectedClip(); return; }
+    for (const auto& track : m_project.tracks())
+        if (findClip(track->id, clipId)) { selectClip(track->id, clipId); return; }
+}
+
+TrackList::Edit TrackList::copySelection(const Selection& s)
+{
+    Edit e;
+    e.accepted = s.range ? copyRange(s.start, s.end) : copyClips(s.clipIds);
+    e.clipboard = e.accepted;
+    return e;
+}
+
+TrackList::Edit TrackList::cutSelection(const Selection& s)
+{
+    Edit e;
+    if (s.range) {
+        const auto change = cutRange(s.start, s.end, s.ripple);
+        e.accepted = change.accepted;
+        e.clipboard = change.accepted;
+        e.reach = change.changed ? Reach::Content : Reach::None;
+        return e;
+    }
+    e.clipIds = cutClips(s.clipIds, s.ripple);
+    e.accepted = !e.clipIds.empty();
+    e.clipboard = e.accepted;
+    e.reach = !e.accepted ? Reach::None : s.ripple ? Reach::Content : Reach::Clips;
+    return e;
+}
+
+TrackList::Edit TrackList::deleteSelection(const Selection& s)
+{
+    Edit e;
+    const auto change = s.range ? deleteRange(s.start, s.end, s.ripple) : deleteClips(s.clipIds, s.ripple);
+    e.accepted = change.accepted;
+    e.reach = !change.changed ? Reach::None : (s.range || s.ripple) ? Reach::Content : Reach::Clips;
+    return e;
+}
+
+TrackList::Edit TrackList::pasteAt(int trackId, double beat, bool ripple)
+{
+    Edit e;
+    const bool content = ripple || !clipboardEnvelopes().empty();
+    e.clipIds = pasteClips(trackId, beat, ripple);
+    e.accepted = !e.clipIds.empty();
+    e.reach = !e.accepted ? Reach::None : content ? Reach::Content : Reach::Clips;
+    e.trackId = content ? -1 : trackId;
+    return e;
+}
+
+TrackList::Edit TrackList::duplicateSelection(const std::vector<int>& ids, double beatOffset, bool ripple)
+{
+    Edit e;
+    e.clipIds = duplicateClips(ids, beatOffset, ripple);
+    e.accepted = !e.clipIds.empty();
+    e.reach = !e.accepted ? Reach::None : ripple ? Reach::Content : Reach::Clips;
+    return e;
+}
+
+TrackList::ChainImport TrackList::importEffectChain(int trackId, const persistence::chainjson::ImportPlan& plan)
+{
+    ChainImport out;
+    const auto* track = m_project.findTrack(trackId);
+    if (!track) return out;
+    if (plan.chords) {
+        const int before = track->chords.instrument;
+        out.chords = setChords(trackId, *plan.chords).changed;
+        out.chordsInstrument = before != m_project.findTrack(trackId)->chords.instrument;
+    }
+    std::vector<int> removable;
+    for (const auto& slot : m_project.findTrack(trackId)->effects) if (effectchain::canRemove(slot.type)) removable.push_back(slot.id);
+    for (int id : removable) out.effects |= removeTrackEffect(trackId, id).changed;
+    for (const auto& type : plan.addTypes) out.effects |= addTrackEffect(trackId, type) > 0;
+    for (int index = 0; index < int(plan.finalOrder.size()); ++index) {
+        const auto* now = m_project.findTrack(trackId);
+        if (!now) break;
+        for (const auto& slot : now->effects) {
+            if (slot.type != plan.finalOrder[std::size_t(index)]) continue;
+            out.effects |= moveTrackEffect(trackId, slot.id, index).changed;
+            break;
+        }
+    }
+    if (plan.eqGainsDb)
+        for (int band = 0; band < int(plan.eqGainsDb->size()); ++band) out.eq |= setEqBand(trackId, band, (*plan.eqGainsDb)[std::size_t(band)]).changed;
+    if (plan.chaosEq) out.chaosEq = setChaosEq(trackId, *plan.chaosEq).changed;
+    if (plan.harmonium) out.harmonium = setHarmonium(trackId, *plan.harmonium).changed;
+    if (plan.drumkit) out.drumkit = setDrumKit(trackId, *plan.drumkit).changed;
+    if (plan.electrodrums) out.electrodrums = setElectroDrums(trackId, *plan.electrodrums).changed;
+    if (plan.piano) out.piano = setPiano(trackId, *plan.piano).changed;
+    if (plan.synth) out.synth = setSynth(trackId, *plan.synth).changed;
+    if (plan.bass) out.bass = setBass(trackId, *plan.bass).changed;
+    if (plan.acousticGuitar) out.acousticGuitar = setAcousticGuitar(trackId, *plan.acousticGuitar).changed;
+    if (plan.strings) out.strings = setStrings(trackId, *plan.strings).changed;
+    for (const auto& [type, settings] : plan.mixEffects)
+        if (setMixEffect(trackId, type, settings).changed) out.mixEffects.push_back(type);
+    return out;
+}
+
+std::string TrackList::applyEqBands(int effectsId, const std::array<float, 10>& bands)
+{
+    if (!m_project.effects(effectsId)) return "Track is unavailable.";
+    for (int i = 0; i < int(bands.size()); ++i) m_project.setTrackEqBand(effectsId, i, bands[std::size_t(i)]);
+    return {};
 }
 
 TrackList::Change TrackList::cropToActiveTake(const std::vector<int>& ids)

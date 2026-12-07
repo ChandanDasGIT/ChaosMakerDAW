@@ -8,25 +8,6 @@
 
 namespace {
 
-// What the page shows for each choice id.
-QString choiceTitle(std::string_view id)
-{
-    static const QVariantMap titles{{"finger", "Finger"}, {"slap", "Slap / pop"}, {"mute", "Palm mute"}};
-    const auto name = QString::fromUtf8(id.data(), qsizetype(id.size()));
-    return titles.value(name, name).toString();
-}
-
-QString kindName(bass::ControlKind kind)
-{
-    switch (kind) {
-    case bass::ControlKind::Number: return QStringLiteral("number");
-    case bass::ControlKind::Integer: return QStringLiteral("integer");
-    case bass::ControlKind::Toggle: return QStringLiteral("toggle");
-    case bass::ControlKind::Choice: return QStringLiteral("choice");
-    }
-    return {};
-}
-
 QString text(std::string_view s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
 
 } // namespace
@@ -98,7 +79,7 @@ QVariantMap BassWrap::values() const
         switch (c.kind) {
         case bass::ControlKind::Number: value = v; break;
         case bass::ControlKind::Integer: value = int(std::lround(v)); break;
-        case bass::ControlKind::Toggle: value = v >= 0.5; break;
+        case bass::ControlKind::Toggle: value = bass::toggleOn(v); break;
         case bass::ControlKind::Choice: value = text(c.choices[std::size_t(std::lround(v))]); break;
         }
         map.insert(text(c.key), value);
@@ -110,11 +91,11 @@ QVariantMap BassWrap::controls() const
 {
     QVariantMap map;
     for (const auto& c : bass::controls()) {
-        QVariantMap entry{{"kind", kindName(c.kind)}, {"min", c.min}, {"max", c.max}};
+        QVariantMap entry{{"kind", text(bass::kindName(c.kind))}, {"min", c.min}, {"max", c.max}};
         if (c.kind == bass::ControlKind::Choice) {
             QVariantList choices;
             for (const auto id : c.choices)
-                choices.append(QVariantMap{{"id", text(id)}, {"title", choiceTitle(id)}});
+                choices.append(QVariantMap{{"id", text(id)}, {"title", QString::fromStdString(bass::choiceTitle(id))}});
             entry.insert("choices", choices);
         }
         map.insert(text(c.key), entry);
@@ -151,7 +132,7 @@ bool BassWrap::resetToDefaults()
 QString BassWrap::folder() const
 {
     if (!m_folder.isEmpty()) return m_folder;
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/bass-presets");
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QLatin1Char('/') + text(BassPresetStore::FolderName);
 }
 
 void BassWrap::setFolder(const QString& folder)
@@ -204,9 +185,9 @@ void BassWrap::succeed()
 
 bool BassWrap::loadPreset(const QString& name)
 {
-    if (!valid()) return fail(QStringLiteral("Pick a bass track first."));
+    if (!valid()) return fail(text(BassPresetStore::PickTrack));
     const auto preset = store().find(name.toStdString());
-    if (!preset) return fail(QStringLiteral("There is no preset named \"%1\".").arg(name));
+    if (!preset) return fail(QString::fromStdString(BassPresetStore::notFound(name.toStdString())));
     succeed();
     m_chosen = QString::fromStdString(preset->name);
     const bool ok = commit(preset->settings);
@@ -216,7 +197,7 @@ bool BassWrap::loadPreset(const QString& name)
 
 bool BassWrap::savePreset(const QString& name, bool replace)
 {
-    if (!valid()) return fail(QStringLiteral("Pick a bass track first."));
+    if (!valid()) return fail(text(BassPresetStore::PickTrack));
     std::string error;
     if (!store().save({name.toStdString(), m_s, false}, replace, error)) return fail(QString::fromStdString(error));
     succeed();

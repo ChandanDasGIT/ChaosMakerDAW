@@ -1,3 +1,4 @@
+#include "common/core/valueformat.h"
 #include "instruments/strings/stringssettings.h"
 
 #include <algorithm>
@@ -71,3 +72,11 @@ int keyswitchArticulation(int key) noexcept
 }
 
 } // namespace strings
+
+std::string strings::attackText(double attack)
+{
+    const double value = attackSeconds(attack);
+    return value < 0.005 ? "As recorded" : valueformat::seconds(value);
+}
+
+std::string strings::releaseText(double release) { return valueformat::seconds(releaseSeconds(release)); }

@@ -7,7 +7,9 @@
 #include <QString>
 #include <QtQml/qqmlregistration.h>
 
-#include "topBar/appSettings/updateDialog/appupdate.h"
+#include "topBar/appSettings/updateDialog/updateflow.h"
+
+#include <QVariantMap>
 
 class QNetworkReply;
 
@@ -34,6 +36,8 @@ class UpdateDialogWrap : public QObject {
     Q_PROPERTY(int progress READ progress NOTIFY progressChanged)                // percent
     // "Check now": "" (not asked), "checking", "latest", "failed" (GitHub not reached) or "found".
     Q_PROPERTY(QString checkState READ checkState NOTIFY checkStateChanged)
+    // What the dialog says and offers now (appupdate::Dialog).
+    Q_PROPERTY(QVariantMap view READ view NOTIFY viewChanged)
     Q_PROPERTY(bool checkAtStartup READ checkAtStartup WRITE setCheckAtStartup NOTIFY checkAtStartupChanged)
 
 public:
@@ -53,7 +57,8 @@ public:
     bool unfinished() const { return m_unfinished; }
     QString error() const { return m_error; }
     int progress() const { return m_progress; }
-    QString checkState() const { return m_checkState; }
+    QString checkState() const { return QString::fromStdString(appupdate::checkStateName(m_checkState)); }
+    QVariantMap view() const;
     bool checkAtStartup() const;
     void setCheckAtStartup(bool on);
 
@@ -63,6 +68,7 @@ public:
     Q_INVOKABLE void restartNow();        // the window closes, then main() starts the new version
     Q_INVOKABLE void skipThisVersion();   // until a newer one comes out
     Q_INVOKABLE void cancel();            // what was downloaded stays, for next time
+    Q_INVOKABLE void act();               // the dialog's main button
 
     // Tests: another server, kind of copy, download folder and running version.
     void setLatestUrl(const QString& url) { m_latestUrl = url; }
@@ -78,6 +84,7 @@ signals:
     void progressChanged();
     void checkStateChanged();
     void checkAtStartupChanged();
+    void viewChanged();
     void restartAsked();
 
 private:
@@ -86,7 +93,7 @@ private:
     void downloadFinished();
     void verifyAndInstall(const QString& file);
     void failed(const QString& error);
-    void setCheckState(const QString& state);
+    void setCheckState(appupdate::CheckState state);
 
     QNetworkAccessManager m_net;
     QString m_latestUrl = QString::fromLatin1(appupdate::LatestUrl);
@@ -96,7 +103,8 @@ private:
     QString m_version, m_notes, m_pageUrl;
     appupdate::Asset m_asset;
     bool m_hasAsset = false;
-    QString m_error, m_checkState;
+    QString m_error;
+    appupdate::CheckState m_checkState = appupdate::CheckState::None;
     int m_progress = 0;
     bool m_installing = false, m_installed = false, m_unfinished = false;
     bool m_checking = false;

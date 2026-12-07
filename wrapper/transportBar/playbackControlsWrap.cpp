@@ -14,19 +14,12 @@ PlaybackControlsWrap::PlaybackControlsWrap(PlaybackControls* backend, QObject* p
 
 void PlaybackControlsWrap::setPlaying(bool playing)
 {
-    if (m_controls.isPlaying() != playing) {
-        m_controls.setState(playing ? PlaybackControls::State::Playing : PlaybackControls::State::Stopped);
-        emit transportChanged();
-    }
+    if (m_controls.setPlaying(playing)) emit transportChanged();
 }
 
 void PlaybackControlsWrap::setRecording(bool recording)
 {
-    if (m_controls.isRecording() != recording) {
-        m_controls.setState(recording ? PlaybackControls::State::Recording
-                                     : (m_controls.isPlaying() ? PlaybackControls::State::Playing : PlaybackControls::State::Stopped));
-        emit transportChanged();
-    }
+    if (m_controls.setRecording(recording)) emit transportChanged();
 }
 
 void PlaybackControlsWrap::setRepeating(bool repeating)
@@ -84,7 +77,7 @@ void PlaybackControlsWrap::seekBeat(double beat)
 
 bool PlaybackControlsWrap::setRepeatRange(double startBeat, double endBeat)
 {
-    if (m_controls.setRepeatRange(startBeat, endBeat, 48000.0, 120.0)) {
+    if (m_controls.setRepeatRange(startBeat, endBeat)) {
         emit repeatRangeRequested(startBeat, endBeat);
         return true;
     }

@@ -1,32 +1,29 @@
 #include "chordsWrap.h"
-#include "instruments/chords/chordsinstrument.h"
-#include "instruments/chords/chordrender.h"
-#include "instruments/chords/guitarpattern.h"
-#include "instruments/chords/guitarvoicer.h"
 #include "wrapper/topBar/appSettings/appSettingsWrap.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/common/trackListModelWrap.h"
 
 #include <QVariantMap>
 
-#include <algorithm>
+namespace page = chords::page;
 
 namespace {
 
-QString text(std::string_view v) { return QString::fromUtf8(v.data(), qsizetype(v.size())); }
+QString text(const std::string& v) { return QString::fromStdString(v); }
 
-// The autoplay names of the piano or the guitars.
-struct Styles {
-    bool guitar;
-    int modes() const { return guitar ? chords::GuitarModes : chords::AutoplayModes; }
-    QString name(int mode) const { return text(guitar ? chords::guitarAutoplayName(mode) : chords::autoplayName(mode)); }
-    QString description(int mode) const { return text(guitar ? chords::guitarAutoplayDescription(mode) : chords::autoplayDescription(mode)); }
-    QString variation(int mode, int v) const { return text(guitar ? chords::guitarVariationName(mode, v) : chords::variationName(mode, v)); }
-    QString variationText(int mode, int v) const
-    {
-        return text(guitar ? chords::guitarVariationDescription(mode, v) : chords::variationDescription(mode, v));
-    }
-};
+QStringList textList(const std::vector<std::string>& list)
+{
+    QStringList out;
+    for (const auto& v : list) out << text(v);
+    return out;
+}
+
+QVariantMap entryMap(const page::Entry& e)
+{
+    return {{QStringLiteral("index"), e.index}, {QStringLiteral("mode"), e.mode}, {QStringLiteral("variation"), e.variation},
+            {QStringLiteral("style"), text(e.style)}, {QStringLiteral("name"), text(e.name)},
+            {QStringLiteral("title"), text(e.title)}, {QStringLiteral("description"), text(e.description)}};
+}
 
 } // namespace
 
@@ -35,6 +32,8 @@ ChordsWrap::ChordsWrap(QObject* parent)
 {
     m_timer.setInterval(33);
     connect(&m_timer, &QTimer::timeout, this, &ChordsWrap::pollActive);
+    connect(this, &ChordsWrap::settingsChanged, this, &ChordsWrap::zoneShapesChanged);
+    connect(this, &ChordsWrap::activeChanged, this, &ChordsWrap::zoneShapesChanged);
 }
 
 QObject* ChordsWrap::trackModel() const { return m_trackModel; }
@@ -57,7 +56,7 @@ void ChordsWrap::setTrackModel(QObject* model)
 void ChordsWrap::setTrackId(int id)
 {
     if (id == m_trackId) return;
-    for (int i = 0; i < 16; ++i) if (m_down[std::size_t(i)] >= 0) release(i % 8, i >= 8);   // let go on the old track
+    send(m_presses.releaseAll());                         // let go on the old track
     m_trackId = id;
     emit trackIdChanged();
     reload();
@@ -94,12 +93,26 @@ void ChordsWrap::reload()
     emit settingsChanged();
 }
 
-bool ChordsWrap::commit(const chords::Settings& settings)
+bool ChordsWrap::commit(const std::optional<chords::Settings>& settings)
 {
-    if (!valid()) return false;
-    m_trackModel->setChords(m_trackId, settings);
+    if (!valid() || !settings) return false;
+    m_trackModel->setChords(m_trackId, *settings);
     reload();
     return true;
+}
+
+void ChordsWrap::send(const std::vector<page::LiveNote>& notes)
+{
+    if (!m_engine) return;
+    for (const auto& n : notes) {
+        if (n.velocity > 0) m_engine->sendLiveNoteOn(m_trackId, n.key, n.velocity);
+        else m_engine->sendLiveNoteOff(m_trackId, n.key);
+    }
+}
+
+void ChordsWrap::clearError()
+{
+    if (!m_lastError.isEmpty()) { m_lastError.clear(); emit lastErrorChanged(); }
 }
 
 void ChordsWrap::fail(const QString& message)
@@ -115,76 +128,32 @@ QStringList ChordsWrap::chords() const
     return out;
 }
 
-void ChordsWrap::setAutoplay(int mode)
-{
-    const Styles styles{guitar()};
-    if (mode < 0 || mode >= styles.modes() || mode == autoplay()) return;
-    auto s = m_s;
-    (guitar() ? s.guitarAutoplay : s.autoplay) = mode;
-    (guitar() ? s.guitarVariation : s.variation) = 0;
-    commit(s);
-}
+int ChordsWrap::autoplay() const { return page::autoplay(m_s); }
+int ChordsWrap::variation() const { return page::variation(m_s); }
+bool ChordsWrap::guitar() const { return page::isGuitar(m_s); }
+int ChordsWrap::autoplayChoice() const { return page::autoplayChoice(m_s); }
 
-// Entry 0 is Off, then Variations entries per style.
-int ChordsWrap::autoplayChoice() const
-{
-    return autoplay() == chords::AutoplayOff ? 0 : 1 + (autoplay() - 1) * chords::Variations + variation();
-}
-
-void ChordsWrap::setAutoplayChoice(int index)
-{
-    const Styles styles{guitar()};
-    if (!valid() || index < 0 || index >= 1 + (styles.modes() - 1) * chords::Variations || index == autoplayChoice()) return;
-    auto s = m_s;
-    (guitar() ? s.guitarAutoplay : s.autoplay) = index == 0 ? chords::AutoplayOff : 1 + (index - 1) / chords::Variations;
-    (guitar() ? s.guitarVariation : s.variation) = index == 0 ? 0 : (index - 1) % chords::Variations;
-    commit(s);
-}
+void ChordsWrap::setAutoplay(int mode) { commit(page::withAutoplay(m_s, mode)); }
+void ChordsWrap::setAutoplayChoice(int index) { commit(page::withAutoplayChoice(m_s, index)); }
 
 void ChordsWrap::setInstrument(int instrument)
 {
-    if (instrument < 0 || instrument >= chords::Instruments || instrument == m_s.instrument) return;
-    for (int i = 0; i < 16; ++i) if (m_down[std::size_t(i)] >= 0) release(i % 8, i >= 8);   // let go first
-    auto s = m_s;
-    s.instrument = instrument;
-    commit(s);
+    const auto next = page::withInstrument(m_s, instrument);
+    if (next) send(m_presses.releaseAll());               // let go first
+    commit(next);
 }
 
-QStringList ChordsWrap::instrumentNames() const
-{
-    return {QStringLiteral("Piano"), QStringLiteral("Steel guitar"), QStringLiteral("Nylon guitar")};
-}
-
-void ChordsWrap::setFixedClickVelocity(bool fixed)
-{
-    if (fixed == m_s.fixedClickVelocity) return;
-    auto s = m_s;
-    s.fixedClickVelocity = fixed;
-    commit(s);
-}
-
-void ChordsWrap::setDynamics(int dynamics)
-{
-    if (dynamics < 0 || dynamics >= chords::DynamicsModes || dynamics == m_s.dynamics) return;
-    auto s = m_s;
-    s.dynamics = dynamics;
-    commit(s);
-}
-
-void ChordsWrap::setBassWithChords(bool on)
-{
-    if (on == m_s.bassWithChords) return;
-    auto s = m_s;
-    s.bassWithChords = on;
-    commit(s);
-}
+QStringList ChordsWrap::instrumentNames() const { return textList(page::instrumentNames()); }
+void ChordsWrap::setFixedClickVelocity(bool fixed) { commit(page::withFixedClickVelocity(m_s, fixed)); }
+void ChordsWrap::setDynamics(int dynamics) { commit(page::withDynamics(m_s, dynamics)); }
+void ChordsWrap::setBassWithChords(bool on) { commit(page::withBassWithChords(m_s, on)); }
 
 QString ChordsWrap::keyName() const { return QString::fromStdString(chords::keyName(m_s.key)); }
 
 QStringList ChordsWrap::tonicNames() const
 {
     QStringList out;
-    for (int pc = 0; pc < 12; ++pc) out << QString::fromStdString(chords::tonicLabel(pc));
+    for (const auto& name : page::tonicNames()) out << text(name);
     return out;
 }
 
@@ -197,37 +166,20 @@ QStringList ChordsWrap::degreeLabels() const
 
 QVariantList ChordsWrap::autoplayModes() const
 {
-    const Styles styles{guitar()};
     QVariantList out;
-    const auto off = styles.name(chords::AutoplayOff);
-    out.append(QVariantMap{{QStringLiteral("index"), 0}, {QStringLiteral("mode"), chords::AutoplayOff},
-                           {QStringLiteral("variation"), 0}, {QStringLiteral("style"), off}, {QStringLiteral("name"), off},
-                           {QStringLiteral("title"), off},
-                           {QStringLiteral("description"), styles.description(chords::AutoplayOff)}});
-    for (int mode = 1; mode < styles.modes(); ++mode)
-        for (int v = 0; v < chords::Variations; ++v) {
-            const auto style = styles.name(mode);
-            const auto name = styles.variation(mode, v);
-            out.append(QVariantMap{{QStringLiteral("index"), int(out.size())}, {QStringLiteral("mode"), mode},
-                                   {QStringLiteral("variation"), v}, {QStringLiteral("style"), style},
-                                   {QStringLiteral("name"), name},
-                                   {QStringLiteral("title"), style + QStringLiteral(" \u00b7 ") + name},
-                                   {QStringLiteral("description"), styles.variationText(mode, v)}});
-        }
+    for (const auto& e : page::autoplayEntries(m_s)) out.append(entryMap(e));
     return out;
 }
 
 QVariantList ChordsWrap::autoplayStyles() const
 {
-    const Styles styles{guitar()};
     QVariantList out;
-    for (int mode = 1; mode < styles.modes(); ++mode) {
+    for (const auto& style : page::autoplayStyles(m_s)) {
         QVariantList variations;
-        for (int v = 0; v < chords::Variations; ++v)
-            variations.append(QVariantMap{{QStringLiteral("index"), 1 + (mode - 1) * chords::Variations + v},
-                                          {QStringLiteral("name"), styles.variation(mode, v)},
-                                          {QStringLiteral("description"), styles.variationText(mode, v)}});
-        out.append(QVariantMap{{QStringLiteral("mode"), mode}, {QStringLiteral("title"), styles.name(mode)},
+        for (const auto& v : style.variations)
+            variations.append(QVariantMap{{QStringLiteral("index"), v.index}, {QStringLiteral("name"), text(v.name)},
+                                          {QStringLiteral("description"), text(v.description)}});
+        out.append(QVariantMap{{QStringLiteral("mode"), style.mode}, {QStringLiteral("title"), text(style.title)},
                                {QStringLiteral("variations"), variations}});
     }
     return out;
@@ -235,27 +187,26 @@ QVariantList ChordsWrap::autoplayStyles() const
 
 QVariantList ChordsWrap::zoneRanges() const
 {
-    const auto name = [](int note) {
-        return QString::fromStdString(chords::noteName(note % 12, false)) + QString::number(note / 12 - 1);
-    };
     QVariantList out;
-    for (const auto& text : m_s.chords) {
-        QStringList zones;
-        if (const auto chord = chords::parse(text)) {
-            const auto tones = chords::chordTones(*chord);
-            if (guitar() && !tones.empty()) {
-                const std::span<const int> four(tones.data(), std::min<std::size_t>(tones.size(), 4));
-                for (int zone = 0; zone < 3; ++zone)
-                    zones << QString::fromStdString(chords::guitar::tab(chords::guitar::shapeFor(four, chord->bassClass(), zone, {})));
-                out.append(zones);
-                continue;
-            }
-            for (int zone = 0; zone < 3 && !tones.empty(); ++zone) {
-                const auto range = chords::zoneRange(zone, tones.front());
-                zones << name(range.low) + QStringLiteral("\u2013") + name(range.high);
-            }
+    for (const auto& zones : page::zoneLabels(m_s)) out.append(textList(zones));
+    return out;
+}
+
+QVariantList ChordsWrap::zoneShapes() const
+{
+    QVariantList out;
+    for (const auto& zones : page::zoneDiagrams(m_s, m_presses.activeStrip(), m_presses.activeBass(), m_presses.activeZone(),
+                                                m_presses.activeShape())) {
+        QVariantList row;
+        for (const auto& d : zones) {
+            QVariantList marks;
+            for (int m : d.marks) marks.append(m);
+            row.append(QVariantMap{{QStringLiteral("marks"), marks}, {QStringLiteral("rows"), page::DiagramRows},
+                                   {QStringLiteral("nut"), d.nut}, {QStringLiteral("fretLabel"), text(d.fretLabel)},
+                                   {QStringLiteral("barreRow"), d.barreRow}, {QStringLiteral("barreFrom"), d.barreFrom},
+                                   {QStringLiteral("barreTo"), d.barreTo}, {QStringLiteral("tab"), text(d.tab)}});
         }
-        out.append(zones);
+        out.append(QVariant(row));
     }
     return out;
 }
@@ -263,176 +214,86 @@ QVariantList ChordsWrap::zoneRanges() const
 QVariantList ChordsWrap::progressions() const
 {
     QVariantList out;
-    int index = 0;
-    for (const auto& p : chords::progressions()) {
-        const auto name = p.name(m_s.key.minor);
-        out.append(QVariantMap{{QStringLiteral("index"), index++},
-                               {QStringLiteral("name"), QString::fromUtf8(name.data(), qsizetype(name.size()))},
-                               {QStringLiteral("description"), QString::fromUtf8(p.description.data(), qsizetype(p.description.size()))}});
-    }
+    for (const auto& p : page::progressionList(m_s))
+        out.append(QVariantMap{{QStringLiteral("index"), p.index}, {QStringLiteral("name"), text(p.name)},
+                               {QStringLiteral("description"), text(p.description)}});
     return out;
 }
 
 int ChordsWrap::currentProgression() const
 {
-    return valid() ? chords::matchProgression(m_s.chords, m_s.key) : -1;
-}
-
-// The eight strips of progression `index` in `key`; false if there is none.
-static bool fillWith(chords::Settings& s, int index, const chords::Key& key)
-{
-    const auto list = chords::progressions();
-    if (index < 0 || index >= int(list.size())) return false;
-    const auto chordsIn = chords::progressionChords(list[std::size_t(index)], key);
-    if (chordsIn.size() != 8) return false;
-    s.key = key;
-    for (std::size_t i = 0; i < 8; ++i) s.chords[i] = chordsIn[i].name;
-    return true;
+    return valid() ? page::currentProgression(m_s) : -1;
 }
 
 bool ChordsWrap::setChord(int strip, const QString& name)
 {
-    if (!valid() || strip < 0 || strip >= 8) return false;
-    const QString text = name.trimmed();
-    auto s = m_s;
-    if (text.isEmpty()) {
-        s.chords[std::size_t(strip)].clear();
-    } else {
-        const auto chord = chords::parse(text.toStdString());
-        if (!chord) {
-            fail(QStringLiteral("\"%1\" is not a chord this page knows (try C, Am7, G/B, F#m7b5, Dsus4).").arg(text));
-            return false;
-        }
-        s.chords[std::size_t(strip)] = chord->name;
-    }
-    if (!m_lastError.isEmpty()) { m_lastError.clear(); emit lastErrorChanged(); }
-    return commit(s);
+    if (!valid()) return false;
+    const auto edit = page::withChord(m_s, strip, name.toStdString());
+    if (!edit.error.empty()) { fail(text(edit.error)); return false; }
+    if (!edit.settings) return false;
+    clearError();
+    return commit(edit.settings);
 }
 
-QString ChordsWrap::degreeChord(int degree, bool seventh) const
-{
-    const auto chord = chords::degreeChord(m_s.key, degree, seventh);
-    return chord ? QString::fromStdString(chord->name) : QString();
-}
+QString ChordsWrap::degreeChord(int degree, bool seventh) const { return text(page::degreeChordName(m_s, degree, seventh)); }
 
 bool ChordsWrap::setDegree(int strip, int degree, bool seventh)
 {
-    const QString name = degreeChord(degree, seventh);
-    return !name.isEmpty() && setChord(strip, name);
+    return setChord(strip, degreeChord(degree, seventh));
 }
 
-void ChordsWrap::setKey(int tonic, bool minor)
-{
-    if (!valid()) return;
-    const chords::Key key{((tonic % 12) + 12) % 12, minor};
-    if (key == m_s.key) return;
-    const int progression = std::max(currentProgression(), 0);    // your own chords: the key chords
-    auto s = m_s;
-    if (!fillWith(s, progression, key)) s.key = key;
-    commit(s);
-}
-
-bool ChordsWrap::applyProgression(int index)
-{
-    if (!valid()) return false;
-    auto s = m_s;
-    return fillWith(s, index, m_s.key) && commit(s);
-}
+void ChordsWrap::setKey(int tonic, bool minor) { commit(page::withKey(m_s, tonic, minor)); }
+bool ChordsWrap::applyProgression(int index) { return commit(page::withProgression(m_s, index)); }
 
 bool ChordsWrap::resetToDefaults()
 {
     return valid() && commit(chords::Settings{});
 }
 
-int ChordsWrap::keyOf(int strip, bool bass) const
+int ChordsWrap::keyOf(int strip, bool bass) const { return page::keyOf(strip, bass); }
+
+ChordPlayer::KeyMapping ChordsWrap::keyMapping() const
 {
-    if (strip < 0 || strip >= 8) return -1;
-    return (bass ? ChordPlayer::BassKeys : ChordPlayer::ChordKeys)[std::size_t(strip)];
+    return page::keyMapping(AppSettingsWrap::storedChordZoneMapping().toStdString());
 }
 
 void ChordsWrap::press(int strip, bool bass, int velocity, int zone)
 {
-    if (strip < 0 || strip >= 8 || !m_engine || !valid()) return;
-    if (m_whole >= 0) { m_whole = -1; emit activeChanged(); }
-    const auto mapping = AppSettingsWrap::storedChordZoneMapping() == QStringLiteral("zonekeys")
-                             ? ChordPlayer::KeyMapping::ZoneKeys : ChordPlayer::KeyMapping::Octaves;
-    const auto trigger = ChordPlayer::triggerNotes(strip, bass, zone, mapping);
-    const std::size_t slot = std::size_t(strip + (bass ? 8 : 0));
-    if (m_down[slot] >= 0) m_engine->sendLiveNoteOff(m_trackId, m_down[slot]);
-    m_down[slot] = trigger.stripKey;
-    velocity = std::clamp(velocity, 1, 127);
-    for (int i = 0; i < trigger.count; ++i) {
-        const int key = trigger.keys[std::size_t(i)];
-        m_engine->sendLiveNoteOn(m_trackId, key, velocity);
-        if (key != trigger.stripKey) m_engine->sendLiveNoteOff(m_trackId, key);   // a zone key: a short note
-    }
+    if (!m_engine || !valid()) return;
+    const bool wasWhole = m_presses.whole() >= 0;
+    send(m_presses.press(strip, bass, velocity, zone, keyMapping()));
+    if (wasWhole != (m_presses.whole() >= 0)) emit activeChanged();
 }
 
-void ChordsWrap::release(int strip, bool bass)
-{
-    if (strip < 0 || strip >= 8) return;
-    const std::size_t slot = std::size_t(strip + (bass ? 8 : 0));
-    const int key = m_down[slot];
-    if (key < 0) return;
-    m_down[slot] = -1;
-    if (m_engine) m_engine->sendLiveNoteOff(m_trackId, key);
-}
+void ChordsWrap::release(int strip, bool bass) { send(m_presses.release(strip, bass)); }
 
 void ChordsWrap::pressWhole(int strip, int velocity)
 {
-    press(strip, false, velocity, 1);
-    if (strip < 0 || strip >= 8 || !valid()) return;
-    m_whole = strip;
+    if (!valid()) return;
+    send(m_presses.pressWhole(strip, velocity, keyMapping()));
     emit activeChanged();
 }
 
-void ChordsWrap::releaseWhole(int strip)
-{
-    release(strip, false);
-}
+void ChordsWrap::releaseWhole(int strip) { release(strip, false); }
 
 void ChordsWrap::pollActive()
 {
-    int strip = -1;
-    bool bass = false;
-    int zone = 1;
-    if (m_engine && valid()) {
-        const auto instrument = m_engine->trackInstrument(m_trackId);
-        if (instrument && instrument->typeId() == "chords") {
-            const auto& player = static_cast<const ChordsInstrument&>(*instrument).player();
-            strip = player.activeStrip();
-            bass = strip >= 0 && player.activeBass();
-            zone = player.activeZone();
-        }
-    }
-    if (strip == m_activeStrip && bass == m_activeBass && zone == m_activeZone) return;
-    // The name's press lights both areas while that strip plays; any other press ends it.
-    if (m_whole >= 0 && m_activeStrip == m_whole && (strip != m_whole || bass || zone != 1)) m_whole = -1;
-    m_activeStrip = strip;
-    m_activeBass = bass;
-    m_activeZone = zone;
-    emit activeChanged();
+    const auto instrument = m_engine && valid() ? m_engine->trackInstrument(m_trackId) : nullptr;
+    if (m_presses.follow(instrument.get())) emit activeChanged();
 }
 
 int ChordsWrap::convertClipToPianoTrack(int clipId)
 {
-    if (!valid()) { fail(QStringLiteral("Pick a Chords track first.")); return -1; }
-    const auto& tracks = m_trackModel->domain();
-    const auto* clip = tracks.findClip(m_trackId, clipId);
-    if (!clip || !tracks.isPatternClip(*clip)) { fail(QStringLiteral("Select a Chords clip on this track first.")); return -1; }
-    const double start = tracks.clipStartBeat(m_trackId, clipId), length = tracks.clipLengthBeats(m_trackId, clipId);
-    const auto section = tracks.meterAtClip(m_trackId, clipId);
-    const auto notes = chords::renderClip(m_s, tracks.clipNotes(m_trackId, clipId), start, length,
-                                          section.bpm, section.numerator, section.denominator);
-    if (notes.empty()) { fail(QStringLiteral("The clip plays no chords (no strip presses in it).")); return -1; }
+    const auto clip = page::pianoClip(m_trackModel ? &m_trackModel->domain() : nullptr, m_s, valid(), m_trackId, clipId);
+    if (!clip.error.empty()) { fail(text(clip.error)); return -1; }
     const auto pianoSettings = *m_trackModel->piano(m_trackId);
-    const int piano = m_trackModel->addInstrumentTrackOfType(QStringLiteral("Piano"));
-    if (piano < 0) { fail(QStringLiteral("Could not add a Piano track.")); return -1; }
+    const int piano = m_trackModel->addInstrumentTrackOfType(QString::fromUtf8(page::PianoTrackType.data(), qsizetype(page::PianoTrackType.size())));
+    if (piano < 0) { fail(QString::fromUtf8(page::NoPianoTrack.data(), qsizetype(page::NoPianoTrack.size()))); return -1; }
     m_trackModel->setPiano(piano, pianoSettings);
-    if (m_trackModel->addPatternClipAtBeat(piano, start, length, notes) < 0) {
-        fail(QStringLiteral("Could not put the notes on the new track."));
+    if (m_trackModel->addPatternClipAtBeat(piano, clip.start, clip.length, clip.notes) < 0) {
+        fail(QString::fromUtf8(page::NoPianoNotes.data(), qsizetype(page::NoPianoNotes.size())));
         return -1;
     }
-    if (!m_lastError.isEmpty()) { m_lastError.clear(); emit lastErrorChanged(); }
+    clearError();
     return piano;
 }

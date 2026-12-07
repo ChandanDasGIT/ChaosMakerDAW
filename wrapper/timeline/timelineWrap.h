@@ -90,6 +90,8 @@ public:
     bool tempoChanging() const { return m_timeline.changingTempo() != nullptr; }
     // {beat, bar (0-based), isBar, label} for each line between two beats.
     Q_INVOKABLE QVariantList gridLines(double fromBeat, double toBeat, double pixelsPerBeat) const;
+    // A MIDI clip block's notes to draw: {rows, notes: [{start, length, row}]} (Timeline::notePreview).
+    Q_INVOKABLE QVariantMap notePreview(const QVariantList& notes, double trimShift, double visibleLength) const;
     double scrollEndBeat() const { return m_timeline.scrollEndBeat(); }
     QVariantList selectedClipIds() const;
     int selectedClipId() const { return m_timeline.selectedClipId(); }

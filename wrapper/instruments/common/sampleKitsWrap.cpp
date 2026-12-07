@@ -4,17 +4,24 @@
 #include "instruments/common/samplekits.h"
 
 #include <QFileInfo>
-#include <QRegularExpression>
+
+namespace {
+QString text(std::string_view s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
+}
 
 SampleKitsWrap::SampleKitsWrap(QObject* parent)
-    : QObject(parent), m_script(QString::fromStdString(samplekits::downloadScript())) {}
+    : QObject(parent), m_script(QString::fromStdString(samplekits::downloadScript()))
+{
+    connect(this, &SampleKitsWrap::stateChanged, this, &SampleKitsWrap::viewChanged);
+    connect(this, &SampleKitsWrap::progressChanged, this, &SampleKitsWrap::viewChanged);
+}
 
 SampleKitsWrap::~SampleKitsWrap()
 {
     if (m_process && m_process->state() != QProcess::NotRunning) {
         m_process->disconnect(this);
         m_process->terminate();
-        if (!m_process->waitForFinished(2000)) m_process->kill();
+        if (!m_process->waitForFinished(samplekits::ScriptStopMs)) m_process->kill();
     }
 }
 
@@ -25,7 +32,7 @@ void SampleKitsWrap::setScript(const QString& script)
     emit scriptChanged();
 }
 
-void SampleKitsWrap::setState(const QString& state, const QString& message)
+void SampleKitsWrap::setState(samplekits::DownloadState state, const QString& message)
 {
     if (state == m_state && message == m_message) return;
     m_state = state;
@@ -33,11 +40,22 @@ void SampleKitsWrap::setState(const QString& state, const QString& message)
     emit stateChanged();
 }
 
+QVariantMap SampleKitsWrap::view() const
+{
+    const auto r = samplekits::row(m_state, m_progress, m_message.toStdString());
+    return {{QStringLiteral("download"), r.download},
+            {QStringLiteral("downloadText"), QString::fromStdString(r.downloadText)},
+            {QStringLiteral("restart"), r.restart},
+            {QStringLiteral("warning"), r.warning},
+            {QStringLiteral("message"), QString::fromStdString(r.message)}};
+}
+
 void SampleKitsWrap::download()
 {
-    if (m_state == QLatin1String("running") || m_state == QLatin1String("done")) return;
+    using samplekits::DownloadState;
+    if (!samplekits::canStart(m_state)) return;
     if (m_script.isEmpty() || !QFileInfo(m_script).isFile()) {
-        setState(QStringLiteral("failed"), QStringLiteral("The download script (get-sample-kits.sh) is missing from this copy of Chaos Maker."));
+        setState(DownloadState::Failed, text(samplekits::ScriptMissing));
         return;
     }
     m_output.clear();
@@ -51,45 +69,35 @@ void SampleKitsWrap::download()
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         process->deleteLater();
-        setState(QStringLiteral("failed"), QStringLiteral("Could not run %1.").arg(m_script));
+        setState(DownloadState::Failed, QString::fromStdString(samplekits::notRun(m_script.toStdString())));
     });
-    setState(QStringLiteral("running"), QStringLiteral("Downloading the sample kits..."));
+    setState(DownloadState::Running, text(samplekits::Downloading));
     process->start(QStringLiteral("bash"), {m_script});
 }
 
 void SampleKitsWrap::readOutput()
 {
     if (!m_process) return;
-    m_output += QString::fromLocal8Bit(m_process->readAll());
-    if (m_output.size() > 64 * 1024) m_output = m_output.right(16 * 1024);
-    // curl's bar ("####   42.3%") and wget's (" 42%[==>  ]") both end their figure with %.
-    static const QRegularExpression percent(QStringLiteral("(\\d{1,3}(?:\\.\\d+)?)\\s*%"));
-    double latest = -1;
-    for (auto it = percent.globalMatch(m_output.right(256)); it.hasNext();) latest = it.next().captured(1).toDouble();
-    if (latest >= 0 && latest <= 100 && latest / 100.0 != m_progress) {
-        m_progress = latest / 100.0;
+    m_output += m_process->readAll().toStdString();
+    samplekits::keepTail(m_output);
+    const auto latest = samplekits::progressIn(m_output);
+    if (latest && *latest != m_progress) {
+        m_progress = *latest;
         emit progressChanged();
     }
 }
 
 void SampleKitsWrap::finish(int exitCode, QProcess::ExitStatus status)
 {
+    using samplekits::DownloadState;
     readOutput();
     if (m_process) m_process->deleteLater();
-    if (status == QProcess::NormalExit && exitCode == 0) {
-        setState(QStringLiteral("done"), QStringLiteral("Sample kits installed. Restart Chaos Maker to use them."));
+    const bool normal = status == QProcess::NormalExit;
+    if (normal && exitCode == 0) {
+        setState(DownloadState::Done, text(samplekits::Installed));
         return;
     }
-    // The reason: the script's last line with words in it (not a progress bar).
-    static const QRegularExpression lineBreak(QStringLiteral("[\\r\\n]"));
-    static const QRegularExpression letters(QStringLiteral("[A-Za-z]{2,}"));
-    QString reason;
-    const auto lines = m_output.split(lineBreak, Qt::SkipEmptyParts);
-    for (auto it = lines.crbegin(); it != lines.crend() && reason.isEmpty(); ++it)
-        if (letters.match(*it).hasMatch()) reason = it->trimmed();
-    if (reason.isEmpty()) reason = status == QProcess::NormalExit
-        ? QStringLiteral("The download stopped (code %1).").arg(exitCode) : QStringLiteral("The download stopped.");
-    setState(QStringLiteral("failed"), QStringLiteral("Not installed: %1").arg(reason));
+    setState(DownloadState::Failed, QString::fromStdString(samplekits::notInstalled(m_output, normal, exitCode)));
 }
 
 void SampleKitsWrap::requestRestart()

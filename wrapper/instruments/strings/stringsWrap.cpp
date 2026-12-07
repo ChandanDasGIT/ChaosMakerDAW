@@ -1,15 +1,8 @@
 #include "stringsWrap.h"
 #include "instruments/strings/stringslibrary.h"
+#include "instruments/common/librarystatus.h"
 #include "wrapper/common/trackListModelWrap.h"
 
-namespace {
-
-QString seconds(double value)
-{
-    return QString::number(value, 'f', value < 1.0 ? 2 : 1) + QStringLiteral(" s");
-}
-
-} // namespace
 
 StringsWrap::StringsWrap(QObject* parent)
     : QObject(parent), m_library(strings::Library::shared())
@@ -112,23 +105,20 @@ bool StringsWrap::resetToDefaults()
 
 QString StringsWrap::releaseText(double release) const
 {
-    return seconds(strings::releaseSeconds(release));
+    return QString::fromStdString(strings::releaseText(release));
 }
 
 QString StringsWrap::attackText(double attack) const
 {
-    const double value = strings::attackSeconds(attack);
-    return value < 0.005 ? QStringLiteral("As recorded") : seconds(value);
+    return QString::fromStdString(strings::attackText(attack));
 }
 
 void StringsWrap::pollStatus()
 {
     if (!m_library) return;
-    const auto state = m_library->state();
-    using State = strings::Library::State;
-    const QString status = state == State::Loading || state == State::Missing
-                         ? QString::fromStdString(m_library->message()) : QString();
-    const bool missing = state == State::Missing;
+    const auto page = librarystatus::of(*m_library);
+    const QString status = QString::fromStdString(page.text);
+    const bool missing = page.missing;
     if (status == m_status && missing == m_missing) return;
     m_status = status;
     m_missing = missing;

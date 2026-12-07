@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/trackEffectsPanel/plugins/pitchMonitor/pitchline.h"
+
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
@@ -52,8 +54,7 @@ class PitchMonitorWrap : public QObject {
 
 public:
     // How long a pitch stays in the readout after the voice stops.
-    static constexpr int HoldMs = 250;
-    static constexpr std::size_t MaxLivePoints = 60000;   // 10 minutes
+    static constexpr int HoldMs = pitchline::HoldMs;
 
     explicit PitchMonitorWrap(QObject* parent = nullptr);
     ~PitchMonitorWrap() override;
@@ -73,15 +74,15 @@ public:
     QStringList tonicNames() const;
     QStringList scaleNames() const;
     bool analysing() const { return m_analysing; }
-    bool hasLine() const { return m_lowest <= m_highest; }
-    int lowestNote() const { return hasLine() ? m_lowest : 48; }
-    int highestNote() const { return hasLine() ? m_highest : 72; }
-    bool hasPitch() const { return m_hasPitch; }
-    double pitch() const { return m_pitch; }
-    int note() const { return m_note; }
+    bool hasLine() const { return m_line.hasNotes(); }
+    int lowestNote() const { return m_line.lowestShown(); }
+    int highestNote() const { return m_line.highestShown(); }
+    bool hasPitch() const { return m_reading.has; }
+    double pitch() const { return m_reading.pitch; }
+    int note() const { return m_reading.note; }
     QString noteName() const;
-    double cents() const { return m_cents; }
-    int liveCount() const { return int(m_live.size()); }
+    double cents() const { return m_reading.cents; }
+    int liveCount() const { return int(m_live.points().size()); }
 
     // The recorded line between two beats as flat numbers: beat, pitch (fractional MIDI number,
     // 0 = a gap), cents from the nearest in-key note; one triple per 10 ms (thinned to about
@@ -110,8 +111,8 @@ signals:
     void liveChanged();
 
 private:
-    struct Point { std::int64_t sample; float midi; };
-    QVariantList toList(const std::vector<Point>& points, double fromBeat, double toBeat, int maxPoints) const;
+    QVariantList toList(const std::vector<pitchline::Point>& points, double fromBeat, double toBeat, int maxPoints) const;
+    pitchline::Key key() const;
     std::vector<std::shared_ptr<PitchMonitor>> processors(bool playback) const;
     void listen(bool on);
     void scheduleAnalysis();
@@ -123,23 +124,20 @@ private:
     // A copy of the track's pedalboard when it plays before the monitor; null otherwise.
     std::shared_ptr<Processor> pedalboardBeforeMonitor();
     void watchPedalboard();
-    void setReading(bool has, double pitch);
+    void setReading(std::optional<double> pitch);
     void clearLive();
 
     QPointer<TrackListModelWrap> m_model;
     QPointer<QObject> m_engine;
     int m_effectsId = -1;
     bool m_active = false;
-    std::vector<Point> m_points;          // the recorded line, by song sample
-    std::vector<Point> m_live;
-    int m_lowest = 1, m_highest = 0;      // lowest > highest: no line
+    pitchline::Line m_line;               // the recorded line, by song sample
+    pitchline::LiveLine m_live;
     bool m_analysing = false;
     bool m_dirty = true;                  // the clips changed while the page was hidden
     std::uint64_t m_generation = 0;
     std::shared_ptr<std::atomic<bool>> m_cancel;
-    bool m_hasPitch = false;
-    double m_pitch = 0.0, m_cents = 0.0;
-    int m_note = -1;
+    pitchline::Reading m_reading;
     QElapsedTimer m_sinceVoiced;
     std::vector<std::weak_ptr<PitchMonitor>> m_listening;
     QTimer m_pollTimer, m_analysisTimer;

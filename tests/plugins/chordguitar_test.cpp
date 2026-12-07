@@ -10,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
 
 using namespace chords;
@@ -163,7 +164,7 @@ TEST(chordguitar, every_style_builds_two_bars_in_every_meter)
                 Pattern p;
                 buildGuitarPattern(mode, v, m[0], m[1], Part::Chord, p);
                 CHECK(p.count > 0 && !p.pedal);
-                const bool strummed = mode <= 3;
+                const bool strummed = mode <= 3 || mode == 7;
                 bool strum = false, thumb = false;
                 for (int i = 0; i < p.count; ++i) {
                     const auto& s = p.steps[std::size_t(i)];
@@ -194,6 +195,65 @@ TEST(chordguitar, every_style_builds_two_bars_in_every_meter)
     CHECK(guitarVariationName(1, 1) == "Calypso" && guitarVariationName(0, 0).empty());
     for (int mode = 1; mode < GuitarModes; ++mode)
         for (int v = 0; v < Variations; ++v) CHECK(!guitarVariationDescription(mode, v).empty());
+}
+
+namespace {
+// A pattern's strokes in its first bar, one letter each: p thumb, i m a the fingers, D down,
+// U up, c a chopped (short) down-stroke.
+std::string strokes(int mode, int variation, int numerator, int denominator)
+{
+    Pattern p;
+    buildGuitarPattern(mode, variation, numerator, denominator, Part::Chord, p);
+    std::string out;
+    for (int i = 0; i < p.count; ++i) {
+        const auto& s = p.steps[std::size_t(i)];
+        if (s.beat >= p.barBeats - 1e-9) break;
+        if (s.kind == Kind::String) out += s.degree <= RoleAltBass ? 'p' : s.degree == RoleThird ? 'i' : s.degree == RoleSecond ? 'm' : 'a';
+        else if (s.kind == Kind::StrumUp) out += 'U';
+        else out += s.length < 1.0 ? 'c' : 'D';
+    }
+    return out;
+}
+} // namespace
+
+TEST(chordguitar, arpeggios_play_the_same_figure_in_every_group)
+{
+    CHECK(strokes(5, 0, 4, 4) == "pimapima");                            // Rising, p-i-m-a
+    CHECK(strokes(5, 1, 4, 4) == "pmampmam");                            // Up and down, the same twice
+    CHECK(strokes(5, 2, 4, 4) == "piaipiai");                            // Folk reaches the top string
+    CHECK(strokes(5, 3, 4, 4) == "pamipami");                            // Wide
+    CHECK(strokes(5, 1, 3, 4) == "pimami");                              // 3/4: p-i-m-a-m-i
+    CHECK(strokes(5, 2, 3, 4) == "pimiai");
+    CHECK(strokes(5, 0, 6, 8) == "pimpim");
+    CHECK(strokes(5, 0, 7, 8) == "pipipim");                             // 2+2+3
+    // Both bars alike: the figure does not wander.
+    for (int v = 0; v < Variations; ++v) {
+        Pattern p;
+        buildGuitarPattern(5, v, 4, 4, Part::Chord, p);
+        CHECK(p.count == 16);
+        for (int i = 0; i < 8 && i + 8 < p.count; ++i) {
+            CHECK(p.steps[std::size_t(i)].degree == p.steps[std::size_t(i + 8)].degree || p.steps[std::size_t(i)].degree <= RoleAltBass);
+            CHECK(std::abs(p.steps[std::size_t(i + 8)].beat - p.steps[std::size_t(i)].beat - 4.0) < 1e-9);
+        }
+    }
+}
+
+TEST(chordguitar, rhythm_strums_are_written_out_per_meter)
+{
+    CHECK(guitarAutoplayName(7) == "Rhythm" && guitarVariationName(7, 2) == "Reggae");
+    CHECK(strokes(7, 0, 4, 4) == "DDUDDU");                              // D-DU D-DU
+    CHECK(strokes(7, 0, 3, 4) == "DDUDU");                               // D-DU-DU
+    CHECK(strokes(7, 1, 4, 4) == "DDUUDUDDUUDU");                        // D-DU-UDU in sixteenths, twice
+    CHECK(strokes(7, 2, 4, 4) == "pccpcc");                              // bass, chops on the off-beats
+    CHECK(strokes(7, 3, 4, 4) == "DDUUDU");                              // Calypso, swung
+    Pattern pop, shuffle;
+    buildGuitarPattern(7, 1, 4, 4, Part::Chord, pop);
+    CHECK(std::abs(pop.steps[2].beat - 0.75) < 1e-9);                    // the "a" of one
+    buildGuitarPattern(7, 3, 4, 4, Part::Chord, shuffle);
+    CHECK(std::abs(shuffle.steps[2].beat - (1.5 + 0.5 / 3)) < 1e-9);     // the off-beat late
+    Pattern reggae;
+    buildGuitarPattern(7, 2, 4, 4, Part::Chord, reggae);
+    CHECK(reggae.steps[1].kind == Kind::StrumDown && reggae.steps[1].length < 0.5 && reggae.steps[1].degree >= 2);
 }
 
 TEST(chordguitar, autoplay_off_strums_the_shape_low_to_high_and_lets_go_on_release)
@@ -253,6 +313,21 @@ TEST(chordguitar, a_restruck_string_ends_its_note_and_a_chord_change_keeps_commo
     // The thumb then plays Am's bass, A2.
     const auto after = rig.onsIn(at - 64, at + 64);
     CHECK(!after.empty() && after.front().key == 45);
+}
+
+TEST(chordguitar, the_player_publishes_the_shape_its_strings_play)
+{
+    Rig rig(1, 0);
+    CHECK(!rig.player.playingShape().valid());                              // nothing played yet
+    rig.press(0, 1);                                                        // Am: x02210
+    rig.run(rig.beatSample(1.0));
+    CHECK(guitar::tab(rig.player.playingShape()) == "x02210");
+    rig.press(rig.beatSample(1.0), 2);                                      // F after Am stays near: xx3211
+    rig.run(rig.beatSample(2.5));
+    CHECK(guitar::tab(rig.player.playingShape()) == "xx3211");
+    rig.player.setInstrument(InstrumentPiano);
+    rig.run(rig.beatSample(2.5) + 512);
+    CHECK(!rig.player.playingShape().valid());                              // the piano has no shape
 }
 
 TEST(chordguitar, travis_picking_alternates_the_thumb_between_bass_strings)

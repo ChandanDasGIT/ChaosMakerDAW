@@ -4,11 +4,14 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
 // What the export dialog decides: file names, which formats exist, the message when an export
 // cannot start, and the job that renders the song and writes the file.
+class Project;
+
 namespace exportdialog {
 
 // "wav16", "wav24", "wav32f" or "mp3".
@@ -23,6 +26,16 @@ std::string withExtension(std::string_view path, std::string_view extension);
 
 // Why Export did not start: an empty song, or a recording / export already running.
 std::string cannotStartMessage(bool nothingToExport);
+
+// Where the song's audio ends, in beats.
+double songEndBeats(const Project& project);
+// What to render: the time selection, or (none) the whole song, plus a tail of 0..10 s.
+// Nothing when there is nothing to render.
+std::optional<songrender::Options> renderOptions(const Project& project, double startBeat, double endBeat,
+                                                 double tailSeconds, double bpm);
+inline constexpr std::string_view Exporting = "Exporting\u2026";
+double renderProgress(double rendered) noexcept;   // the render is 90 % of the job
+double finalProgress(bool ok) noexcept;
 
 struct FileOptions {
     std::string path;

@@ -587,6 +587,23 @@ void ChordPlayer::publishActive() noexcept
     m_activeBass.store(m_strip >= 0 && m_bass, std::memory_order_relaxed);
     m_activeZone.store(m_zone, std::memory_order_relaxed);
     m_running.store(m_strip >= 0 && !m_held && mode != chords::AutoplayOff, std::memory_order_relaxed);
+    std::uint32_t packed = 0;
+    if (guitar())
+        for (int i = 0; i < chords::guitar::Strings; ++i)
+            packed |= std::uint32_t(std::clamp(m_shape.frets[std::size_t(i)] + 1, 0, 31)) << (5 * i);
+    m_activeShape.store(packed, std::memory_order_relaxed);
+}
+
+chords::guitar::Shape ChordPlayer::playingShape() const noexcept
+{
+    const std::uint32_t packed = m_activeShape.load(std::memory_order_relaxed);
+    chords::guitar::Shape shape;
+    for (int i = 0; i < chords::guitar::Strings; ++i) {
+        const int fret = int((packed >> (5 * i)) & 31u) - 1;
+        shape.frets[std::size_t(i)] = fret;
+        if (fret >= 0) ++shape.count;
+    }
+    return shape;
 }
 
 void ChordPlayer::process(ProcessContext& context) noexcept

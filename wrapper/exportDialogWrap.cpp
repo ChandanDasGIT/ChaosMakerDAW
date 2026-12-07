@@ -23,12 +23,7 @@ double ExportDialogWrap::songEndBeats() const
 {
     const auto* controller = engine();
     const auto* model = controller ? controller->projectModel() : nullptr;
-    if (!model) return 0.0;
-    double end = 0.0;
-    for (const auto& track : model->project().tracks())
-        for (const auto& clip : track->audioClips)
-            end = std::max(end, model->project().tempo().beatAt(clip.start + clip.length));
-    return end;
+    return model ? exportdialog::songEndBeats(model->project()) : 0.0;
 }
 
 bool ExportDialogWrap::startExport(const QUrl& file, double startBeat, double endBeat, const QString& format,
@@ -38,26 +33,16 @@ bool ExportDialogWrap::startExport(const QUrl& file, double startBeat, double en
     auto* model = controller ? controller->projectModel() : nullptr;
     if (!model || m_exporting || controller->takeBusy() || controller->recording() || !file.isLocalFile()) return false;
     if (!exportdialog::isFormat(format.toStdString())) return false;
-    if (!(endBeat > startBeat)) { startBeat = 0.0; endBeat = songEndBeats(); }
-    if (!std::isfinite(startBeat) || !std::isfinite(endBeat) || startBeat < 0 || endBeat <= startBeat) return false;
-    const auto& tempo = model->project().tempo();
-    const double rate = tempo.sampleRate() > 1000 ? tempo.sampleRate() : 48000.0;
-    songrender::Options render;
-    render.sampleRate = rate;
-    render.start = tempo.sampleAt(startBeat);
-    render.length = tempo.sampleAt(endBeat) - render.start;
-    render.tail = std::llround(std::clamp(std::isfinite(tailSeconds) ? tailSeconds : 0.0, 0.0, 10.0) * rate);
-    render.bpm = controller->bpm();
-    render.masterVolume = model->project().masterVolume();
-    render.masterMuted = model->project().masterMuted();
-    if (render.length <= 0) return false;
+    const auto planned = exportdialog::renderOptions(model->project(), startBeat, endBeat, tailSeconds, controller->bpm());
+    if (!planned) return false;
+    const auto render = *planned;
 
     auto snapshot = controller->suspendForOfflineRender();
     m_exporting = true;
     m_exportProgress = 0.0;
     m_cancel = std::make_shared<std::atomic<bool>>(false);
     emit exportChanged();
-    controller->showTransportMessage(QStringLiteral("Exporting…"));
+    controller->showTransportMessage(QString::fromUtf8(exportdialog::Exporting.data(), qsizetype(exportdialog::Exporting.size())));
 
     exportdialog::FileOptions options;
     options.path = file.toLocalFile().toStdString();
@@ -74,7 +59,7 @@ bool ExportDialogWrap::startExport(const QUrl& file, double startBeat, double en
             [self](double done) {
                 if (self) QMetaObject::invokeMethod(self, [self, done] {
                     if (!self) return;
-                    self->m_exportProgress = done * 0.9;
+                    self->m_exportProgress = exportdialog::renderProgress(done);
                     emit self->exportChanged();
                 }, Qt::QueuedConnection);
             },
@@ -86,7 +71,7 @@ bool ExportDialogWrap::startExport(const QUrl& file, double startBeat, double en
             if (!self) return;
             if (auto* controller = self->engine()) controller->resumeAfterOfflineRender(message);
             self->m_exporting = false;
-            self->m_exportProgress = ok ? 1.0 : 0.0;
+            self->m_exportProgress = exportdialog::finalProgress(ok);
             emit self->exportChanged();
             emit self->exportFinished(ok, message);
         }, Qt::QueuedConnection);

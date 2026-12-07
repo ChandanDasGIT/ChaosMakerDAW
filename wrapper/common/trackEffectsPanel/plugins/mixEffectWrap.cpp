@@ -81,21 +81,16 @@ QVariantList MixEffectWrap::cards() const
     QVariantList result;
     const auto* spec = mixfx::find(m_type.toStdString());
     if (!spec) return result;
-    for (const auto& c : spec->controls) {
-        const QString card = text(c.card);
-        if (result.isEmpty() || result.last().toMap().value("title").toString() != card)
-            result.append(QVariantMap{{"title", card}, {"controls", QVariantList{}}});
-        QStringList choices;
-        for (const auto& choice : c.choices) choices << text(choice);
-        const char* kind = c.kind == mixfx::ControlKind::Choice ? "choice"
-                         : c.kind == mixfx::ControlKind::Switch ? "switch" : "slider";
-        auto map = result.last().toMap();
-        auto controls = map.value("controls").toList();
-        controls.append(QVariantMap{{"id", text(c.id)}, {"name", text(c.name)}, {"kind", QString::fromLatin1(kind)},
-                                    {"min", c.min}, {"max", c.max}, {"default", c.def}, {"unit", text(c.unit)},
-                                    {"choices", choices}});
-        map["controls"] = controls;
-        result.last() = map;
+    for (const auto& card : mixfx::cards(*spec)) {
+        QVariantList controls;
+        for (const auto* c : card.controls) {
+            QStringList choices;
+            for (const auto& choice : c->choices) choices << text(choice);
+            controls.append(QVariantMap{{"id", text(c->id)}, {"name", text(c->name)}, {"kind", text(mixfx::kindName(c->kind))},
+                                        {"min", c->min}, {"max", c->max}, {"default", c->def}, {"unit", text(c->unit)},
+                                        {"choices", choices}});
+        }
+        result.append(QVariantMap{{"title", text(card.title)}, {"controls", controls}});
     }
     return result;
 }
@@ -127,19 +122,15 @@ void MixEffectWrap::setBypassed(bool bypassed)
 {
     if (!m_model) return;
     auto settings = m_model->mixEffect(m_trackId, m_type.toStdString());
-    if (!settings || settings->bypassed == bypassed) return;
-    settings->bypassed = bypassed;
-    m_model->setMixEffect(m_trackId, m_type, *settings);
+    if (settings && mixfx::withBypass(*settings, bypassed)) m_model->setMixEffect(m_trackId, m_type, *settings);
 }
 
 bool MixEffectWrap::setValue(const QString& id, double value)
 {
     const auto* spec = mixfx::find(m_type.toStdString());
-    if (!m_model || !spec || !mixfx::findControl(*spec, id.toStdString()) || !std::isfinite(value)) return false;
-    auto settings = m_model->mixEffect(m_trackId, m_type.toStdString());
-    if (!settings) return false;
-    settings->values[id.toStdString()] = float(value);
-    return m_model->setMixEffect(m_trackId, m_type, *settings);
+    auto settings = m_model && spec ? m_model->mixEffect(m_trackId, m_type.toStdString()) : std::nullopt;
+    return settings && mixfx::withValue(*spec, *settings, id.toStdString(), value)
+        && m_model->setMixEffect(m_trackId, m_type, *settings);
 }
 
 bool MixEffectWrap::resetValue(const QString& id)
@@ -153,41 +144,14 @@ QString MixEffectWrap::formatValue(const QString& id, double value) const
 {
     const auto* spec = mixfx::find(m_type.toStdString());
     const auto* c = spec ? mixfx::findControl(*spec, id.toStdString()) : nullptr;
-    if (!c || !std::isfinite(value)) return QString();
-    if (c->kind == mixfx::ControlKind::Switch) return value >= 0.5 ? QStringLiteral("On") : QStringLiteral("Off");
-    if (c->kind == mixfx::ControlKind::Choice) {
-        const auto index = std::size_t(std::clamp<long>(std::lround(value), 0, long(c->choices.size()) - 1));
-        return c->choices.empty() ? QString() : text(c->choices[index]);
-    }
-    const QString unit = text(c->unit);
-    const QString minus = QStringLiteral("−");
-    const auto signedNumber = [&](double v, int decimals) {
-        const QString n = QString::number(std::abs(v), 'f', decimals);
-        return v < -0.0005 ? minus + n : n;
-    };
-    if (unit == QLatin1String("Hz"))
-        return value >= 1000.0 ? QString::number(value / 1000.0, 'f', value >= 10000.0 ? 1 : 2) + QStringLiteral(" kHz")
-                               : QString::number(value, 'f', 0) + QStringLiteral(" Hz");
-    if (unit == QLatin1String("ms"))
-        return value >= 1000.0 ? QString::number(value / 1000.0, 'f', 2) + QStringLiteral(" s")
-                               : QString::number(value, 'f', value < 10.0 ? 1 : 0) + QStringLiteral(" ms");
-    if (unit == QLatin1String("s")) return QString::number(value, 'f', value < 10.0 ? 2 : 1) + QStringLiteral(" s");
-    if (unit == QLatin1String(":1")) return QString::number(value, 'f', 1) + QStringLiteral(":1");
-    if (unit == QLatin1String("x")) return QString::number(value, 'f', 2) + QStringLiteral("\u00d7");
-    if (unit == QLatin1String("%")) return QString::number(value, 'f', 0) + QStringLiteral(" %");
-    if (unit == QLatin1String("dB")) return signedNumber(value, 1) + QStringLiteral(" dB");
-    if (unit.isEmpty()) return signedNumber(value, 2);
-    return signedNumber(value, 1) + QLatin1Char(' ') + unit;
+    return c ? QString::fromStdString(mixfx::valueText(*c, value)) : QString();
 }
 
 double MixEffectWrap::step(const QString& id) const
 {
     const auto* spec = mixfx::find(m_type.toStdString());
     const auto* c = spec ? mixfx::findControl(*spec, id.toStdString()) : nullptr;
-    if (!c) return 0.0;
-    if (c->kind != mixfx::ControlKind::Slider) return 1.0;
-    const double range = c->max - c->min;
-    return range <= 2.0 ? 0.01 : range <= 30.0 ? 0.1 : 1.0;
+    return c ? mixfx::step(*c) : 0.0;
 }
 
 void MixEffectWrap::pollMeter()
@@ -196,7 +160,7 @@ void MixEffectWrap::pollMeter()
     if (m_engine)
         QMetaObject::invokeMethod(m_engine, "mixEffectReductionDb", Q_RETURN_ARG(double, db),
                                   Q_ARG(int, m_trackId), Q_ARG(QString, m_type));
-    if (std::abs(db - m_reductionDb) < 0.05) return;
+    if (!mixfx::reductionMoved(m_reductionDb, db)) return;
     m_reductionDb = db;
     emit reductionChanged();
 }

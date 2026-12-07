@@ -1,8 +1,9 @@
 #include "filePickerWrap.h"
 
+#include "common/filepicker.h"
+
 #include <QDir>
 #include <QFileInfo>
-#include <QRegularExpression>
 #include <QStorageInfo>
 
 namespace {
@@ -47,9 +48,7 @@ QVariantList FilePickerWrap::crumbs(const QUrl& folder) const
     QDir dir(toPath(folder));
     for (;;) {
         const QString path = dir.absolutePath();
-        // A root shows as "/" or "C:".
-        const QString name = dir.isRoot() ? (path == QStringLiteral("/") ? path : path.chopped(path.endsWith(u'/') ? 1 : 0))
-                                          : dir.dirName();
+        const QString name = QString::fromStdString(filepicker::crumbName(path.toStdString(), dir.isRoot(), dir.dirName().toStdString()));
         out.prepend(place(name, path));
         if (dir.isRoot() || !dir.cdUp()) break;
     }
@@ -63,17 +62,10 @@ QVariantList FilePickerWrap::drives() const
         const QString root = volume.rootPath();
         if (!volume.isValid() || !volume.isReady()) continue;
 #if defined(Q_OS_WIN)
-        const QString letter = root.left(2);   // every drive: "Data (D:)"
-        const QString label = volume.name();
-        out.append(place(label.isEmpty() ? letter : QStringLiteral("%1 (%2)").arg(label, letter), root));
+        out.append(place(QString::fromStdString(filepicker::driveName(volume.name().toStdString(), root.toStdString())), root));
 #else
-        // The system's own mounts are left out: other disks and USB sticks only.
-        if (!root.startsWith(QStringLiteral("/mnt/")) && !root.startsWith(QStringLiteral("/media/"))
-            && !root.startsWith(QStringLiteral("/run/media/")))
-            continue;
-        QString name = volume.displayName();
-        if (name.isEmpty() || name == root) name = root.section(u'/', -1);
-        out.append(place(name, root));
+        if (!filepicker::offersVolume(root.toStdString())) continue;
+        out.append(place(QString::fromStdString(filepicker::volumeName(volume.displayName().toStdString(), root.toStdString())), root));
 #endif
     }
     return out;
@@ -98,30 +90,24 @@ QString FilePickerWrap::fileName(const QUrl& url) const { return QFileInfo(toPat
 
 QString FilePickerWrap::withSuffix(const QString& name, const QString& suffix) const
 {
-    const QString clean = suffix.startsWith(u'.') ? suffix.mid(1) : suffix;
-    if (name.isEmpty() || clean.isEmpty() || name.endsWith(u'.' + clean, Qt::CaseInsensitive)) return name;
-    return name + u'.' + clean;
+    return QString::fromStdString(filepicker::withSuffix(name.toStdString(), suffix.toStdString()));
 }
 
 QStringList FilePickerWrap::filterPatterns(const QString& filter) const
 {
-    static const QRegularExpression inBrackets(QStringLiteral("\\(([^)]*)\\)"));
-    const auto match = inBrackets.match(filter);
-    const QString list = match.hasMatch() ? match.captured(1) : filter;
-    return list.split(u' ', Qt::SkipEmptyParts);
+    QStringList out;
+    for (const auto& pattern : filepicker::filterPatterns(filter.toStdString())) out.append(QString::fromStdString(pattern));
+    return out;
 }
 
 QString FilePickerWrap::filterLabel(const QString& filter) const
 {
-    const int bracket = filter.indexOf(u'(');
-    return (bracket > 0 ? filter.left(bracket) : filter).trimmed();
+    return QString::fromStdString(filepicker::filterLabel(filter.toStdString()));
 }
 
 bool FilePickerWrap::matchesFilter(const QString& name, const QStringList& patterns) const
 {
-    for (const QString& pattern : patterns) {
-        const auto re = QRegularExpression::fromWildcard(pattern, Qt::CaseInsensitive);
-        if (re.match(name).hasMatch()) return true;
-    }
-    return false;
+    std::vector<std::string> list;
+    for (const auto& pattern : patterns) list.push_back(pattern.toStdString());
+    return filepicker::matchesFilter(name.toStdString(), list);
 }

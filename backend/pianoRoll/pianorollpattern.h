@@ -15,6 +15,8 @@ public:
     bool resizeNote(int noteId, double newLengthBeats);
     // Sets the velocity, and new notes use it from now on (newNoteVelocity).
     bool setNoteVelocity(int noteId, int velocity);
+    // Each (note id, velocity), clamped; only notes whose velocity changes. True when any did.
+    bool setNoteVelocities(const std::vector<std::pair<int, int>>& velocities);
 
     // Selects the note; new notes take its velocity from now on (the note last clicked).
     void selectNote(int noteId, bool addToSelection = false);
@@ -45,6 +47,7 @@ public:
     void setNewNoteVelocity(int velocity) noexcept;
 
     const std::vector<MidiNote>& notes() const noexcept { return m_notes; }
+    double endBeats() const noexcept;   // where the last note ends (0 without notes)
     int selectedCount() const noexcept;
     const MidiNote* findNote(int noteId) const noexcept;
     MidiNote* findNote(int noteId) noexcept;

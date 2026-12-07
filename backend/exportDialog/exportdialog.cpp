@@ -2,6 +2,10 @@
 
 #include "common/audiofile/mp3writer.h"
 #include "common/audiofile/wavwriter.h"
+#include "common/session/project.h"
+
+#include <algorithm>
+#include <cmath>
 
 #include <exception>
 #include <filesystem>
@@ -74,3 +78,37 @@ exportdialog::Result exportdialog::exportSong(std::unique_ptr<EngineSnapshot> sn
     }
     return result;
 }
+
+namespace exportdialog {
+
+double songEndBeats(const Project& project)
+{
+    double end = 0.0;
+    for (const auto& track : project.tracks())
+        for (const auto& clip : track->audioClips) end = std::max(end, project.tempo().beatAt(clip.start + clip.length));
+    return end;
+}
+
+std::optional<songrender::Options> renderOptions(const Project& project, double startBeat, double endBeat,
+                                                 double tailSeconds, double bpm)
+{
+    if (!(endBeat > startBeat)) { startBeat = 0.0; endBeat = songEndBeats(project); }
+    if (!std::isfinite(startBeat) || !std::isfinite(endBeat) || startBeat < 0 || endBeat <= startBeat) return std::nullopt;
+    const auto& tempo = project.tempo();
+    const double rate = tempo.sampleRate() > 1000 ? tempo.sampleRate() : 48000.0;
+    songrender::Options render;
+    render.sampleRate = rate;
+    render.start = tempo.sampleAt(startBeat);
+    render.length = tempo.sampleAt(endBeat) - render.start;
+    render.tail = std::llround(std::clamp(std::isfinite(tailSeconds) ? tailSeconds : 0.0, 0.0, 10.0) * rate);
+    render.bpm = bpm;
+    render.masterVolume = project.masterVolume();
+    render.masterMuted = project.masterMuted();
+    if (render.length <= 0) return std::nullopt;
+    return render;
+}
+
+double renderProgress(double rendered) noexcept { return rendered * 0.9; }
+double finalProgress(bool ok) noexcept { return ok ? 1.0 : 0.0; }
+
+} // namespace exportdialog

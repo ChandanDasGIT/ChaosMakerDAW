@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 #include <array>
 
@@ -56,6 +57,8 @@ bool operator==(const Settings&, const Settings&) noexcept;
 
 double attackSeconds(double attack) noexcept;
 double releaseSeconds(double release) noexcept;
+std::string attackText(double attack);     // "As recorded" for the samples' own attack, else seconds
+std::string releaseText(double release);
 // Level at velocity 1 against velocity 127, in dB (0 or less).
 double dynamicsRangeDb(double dynamics) noexcept;
 // The low-pass cutoff for a brightness, in Hz; 0 for none (brightness 1: as recorded).

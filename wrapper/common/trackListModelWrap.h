@@ -310,6 +310,8 @@ public:
     Q_INVOKABLE QVariantList duplicateClips(const QVariantList& ids, double beatOffset = 0.0, bool ripple = false);
     // Time selection edits (restMap G15) on every track, clips and volume-envelope points.
     Q_INVOKABLE bool copyRange(double startBeat, double endBeat);
+    // The timeline's clipboard edits (TrackList::Edit), with every view told what changed.
+    TrackList::Edit applyEdit(const TrackList::Edit& edit);
     Q_INVOKABLE bool cutRange(double startBeat, double endBeat, bool ripple);
     Q_INVOKABLE bool deleteRange(double startBeat, double endBeat, bool ripple);
     Q_INVOKABLE void setTempo(double bpm, int numerator, int denominator);
@@ -423,6 +425,11 @@ private:
     int rowForTrackId(int trackId) const;
     int appendTrack(const std::function<int()>& insert);
     bool notifyTrackChanged(int trackId, int role, TrackList::Change change);
+public:
+    // An FX chain file's plan put on a track (TrackList::importEffectChain), with every view
+    // and the engine told what changed.
+    void importEffectChain(int trackId, const persistence::chainjson::ImportPlan& plan);
+private:
 
     TrackList m_state;
     // These aliases keep the batch-6 serialization/snapshot adapters on the same backend state.

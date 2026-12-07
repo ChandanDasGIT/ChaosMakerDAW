@@ -4,6 +4,8 @@
 #include <optional>
 
 #include "common/session/project.h"
+
+namespace persistence::chainjson { struct ImportPlan; }
 #include "common/core/audiodata.h"
 
 #include <mutex>
@@ -101,6 +103,17 @@ public:
     Change nextTake(const std::vector<int>& ids);
     Change deleteActiveTake(const std::vector<int>& ids);
     Change cropToActiveTake(const std::vector<int>& ids);
+    // One of the above by name: "set" (take `index`), "next", "delete" or "crop"; nothing for
+    // another name.
+    Change takeAction(const std::vector<int>& ids, std::string_view action, int index);
+    // "reverse", "invertPolarity" or "normalise".
+    static std::optional<ClipTool> clipToolNamed(std::string_view name) noexcept;
+    // A clip's name on its effects page: its file's name.
+    static std::string clipEffectsName(const AudioClip& clip);
+    // Selects the clip, on whichever track holds it; a negative id clears the selection.
+    void selectClipById(int clipId);
+    // Sets all ten EQ bands of a track, the master or a clip: "" when done, otherwise why not.
+    std::string applyEqBands(int effectsId, const std::array<float, 10>& bands);
     std::shared_ptr<const AudioData> audioFor(const std::string& path) const;
     void replaceDocument(Project project, AudioMap audio, MediaPaths paths);
     void adoptDocument(TrackList&& candidate);
@@ -178,6 +191,16 @@ public:
     int addTrackEffect(int trackId, const std::string& type); // new effect id, or -1
     Change removeTrackEffect(int trackId, int effectId);
     Change moveTrackEffect(int trackId, int effectId, int toIndex);
+    // An FX chain file's plan put on a track: a Chords track's instrument first (its page
+    // follows it), the removable effects replaced by the file's, the file's order, then each
+    // setting. What changed, for the views and the engine.
+    struct ChainImport {
+        bool chords = false, chordsInstrument = false, effects = false, eq = false, chaosEq = false;
+        bool harmonium = false, drumkit = false, electrodrums = false, piano = false, synth = false;
+        bool bass = false, acousticGuitar = false, strings = false;
+        std::vector<std::string> mixEffects;
+    };
+    ChainImport importEffectChain(int trackId, const persistence::chainjson::ImportPlan& plan);
     double masterVolume() const noexcept { return m_project.masterVolume(); }
     Change setMasterVolume(double volume);
     bool masterMuted() const noexcept { return m_project.masterMuted(); }
@@ -250,6 +273,27 @@ public:
     struct EnvelopeCurveSample { double beat; double level; };
     std::vector<EnvelopeCurveSample> envelopeCurve(int trackId, double fromBeat, double toBeat, int steps) const;
     bool removeAudioClip(int trackId, int clipId);
+    // A timeline selection's clipboard edits: a time range on every track, or the selected clips.
+    // Each says which views it reaches (a ripple or an envelope moves all content).
+    struct Selection {
+        bool range = false;
+        double start = 0.0, end = 0.0;
+        std::vector<int> clipIds;
+        bool ripple = false;
+    };
+    enum class Reach { None, Clips, Content };
+    struct Edit {
+        bool accepted = false;
+        bool clipboard = false;   // the clipboard changed
+        Reach reach = Reach::None;
+        int trackId = -1;         // Clips on this track only (-1: any)
+        std::vector<int> clipIds; // clips cut, pasted or added
+    };
+    Edit copySelection(const Selection& selection);
+    Edit cutSelection(const Selection& selection);
+    Edit deleteSelection(const Selection& selection);
+    Edit pasteAt(int trackId, double beat, bool ripple);
+    Edit duplicateSelection(const std::vector<int>& ids, double beatOffset, bool ripple);
     bool copyClips(const std::vector<int>& ids);
     // ripple (restMap G15, "ripple all tracks" for ranges and paste, the clip's own track for
     // clip deletes): close the gap a delete leaves, or make room for what is pasted or duplicated.

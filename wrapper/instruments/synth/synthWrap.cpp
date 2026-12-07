@@ -9,36 +9,6 @@
 
 namespace {
 
-// What the page shows for each choice id.
-QString choiceTitle(std::string_view key, std::string_view id)
-{
-    if (key == "lfo.division") {
-        const int i = std::stoi(std::string(id));
-        return QString::fromUtf8(tempo::divisionNames[std::size_t(i)]);
-    }
-    static const QVariantMap titles{
-        {"saw", "Saw"}, {"pulse", "Pulse"}, {"triangle", "Triangle"}, {"sine", "Sine"},
-        {"square", "Square"}, {"random", "Random"},
-        {"lowpass12", "Low-pass 12 dB"}, {"lowpass24", "Low-pass 24 dB"},
-        {"highpass", "High-pass"}, {"bandpass", "Band-pass"},
-        {"pitch", "Pitch"}, {"filter", "Filter"}, {"volume", "Volume"}, {"pulsewidth", "Pulse width"},
-        {"poly", "Poly"}, {"mono", "Mono"}, {"legato", "Legato"},
-    };
-    const auto name = QString::fromUtf8(id.data(), qsizetype(id.size()));
-    return titles.value(name, name).toString();
-}
-
-QString kindName(synth::ControlKind kind)
-{
-    switch (kind) {
-    case synth::ControlKind::Number: return QStringLiteral("number");
-    case synth::ControlKind::Integer: return QStringLiteral("integer");
-    case synth::ControlKind::Toggle: return QStringLiteral("toggle");
-    case synth::ControlKind::Choice: return QStringLiteral("choice");
-    }
-    return {};
-}
-
 QString text(std::string_view s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
 
 } // namespace
@@ -110,7 +80,7 @@ QVariantMap SynthWrap::values() const
         switch (c.kind) {
         case synth::ControlKind::Number: value = v; break;
         case synth::ControlKind::Integer: value = int(std::lround(v)); break;
-        case synth::ControlKind::Toggle: value = v >= 0.5; break;
+        case synth::ControlKind::Toggle: value = synth::toggleOn(v); break;
         case synth::ControlKind::Choice: value = text(c.choices[std::size_t(std::lround(v))]); break;
         }
         map.insert(text(c.key), value);
@@ -122,11 +92,11 @@ QVariantMap SynthWrap::controls() const
 {
     QVariantMap map;
     for (const auto& c : synth::controls()) {
-        QVariantMap entry{{"kind", kindName(c.kind)}, {"min", c.min}, {"max", c.max}};
+        QVariantMap entry{{"kind", text(synth::kindName(c.kind))}, {"min", c.min}, {"max", c.max}};
         if (c.kind == synth::ControlKind::Choice) {
             QVariantList choices;
             for (const auto id : c.choices)
-                choices.append(QVariantMap{{"id", text(id)}, {"title", choiceTitle(c.key, id)}});
+                choices.append(QVariantMap{{"id", text(id)}, {"title", QString::fromStdString(synth::choiceTitle(c.key, id))}});
             entry.insert("choices", choices);
         }
         map.insert(text(c.key), entry);
@@ -163,7 +133,7 @@ bool SynthWrap::resetToDefaults()
 QString SynthWrap::folder() const
 {
     if (!m_folder.isEmpty()) return m_folder;
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/synth-presets");
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QLatin1Char('/') + text(SynthPresetStore::FolderName);
 }
 
 void SynthWrap::setFolder(const QString& folder)
@@ -216,9 +186,9 @@ void SynthWrap::succeed()
 
 bool SynthWrap::loadPreset(const QString& name)
 {
-    if (!valid()) return fail(QStringLiteral("Pick a synth track first."));
+    if (!valid()) return fail(text(SynthPresetStore::PickTrack));
     const auto preset = store().find(name.toStdString());
-    if (!preset) return fail(QStringLiteral("There is no preset named \"%1\".").arg(name));
+    if (!preset) return fail(QString::fromStdString(SynthPresetStore::notFound(name.toStdString())));
     succeed();
     m_chosen = QString::fromStdString(preset->name);
     const bool ok = commit(preset->settings);
@@ -228,7 +198,7 @@ bool SynthWrap::loadPreset(const QString& name)
 
 bool SynthWrap::savePreset(const QString& name, bool replace)
 {
-    if (!valid()) return fail(QStringLiteral("Pick a synth track first."));
+    if (!valid()) return fail(text(SynthPresetStore::PickTrack));
     std::string error;
     if (!store().save({name.toStdString(), m_s, false}, replace, error)) return fail(QString::fromStdString(error));
     succeed();

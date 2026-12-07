@@ -38,6 +38,8 @@ public:
         // can hold seconds of audio), remade by remakeMixEffects(); settings by syncTrackEq.
         std::map<std::string, std::shared_ptr<MixEffect>, std::less<>> mixEffects;
         std::map<std::string, std::shared_ptr<MixEffect>, std::less<>> playbackMixEffects;
+        // How far a mix effect turns the track down now: the more of its two instances.
+        float reductionDb(std::string_view type) const;
         std::shared_ptr<Processor> chain;
         std::shared_ptr<Processor> playbackChain;
         int inputChannel = -1;

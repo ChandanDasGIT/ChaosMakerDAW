@@ -40,6 +40,8 @@ public:
     int keyVelocity(int key) const noexcept;
     std::uint32_t presses(int key) const noexcept;
     int pedal() const noexcept { return m_pedal.load(std::memory_order_relaxed); }
+    static constexpr int SustainController = 64;
+    static constexpr int pedalValue(bool down) noexcept { return down ? 127 : 0; }
 
     const Sampler& sampler() const noexcept { return *m_sampler; }
     const std::shared_ptr<piano::Library>& library() const noexcept { return m_library; }

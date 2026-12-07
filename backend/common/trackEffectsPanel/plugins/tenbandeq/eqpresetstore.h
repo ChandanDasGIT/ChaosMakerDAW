@@ -16,6 +16,8 @@ struct EqPresetData {
 class EqPresetStore {
 public:
     static constexpr std::size_t MaxPresetFileSize = 64 * 1024; // 64 KB
+    static constexpr std::string_view NotLocalSave = "Choose a local file for an existing track.";
+    static constexpr std::string_view NotLocalLoad = "Choose a local EQ preset.";
 
     static std::vector<std::string> factoryPresetNames();
     static std::optional<std::array<float, 10>> factoryPresetGains(int index);

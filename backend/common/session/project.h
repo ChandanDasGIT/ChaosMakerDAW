@@ -64,6 +64,7 @@ struct FadeSpan { std::int64_t start = 0, length = 0, fadeIn = 0, fadeOut = 0; }
 void playedFades(std::vector<FadeSpan>& clips);
 
 enum class TrackKind { Audio, Instrument };
+inline const char* trackKindName(TrackKind kind) noexcept { return kind == TrackKind::Instrument ? "instrument" : "audio"; }
 
 // A track's effect data (chain, EQ, Chaos EQ, mixing plugins) is its EffectState part.
 struct Track : EffectState {
@@ -118,6 +119,19 @@ struct Track : EffectState {
     // (effectchain::initialEffects), with a Chords track's instrument page following its instrument.
     std::vector<std::string> fixedPages() const;
     static std::string chordsPage(int instrument);        // a Chords instrument's page type
+    // The instrument settings of this track's type; null when it is another type. A Chords
+    // track has piano settings too (its piano).
+    const drumkit::Settings* drumKitSettings() const { return type == "Drums" ? &drumkit : nullptr; }
+    const piano::Settings* pianoSettings() const { return type == "Piano" || type == "Chords" ? &piano : nullptr; }
+    const chords::Settings* chordsSettings() const { return type == "Chords" ? &chords : nullptr; }
+    const electrodrums::Settings* electroDrumsSettings() const { return type == "Electronic Drums" ? &electrodrums : nullptr; }
+    const synth::Settings* synthSettings() const { return type == "Synth" ? &synth : nullptr; }
+    const bass::Settings* bassSettings() const { return type == "Bass Guitar" ? &bass : nullptr; }
+    const strings::Settings* stringsSettings() const { return type == "Strings" ? &strings : nullptr; }
+    const harmonium::Settings* harmoniumSettings() const { return type == "Harmonium" ? &harmonium : nullptr; }
+    // The guitar page that edits playedGuitar(): the track's type, or a Chords track's guitar
+    // ("Acoustic Guitar" / "Nylon Guitar"); "" without one.
+    std::string guitarPageType() const;
     // MON is offered for a live audio input (guitar, vocal) and for every instrument track,
     // whose live input is MIDI (a keyboard plays it).
     bool canMonitor() const { return hasLiveInput() || kind == TrackKind::Instrument; }

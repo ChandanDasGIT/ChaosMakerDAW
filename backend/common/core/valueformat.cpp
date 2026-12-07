@@ -110,3 +110,5 @@ std::string valueformat::barBeatPosition(double beat, double beatsPerBar, double
     return std::to_string(static_cast<std::uint64_t>(bar) + 1) + '.'
         + std::to_string(static_cast<std::uint64_t>(beatInBar) + 1) + '.' + padded(hundredths, 2);
 }
+
+std::string valueformat::seconds(double value) { return fixed(value, value < 1.0 ? 2 : 1) + " s"; }

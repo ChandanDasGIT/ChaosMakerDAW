@@ -22,10 +22,10 @@ const QString PitchMonitorType = QStringLiteral("pitchmonitor");
 
 PitchMonitorWrap::PitchMonitorWrap(QObject* parent) : QObject(parent)
 {
-    m_pollTimer.setInterval(33);
+    m_pollTimer.setInterval(pitchline::PollMs);
     connect(&m_pollTimer, &QTimer::timeout, this, &PitchMonitorWrap::poll);
     m_analysisTimer.setSingleShot(true);
-    m_analysisTimer.setInterval(250);                      // a drag sends many changes: wait for the last
+    m_analysisTimer.setInterval(pitchline::SettleMs);
     connect(&m_analysisTimer, &QTimer::timeout, this, &PitchMonitorWrap::startAnalysis);
 }
 
@@ -37,30 +37,12 @@ PitchMonitorWrap::~PitchMonitorWrap()
 
 int PitchMonitorWrap::ownerTrack() const
 {
-    if (!m_model) return -1;
-    const auto& project = m_model->domain().project();
-    int track = -1;
-    if (project.clipOfEffects(m_effectsId, &track)) return track;
-    return project.findTrack(m_effectsId) ? m_effectsId : -1;
+    return m_model ? pitchline::ownerTrack(m_model->domain().project(), m_effectsId) : -1;
 }
 
 bool PitchMonitorWrap::beforeMonitor(int ownerId, const QString& type) const
 {
-    if (!m_model || type == PitchMonitorType) return false;
-    const auto* state = m_model->domain().project().effects(ownerId);
-    if (!state) return false;
-    const auto& project = m_model->domain().project();
-    const bool own = ownerId == m_effectsId;
-    // A clip's effects reach a track's monitor whole; the owner's own only up to the monitor.
-    if (!own) {
-        int track = -1;
-        if (!project.clipOfEffects(ownerId, &track) || track != m_effectsId) return false;
-    }
-    for (const auto& slot : state->effects) {
-        if (own && slot.type == PitchMonitorType.toStdString()) return false;
-        if (slot.type == type.toStdString()) return true;
-    }
-    return false;
+    return m_model && pitchline::beforeMonitor(m_model->domain().project(), m_effectsId, ownerId, type.toStdString());
 }
 
 std::shared_ptr<Processor> PitchMonitorWrap::pedalboardBeforeMonitor()
@@ -120,7 +102,7 @@ void PitchMonitorWrap::setTrackModel(QObject* model)
             if (id != m_effectsId || type != PitchMonitorType) return;
             emit keyChanged();
             emit curveChanged();                           // the cents follow the key
-            setReading(m_hasPitch, m_pitch);
+            setReading(m_reading.has ? std::optional<double>(m_reading.pitch) : std::nullopt);
         }));
     }
     watchPedalboard();
@@ -136,10 +118,9 @@ void PitchMonitorWrap::setEffectsId(int id)
     listen(false);
     m_effectsId = id;
     watchPedalboard();
-    m_points.clear();
-    m_lowest = 1; m_highest = 0;
+    m_line = {};
     clearLive();
-    setReading(false, 0.0);
+    setReading(std::nullopt);
     if (m_active) listen(true);
     m_dirty = true;
     scheduleAnalysis();
@@ -169,24 +150,18 @@ void PitchMonitorWrap::setActive(bool on)
         if (m_dirty) startAnalysis();
     } else {
         m_pollTimer.stop();
-        setReading(false, 0.0);
+        setReading(std::nullopt);
     }
     emit activeChanged();
 }
 
-int PitchMonitorWrap::keyTonic() const
+pitchline::Key PitchMonitorWrap::key() const
 {
-    const auto settings = m_model ? m_model->mixEffect(m_effectsId, mixfx::PitchMonitor) : std::nullopt;
-    const auto* spec = mixfx::find(mixfx::PitchMonitor);
-    return settings && spec ? int(mixfx::value(*spec, *settings, "key")) : 0;
+    return pitchline::keyOf(m_model ? m_model->mixEffect(m_effectsId, mixfx::PitchMonitor) : std::nullopt);
 }
 
-int PitchMonitorWrap::scale() const
-{
-    const auto settings = m_model ? m_model->mixEffect(m_effectsId, mixfx::PitchMonitor) : std::nullopt;
-    const auto* spec = mixfx::find(mixfx::PitchMonitor);
-    return settings && spec ? int(mixfx::value(*spec, *settings, "scale")) : int(musickey::Scale::Chromatic);
-}
+int PitchMonitorWrap::keyTonic() const { return key().tonic; }
+int PitchMonitorWrap::scale() const { return int(key().scale); }
 
 QString PitchMonitorWrap::keyName() const
 {
@@ -207,46 +182,28 @@ QStringList PitchMonitorWrap::scaleNames() const
     return names;
 }
 
-QString PitchMonitorWrap::noteName() const { return m_note >= 0 ? nameOf(m_note) : QString(); }
+QString PitchMonitorWrap::noteName() const { return QString::fromStdString(notenames::name(m_reading.note)); }
 
 bool PitchMonitorWrap::inKey(int note) const { return musickey::inKey(note, keyTonic(), musickey::Scale(scale())); }
 
 QString PitchMonitorWrap::nameOf(int note) const { return QString::fromStdString(notenames::name(note)); }
 
-QVariantList PitchMonitorWrap::toList(const std::vector<Point>& points, double fromBeat, double toBeat, int maxPoints) const
+QVariantList PitchMonitorWrap::toList(const std::vector<pitchline::Point>& points, double fromBeat, double toBeat, int maxPoints) const
 {
     QVariantList out;
-    if (!m_model || points.empty() || !(toBeat > fromBeat)) return out;
-    const auto& tempo = m_model->domain().project().tempo();
-    const std::int64_t from = tempo.sampleAt(std::max(0.0, fromBeat)), to = tempo.sampleAt(toBeat);
-    auto first = std::lower_bound(points.begin(), points.end(), from, [](const Point& p, std::int64_t s) { return p.sample < s; });
-    if (first != points.begin()) --first;                  // the line enters the view from the left
-    auto last = std::upper_bound(first, points.end(), to, [](std::int64_t s, const Point& p) { return s < p.sample; });
-    if (last != points.end()) ++last;
-    const auto count = std::distance(first, last);
-    const auto step = std::max<std::ptrdiff_t>(1, count / std::max(1, maxPoints));
-    const int tonic = keyTonic();
-    const auto key = musickey::Scale(scale());
-    out.reserve(qsizetype(count / step + 8) * 3);
-    for (auto it = first; it < last; it += 1) {
-        const bool gap = it->midi <= 0.0f;
-        // Thinned lines keep every gap, so they still break where the voice stops.
-        if (!gap && step > 1 && std::distance(first, it) % step != 0) continue;
-        out.append(tempo.beatAt(it->sample));
-        out.append(double(it->midi));
-        out.append(gap ? 0.0 : musickey::nearest(it->midi, tonic, key).cents);
-    }
+    if (!m_model) return out;
+    for (double v : pitchline::drawn(points, m_model->domain().project().tempo(), fromBeat, toBeat, maxPoints, key())) out.append(v);
     return out;
 }
 
 QVariantList PitchMonitorWrap::curve(double fromBeat, double toBeat, int maxPoints) const
 {
-    return toList(m_points, fromBeat, toBeat, maxPoints);
+    return toList(m_line.points, fromBeat, toBeat, maxPoints);
 }
 
 QVariantList PitchMonitorWrap::live(double fromBeat, double toBeat, int maxPoints) const
 {
-    return toList(m_live, fromBeat, toBeat, maxPoints);
+    return toList(m_live.points(), fromBeat, toBeat, maxPoints);
 }
 
 std::vector<std::shared_ptr<PitchMonitor>> PitchMonitorWrap::processors(bool playback) const
@@ -282,49 +239,38 @@ void PitchMonitorWrap::poll()
     for (std::size_t i = 0; same && i < current.size(); ++i) same = m_listening[i].lock() == current[i];
     if (!same && m_active) listen(true);
 
-    const auto liveBefore = m_live.size();
     const auto live = processors(false);
-    double latest = -1.0;
+    std::optional<double> latest;
+    bool liveChangedNow = false;
     for (const auto& fx : current) {
         const bool isLive = std::find(live.begin(), live.end(), fx) != live.end();
         PitchMonitor::Reading r;
         while (fx->read(r)) {
-            const bool voiced = r.hz > 0.0f;
-            if (voiced) {
-                latest = pitch::midiOf(r.hz);
+            if (const auto pitch = pitchline::pitchOf(r)) {
+                latest = pitch;
                 m_sinceVoiced.restart();
             }
             // The live line: the input as it is recorded or monitored while the song runs.
-            if (!isLive || !r.playing) continue;
-            if (!m_live.empty() && r.songSample < m_live.back().sample - std::int64_t(48000)) clearLive();   // a new pass
-            const float midi = voiced ? float(pitch::midiOf(r.hz)) : 0.0f;
-            if (midi == 0.0f && (m_live.empty() || m_live.back().midi == 0.0f)) continue;
-            if (m_live.size() < MaxLivePoints) m_live.push_back({r.songSample, midi});
+            if (isLive) liveChangedNow |= m_live.add(r);
         }
     }
-    if (latest > 0.0) setReading(true, latest);
-    else if (m_hasPitch && (!m_sinceVoiced.isValid() || m_sinceVoiced.elapsed() > HoldMs)) setReading(false, 0.0);
-    if (m_live.size() != liveBefore) emit liveChanged();
+    if (latest) setReading(latest);
+    else if (pitchline::readingOver(m_reading.has, m_sinceVoiced.isValid(), m_sinceVoiced.isValid() ? m_sinceVoiced.elapsed() : 0))
+        setReading(std::nullopt);
+    if (liveChangedNow) emit liveChanged();
 }
 
-void PitchMonitorWrap::setReading(bool has, double value)
+void PitchMonitorWrap::setReading(std::optional<double> pitch)
 {
-    const auto nearest = has ? musickey::nearest(value, keyTonic(), musickey::Scale(scale())) : musickey::Nearest{};
-    const int note = has ? nearest.note : -1;
-    const double cents = has ? nearest.cents : 0.0;
-    if (has == m_hasPitch && value == m_pitch && note == m_note && cents == m_cents) return;
-    m_hasPitch = has;
-    m_pitch = has ? value : 0.0;
-    m_note = note;
-    m_cents = cents;
+    const auto next = pitchline::reading(pitch, key());
+    if (next == m_reading) return;
+    m_reading = next;
     emit readingChanged();
 }
 
 void PitchMonitorWrap::clearLive()
 {
-    if (m_live.empty()) return;
-    m_live.clear();
-    emit liveChanged();
+    if (m_live.clear()) emit liveChanged();
 }
 
 void PitchMonitorWrap::reanalyse()
@@ -347,8 +293,7 @@ void PitchMonitorWrap::startAnalysis()
     m_cancel = std::make_shared<std::atomic<bool>>(false);
     const auto generation = ++m_generation;
     if (!m_model) {
-        m_points.clear();
-        m_lowest = 1; m_highest = 0;
+        m_line = {};
         emit curveChanged();
         return;
     }
@@ -360,25 +305,9 @@ void PitchMonitorWrap::startAnalysis()
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation] {
         watcher->deleteLater();
         if (generation != m_generation) return;            // a newer analysis is on its way
-        const auto points = watcher->result();
-        m_points.clear();
-        m_points.reserve(points.size());
-        m_lowest = 1; m_highest = 0;
-        for (const auto& p : points) {
-            m_points.push_back({p.sample, p.midi});
-            if (p.midi <= 0.0f) continue;
-            const int n = int(std::lround(p.midi));
-            if (m_lowest > m_highest) m_lowest = m_highest = n;
-            m_lowest = std::min(m_lowest, n);
-            m_highest = std::max(m_highest, n);
-        }
+        m_line = pitchline::Line::from(watcher->result());
         // The take that was sung live is in the line now (an edit elsewhere leaves the live line).
-        if (!m_live.empty()) {
-            const auto from = m_live.front().sample, to = m_live.back().sample;
-            if (std::any_of(m_points.begin(), m_points.end(), [from, to](const Point& p) {
-                    return p.midi > 0.0f && p.sample >= from && p.sample <= to; }))
-                clearLive();
-        }
+        if (m_live.coveredBy(m_line)) clearLive();
         m_analysing = false;
         emit analysingChanged();
         emit curveChanged();

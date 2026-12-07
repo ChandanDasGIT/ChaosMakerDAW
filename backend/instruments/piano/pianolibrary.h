@@ -56,6 +56,7 @@ public:
 
     State state() const;
     std::string message() const;          // loading, or where the piano was looked for
+
     std::string folder() const { return m_folder; }
     void waitUntilIdle();                 // tests: every request handled
 

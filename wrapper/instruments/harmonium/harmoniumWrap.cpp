@@ -94,6 +94,9 @@ bool HarmoniumWrap::resetToDefaults()
 
 QVariantList HarmoniumWrap::styles() const
 {
-    return {QVariantMap{{"id", "indian"}, {"title", "Indian"}},
-            QVariantMap{{"id", "western"}, {"title", "Western reed organ"}}};
+    QVariantList list;
+    for (const auto& style : harmonium::styleChoices())
+        list.append(QVariantMap{{"id", QString::fromUtf8(style.id.data(), qsizetype(style.id.size()))},
+                                {"title", QString::fromUtf8(style.title.data(), qsizetype(style.title.size()))}});
+    return list;
 }

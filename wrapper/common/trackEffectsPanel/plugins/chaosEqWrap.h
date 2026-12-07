@@ -1,7 +1,7 @@
 #pragma once
 
 #include "common/trackEffectsPanel/plugins/chaosEq/chaoseqcurve.h"
-#include "common/trackEffectsPanel/plugins/chaosEq/spectrumanalyzer.h"
+#include "common/trackEffectsPanel/plugins/chaosEq/chaoseqview.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -91,7 +91,7 @@ public:
     QVariantList slopes() const;
     int maxBands() const { return chaoseq::MaxBands; }
     double minFrequency() const { return eqband::MinFrequencyHz; }
-    double maxFrequency() const { return std::min(eqband::MaxFrequencyHz, sampleRate() * 0.49); }
+    double maxFrequency() const { return chaoseq::maxFrequency(sampleRate()); }
     double minGain() const { return eqband::MinGainDb; }
     double maxGain() const { return eqband::MaxGainDb; }
     double minQ() const { return eqband::MinQ; }
@@ -142,10 +142,8 @@ private:
     chaoseq::Settings m_settings;
     chaoseq::Curve m_curve;
     QVariantList m_spectrum;
-    SpectrumAnalyzer m_analyzer{4096};
-    std::vector<float> m_readBuffer;
+    chaoseq::SpectrumFeed m_feed;
     std::vector<double> m_frequencies;
     QTimer m_pollTimer;
     QElapsedTimer m_sincePoll;
-    bool m_hadAudio = false;
 };

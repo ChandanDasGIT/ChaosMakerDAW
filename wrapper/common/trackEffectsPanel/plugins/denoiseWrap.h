@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/trackEffectsPanel/plugins/denoiseview.h"
+
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
@@ -75,12 +77,7 @@ private:
     void listen(bool on);
     void clearSpectra();
     double sampleRate() const;
-    struct Feed {
-        std::vector<float> history;   // the last Denoise::Size samples
-        std::vector<double> shown;    // dB per display frequency, falling slowly
-        bool heard = false;
-    };
-    QVariantList update(Feed& feed, double elapsedSeconds);
+
 
     QPointer<TrackListModelWrap> m_model;
     QPointer<QObject> m_engine;
@@ -88,7 +85,7 @@ private:
     bool m_analyzerEnabled = false;
     std::vector<double> m_frequencies;
     std::vector<std::weak_ptr<Denoise>> m_listening;
-    Feed m_in, m_out;
+    denoiseview::Trail m_in, m_out;
     QVariantList m_input, m_output;
     QString m_message;
     QTimer m_timer;

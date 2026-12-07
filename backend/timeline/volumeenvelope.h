@@ -40,6 +40,7 @@ inline constexpr int curveShapeCount = 5;
 double curveProgress(CurveShape shape, double t) noexcept;
 // The ids saved in project files: "linear", "smooth", "fastStart", "fastEnd", "hold".
 std::string_view curveShapeId(CurveShape shape) noexcept;
+std::string_view curveShapeName(CurveShape shape) noexcept;     // "Linear", "Smooth" ... for menus
 std::optional<CurveShape> curveShapeFromId(std::string_view id) noexcept;
 
 struct EnvelopePoint {

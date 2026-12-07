@@ -4,7 +4,7 @@ import QtQuick.Controls
 // The eight chord strips of a Chords track: each has its chord's name on top
 // (press it to play the strip's middle zone; the caret beside it changes the chord), a chord
 // area (both hands) in three zones, high / middle / low = the same chord in a higher, middle or
-// lower register (each zone names its range), and a bass area below (the bass alone). Pressing
+// lower register (each zone names its range; on a guitar it shows its chord shape), and a bass area below (the bass alone). Pressing
 // an area plays it on the track through the bridge (ChordsWrap); lower on an area is louder.
 // The strip the player is playing lights up; with bass with chords on, a chord lights its BASS
 // area too, since it plays it.
@@ -44,6 +44,16 @@ Item {
             font.bold: true
             font.letterSpacing: 0.8
         }
+        // On a guitar: the zone's chord shape (while it plays, the shape that sounds).
+        ChordShapeDiagram {
+            id: shapeDiagram
+            objectName: "chordShape" + area.stripIndex + "_" + area.zone
+            anchors.fill: parent
+            anchors.margins: 3
+            shape: area.bridge ? (area.bridge.zoneShapes[area.stripIndex] ?? [])[area.zone] : undefined
+            visible: shape !== undefined
+            ink: area.lit ? Theme.accent : Theme.textMuted
+        }
         MouseArea {
             id: touch
             anchors.fill: parent
@@ -58,7 +68,7 @@ Item {
         }
         Accessible.role: Accessible.Button
         Accessible.name: (area.bass ? "Bass of " : ["Play low ", "Play ", "Play high "][area.zone])
-                         + (area.empty ? "empty strip" : area.chord)
+                         + (area.empty ? "empty strip" : area.chord) + (shapeDiagram.visible ? " " + shapeDiagram.shape.tab : "")
     }
 
     Row {

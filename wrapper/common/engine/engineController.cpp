@@ -1,4 +1,7 @@
 #include "engineController.h"
+#include "common/audiodevice/devicechoice.h"
+#include "common/engine/enginerules.h"
+#include "common/engine/instrumentsync.h"
 
 #include "common/core/version.h"
 #include "common/audiodevice/jackaudiodevice.h"
@@ -53,23 +56,14 @@ std::shared_ptr<Processor> preparedInstrument(const std::string& type, double ra
     return instrument;
 }
 
-// Why pactl failed, in a few plain words for the status strip: its own text names library
-// calls ("pa_context_connect() failed") and spans several lines.
-QString soundServerReason(const QString& pactlError)
+QString qtext(std::string_view v) { return QString::fromUtf8(v.data(), qsizetype(v.size())); }
+QString qtext(const std::string& v) { return QString::fromStdString(v); }
+
+std::vector<std::string> stdList(const QStringList& list)
 {
-    if (pactlError.contains(QStringLiteral("Connection refused")) || pactlError.contains(QStringLiteral("Connection failure"))
-        || pactlError.contains(QStringLiteral("pa_context_connect")))
-        return QStringLiteral("the system sound server (PipeWire or PulseAudio) is not running");
-    if (pactlError.contains(QStringLiteral("No such entity")))
-        return QStringLiteral("that device is no longer connected");
-    if (pactlError.contains(QStringLiteral("Access denied")))
-        return QStringLiteral("the system sound server refused access");
-    for (QString line : pactlError.split(QLatin1Char('\n'))) {
-        line = line.trimmed();
-        while (line.endsWith(QLatin1Char('.'))) line.chop(1);
-        if (!line.isEmpty()) return line;
-    }
-    return QStringLiteral("no reason was given");
+    std::vector<std::string> out;
+    for (const auto& item : list) out.push_back(item.toStdString());
+    return out;
 }
 
 } // namespace
@@ -87,24 +81,14 @@ EngineController::EngineController(std::unique_ptr<AudioDevice> device, bool dis
         for (const std::string& port : m_engine->outputNames())
             m_outputPorts.push_back(QString::fromStdString(port));
         if (m_inputPorts.isEmpty()) {
-            setStatus(QStringLiteral("JACK is running, but no input ports were found."));
+            setStatus(qtext(devicechoice::NoInputPorts));
         } else {
-            int preferredInput = 0;
-            for (qsizetype i = 0; i < m_inputPorts.size(); ++i) {
-                const QString port = m_inputPorts[i];
-                if (port.contains(QStringLiteral("inst"), Qt::CaseInsensitive)
-                    || port.contains(QStringLiteral("guitar"), Qt::CaseInsensitive)) {
-                    preferredInput = static_cast<int>(i);
-                    break;
-                }
-            }
-            selectInput(preferredInput);
+            selectInput(devicechoice::preferredInput(stdList(m_inputPorts)));
         }
         // The device connects a MIDI keyboard by itself (skipping the silent "Midi Through").
         if (discoverSystemDevices) discoverInputDevices();
     } else {
-        setStatus(QStringLiteral("Audio unavailable · %1")
-                      .arg(QString::fromStdString(m_engine->lastError())));
+        setStatus(qtext(devicechoice::audioUnavailable(m_engine->lastError())));
     }
     if (discoverSystemDevices) discoverOutputDevices();
     else if (m_audioReady && !m_outputPorts.isEmpty())
@@ -117,8 +101,7 @@ EngineController::EngineController(std::unique_ptr<AudioDevice> device, bool dis
     connect(&m_meterTimer, &QTimer::timeout, this, [this] {
         const auto levels = m_engine->takeMonitorLevels();
         auto update = [this](const QString& key, float peak) {
-            const double db = 20.0 * std::log10(std::max(double(peak), 1e-6));
-            m_monitorLevels[key] = std::max(db, m_monitorLevels.value(key, -120.0).toDouble() - 1.2);
+            m_monitorLevels[key] = enginerules::meterDb(peak, m_monitorLevels.value(key, enginerules::MeterFloorDb).toDouble());
         };
         update(QStringLiteral("rawDb"), levels.raw);
         update(QStringLiteral("preFxDb"), levels.preFx);
@@ -137,14 +120,12 @@ EngineController::EngineController(std::unique_ptr<AudioDevice> device, bool dis
             for(int c=0;c<2;++c) for(int output=0;output<2;++output) {
                 auto& meter=output ? fx.meters->output[c] : fx.meters->input[c];
                 const QString channel=(output ? QStringLiteral("output") : QStringLiteral("input"))+(c==0 ? "Left" : "Right");
-                const double db=20*std::log10(std::max(double(meter.takePeak()),1e-6));
-                levels[channel+"Db"]=std::max(db,previous.value(channel+"Db",-120.0).toDouble()-1.2);
+                levels[channel+"Db"]=enginerules::meterDb(meter.takePeak(),previous.value(channel+"Db",enginerules::MeterFloorDb).toDouble());
                 levels[channel+"Clip"]=meter.clipped();
             }
             for(const auto& tap : {std::pair<const char*,PeakMeter*>{"raw",&fx.meters->raw}, {"preFx",&fx.meters->preFx}}) {
                 const QString name=QString::fromLatin1(tap.first);
-                const double db=20*std::log10(std::max(double(tap.second->takePeak()),1e-6));
-                levels[name+"Db"]=std::max(db,previous.value(name+"Db",-120.0).toDouble()-1.2);
+                levels[name+"Db"]=enginerules::meterDb(tap.second->takePeak(),previous.value(name+"Db",enginerules::MeterFloorDb).toDouble());
                 levels[name+"Clip"]=tap.second->clipped();
             }
             levels["leftDb"]=levels["outputLeftDb"]; levels["rightDb"]=levels["outputRightDb"];
@@ -156,8 +137,8 @@ EngineController::EngineController(std::unique_ptr<AudioDevice> device, bool dis
         refreshAudioInfo();
     });
     m_meterTimer.start(50);
-    const double rate = m_engine->sampleRate() > 1000.0 ? m_engine->sampleRate() : 48000.0;
-    const int frames = m_engine->latency().captureFrames > 0 ? m_engine->latency().captureFrames : 128;
+    const double rate = enginerules::deviceRate(m_engine->sampleRate());
+    const int frames = enginerules::configuredFrames(m_engine->latency().captureFrames);
     m_guitarSuite->configure(rate, frames);
     m_guitarSuite->setPublisher([this](std::shared_ptr<GuitarSuite> chain) {
         queueGuitarSuite(std::move(chain));
@@ -186,11 +167,7 @@ double EngineController::mixEffectReductionDb(int trackId, const QString& type) 
 {
     const auto it = m_trackEffects.find(trackId);
     if (it == m_trackEffects.end()) return 0.0;
-    float db = 0.0f;
-    for (const auto* set : {&it->second.mixEffects, &it->second.playbackMixEffects})
-        if (const auto effect = set->find(type.toStdString()); effect != set->end() && effect->second)
-            db = std::max(db, effect->second->reductionDb());
-    return db;
+    return it->second.reductionDb(type.toStdString());
 }
 
 std::shared_ptr<MixEffect> EngineController::mixEffectProcessor(int trackId, const QString& type, bool playback) const
@@ -283,8 +260,8 @@ void EngineController::bindTrackEffects(int trackId, GuitarSuiteModel* model)
     fx.model=model;
     fx.input = std::make_shared<TrackInput>();
     fx.playbackInput = std::make_shared<TrackInput>();
-    const double rate = m_engine->sampleRate() > 1000 ? m_engine->sampleRate() : 48000;
-    const int frames = std::max(128, m_engine->latency().captureFrames);
+    const double rate = enginerules::deviceRate(m_engine->sampleRate());
+    const int frames = enginerules::bufferFrames(m_engine->latency().captureFrames);
     fx.input->setTrimDb(fx.model->inputTrimDb());
     fx.input->prepare(rate, frames);
     fx.playbackInput->setTrimDb(fx.model->inputTrimDb()); fx.playbackInput->prepare(rate,frames);
@@ -331,8 +308,8 @@ void EngineController::clearTrackEffects()
 void EngineController::syncTrackEffects()
 {
     if (!m_project) return;
-    const double rate = m_engine && m_engine->sampleRate() > 1000 ? m_engine->sampleRate() : 48000;
-    const int frames = m_engine ? std::max(128, m_engine->latency().captureFrames) : 128;
+    const double rate = enginerules::deviceRate(m_engine ? m_engine->sampleRate() : 0.0);
+    const int frames = enginerules::bufferFrames(m_engine ? m_engine->latency().captureFrames : 0);
     for (const auto& track : m_project->project().tracks()) {
         trackEffects(track->id);
         // Only a new instrument is prepared: an existing one may be playing on the audio thread.
@@ -446,8 +423,7 @@ bool EngineController::selectInput(int index)
     if (m_monitorInputOverride.isEmpty()) {
         m_inputConnected = m_engine->connectInput(source.toStdString());
         if (!m_inputConnected) {
-            m_connectionError = QStringLiteral("Input connection failed · %1")
-                                    .arg(QString::fromStdString(m_engine->lastError()));
+            m_connectionError = qtext(devicechoice::inputFailed(m_engine->lastError()));
             setStatus(m_connectionError);
             return false;
         }
@@ -468,7 +444,7 @@ bool EngineController::setOutputDevice(int index)
             [this, process, index](int exitCode, QProcess::ExitStatus) {
         const QString error = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
         if (exitCode != 0) {
-            m_connectionError = QStringLiteral("Could not change the output device · %1.").arg(soundServerReason(error));
+            m_connectionError = qtext(devicechoice::outputChangeFailed(error.toStdString()));
             setStatus(m_connectionError);
             process->deleteLater();
             return;
@@ -497,7 +473,7 @@ bool EngineController::setBufferSize(int frames)
     if (!m_engine || !m_audioReady || !bufferSizes().contains(QString::number(frames)))
         return false;
     if (!m_engine->setBufferSize(frames)) {
-        m_connectionError = QStringLiteral("JACK could not change the buffer to %1 frames.").arg(frames);
+        m_connectionError = QString::fromStdString(enginerules::bufferNotChanged(frames));
         setStatus(m_connectionError);
         return false;
     }
@@ -535,7 +511,7 @@ void EngineController::setCleanMonitorGain(double gain)
         return;
     EngineCommand command;
     command.type = EngineCommand::Type::SetCleanMonitorGain;
-    command.value = std::clamp(static_cast<float>(gain), 0.0f, 2.0f);
+    command.value = static_cast<float>(enginerules::gain(gain));
     m_engine->post(command);
 }
 
@@ -561,45 +537,35 @@ void EngineController::discoverOutputDevices()
         const QString error = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
         process->deleteLater();
         if (exitCode != 0) {
-            setStatus(QStringLiteral("Could not list the output devices · %1.").arg(soundServerReason(error)));
+            setStatus(qtext(devicechoice::listOutputsFailed(error.toStdString())));
             return;
         }
-
-        const QJsonArray sinks = QJsonDocument::fromJson(json).array();
+        const auto sinks = devicechoice::parseSinks(json.toStdString());
         QStringList names;
         QStringList descriptions;
-        for (const QJsonValue& value : sinks) {
-            const QJsonObject sink = value.toObject();
-            const QString name = sink.value(QStringLiteral("name")).toString();
-            if (name.isEmpty())
-                continue;
-            names.push_back(name);
-            const QString description = sink.value(QStringLiteral("description")).toString();
-            descriptions.push_back(description.isEmpty() ? name : description);
-        }
+        for (const auto& sink : sinks) { names.push_back(qtext(sink.name)); descriptions.push_back(qtext(sink.description)); }
         m_outputDeviceNames = names;
         const bool namesChanged = m_outputDevices != descriptions;
         m_outputDevices = descriptions;
         if (namesChanged)
             emit outputDevicesChanged();
         if (m_outputDeviceNames.isEmpty()) {
-            setStatus(QStringLiteral("No system output devices found."));
+            setStatus(qtext(devicechoice::NoOutputDevices));
             return;
         }
 
         auto* defaultProcess = new QProcess(this);
         connect(defaultProcess, &QProcess::finished, this,
-                [this, defaultProcess](int, QProcess::ExitStatus) {
+                [this, defaultProcess, sinks](int, QProcess::ExitStatus) {
             const QString defaultName = QString::fromLocal8Bit(defaultProcess->readAllStandardOutput()).trimmed();
             defaultProcess->deleteLater();
-            const int current = m_outputDeviceNames.indexOf(defaultName);
-            setOutputDevice(current >= 0 ? current : 0);
+            setOutputDevice(devicechoice::defaultSink(sinks, defaultName.toStdString()));
         });
         defaultProcess->start(QStringLiteral("pactl"), {QStringLiteral("get-default-sink")});
     });
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
         if (process->error() == QProcess::FailedToStart) {
-            setStatus(QStringLiteral("pactl is unavailable; system output devices cannot be listed."));
+            setStatus(qtext(devicechoice::PactlMissing));
             process->deleteLater();
         }
     });
@@ -617,35 +583,11 @@ void EngineController::discoverInputDevices()
         if (exitCode != 0)
             return;
 
-        const QJsonArray sources = QJsonDocument::fromJson(json).array();
         QStringList devices;
         QStringList ports;
-        for (const QJsonValue& value : sources) {
-            const QJsonObject source = value.toObject();
-            const QString name = source.value(QStringLiteral("name")).toString();
-            const QJsonValue monitorOfSink = source.value(QStringLiteral("monitor_of_sink"));
-            if (name.isEmpty() || name.endsWith(QStringLiteral(".monitor"), Qt::CaseInsensitive)
-                || (monitorOfSink.isDouble() && monitorOfSink.toInt(-1) >= 0))
-                continue;
-
-            const QString description = source.value(QStringLiteral("description")).toString();
-            if (description.isEmpty() || description.contains(QStringLiteral("monitor of"), Qt::CaseInsensitive))
-                continue;
-
-            const QString prefix = description + QLatin1Char(':');
-            QString matchingPort;
-            for (const QString& port : m_inputPorts) {
-                if (port.startsWith(prefix, Qt::CaseInsensitive)
-                    && (matchingPort.isEmpty() || port.contains(QStringLiteral("capture"), Qt::CaseInsensitive))) {
-                    matchingPort = port;
-                    if (port.contains(QStringLiteral("capture"), Qt::CaseInsensitive))
-                        break;
-                }
-            }
-            if (matchingPort.isEmpty())
-                continue;
-            devices.push_back(description);
-            ports.push_back(matchingPort);
+        for (const auto& device : devicechoice::inputDevices(json.toStdString(), stdList(m_inputPorts))) {
+            devices.push_back(qtext(device.description));
+            ports.push_back(qtext(device.port));
         }
         if (devices != m_inputDevices || ports != m_inputDevicePorts) {
             m_inputDevices = devices;
@@ -659,22 +601,11 @@ void EngineController::discoverInputDevices()
 
 void EngineController::connectOutputDevicePorts(const QString& description)
 {
-    const QString prefix = description + QLatin1Char(':');
-    QString left;
-    QString right;
-    for (const QString& port : m_outputPorts) {
-        if (!port.startsWith(prefix, Qt::CaseInsensitive))
-            continue;
-        if (port.contains(QStringLiteral("playback_FL"), Qt::CaseInsensitive)
-            || port.endsWith(QStringLiteral("playback_1"), Qt::CaseInsensitive))
-            left = port;
-        else if (port.contains(QStringLiteral("playback_FR"), Qt::CaseInsensitive)
-                 || port.endsWith(QStringLiteral("playback_2"), Qt::CaseInsensitive))
-            right = port;
-    }
+    const auto pair = devicechoice::outputPorts(description.toStdString(), stdList(m_outputPorts));
+    const QString left = qtext(pair.left), right = qtext(pair.right);
     if (left.isEmpty()) {
         m_outputConnected = false;
-        m_connectionError = QStringLiteral("System output changed, but no matching JACK playback ports were found.");
+        m_connectionError = qtext(devicechoice::NoPlaybackPorts);
         return;
     }
     m_outputConnected = m_engine->connectOutput(left.toStdString(), right.toStdString());
@@ -682,8 +613,7 @@ void EngineController::connectOutputDevicePorts(const QString& description)
         m_selectedOutputLeft = left;
         m_selectedOutputRight = right;
     } else {
-        m_connectionError = QStringLiteral("JACK output connection failed · %1")
-                                .arg(QString::fromStdString(m_engine->lastError()));
+        m_connectionError = qtext(devicechoice::outputFailed(m_engine->lastError()));
     }
 }
 
@@ -701,14 +631,13 @@ bool EngineController::setCleanMonitorInput(const QString& port)
     }
     if (!m_inputPorts.contains(source)) {
         m_inputConnected = false;
-        m_connectionError = QStringLiteral("Track input is unavailable · %1").arg(source);
+        m_connectionError = qtext(devicechoice::trackInputUnavailable(source.toStdString()));
         setStatus(m_connectionError);
         return false;
     }
     m_inputConnected = m_engine->connectInput(source.toStdString());
     if (!m_inputConnected) {
-        m_connectionError = QStringLiteral("Track input connection failed · %1")
-                                .arg(QString::fromStdString(m_engine->lastError()));
+        m_connectionError = qtext(devicechoice::trackInputFailed(m_engine->lastError()));
         setStatus(m_connectionError);
         return false;
     }
@@ -724,19 +653,8 @@ void EngineController::updateAudioStatus()
         return;
     // Rate, buffer and latency are shown by the status strip's own readouts.
     refreshAudioInfo();
-    if (!m_connectionError.isEmpty()) {
-        setStatus(m_connectionError);
-    } else if (m_monitorEnabled && m_inputConnected && m_outputConnected) {
-        setStatus(QStringLiteral("Clean monitor · %1 → %2")
-                      .arg(m_activeInput, m_selectedOutputLeft));
-    } else if (m_monitorEnabled) {
-        setStatus(QStringLiteral("Monitor armed · select a connected input and output."));
-    } else if (m_inputConnected && m_outputConnected) {
-        setStatus(QStringLiteral("Audio I/O connected · %1 → %2")
-                      .arg(m_activeInput, m_selectedOutputLeft));
-    } else {
-        setStatus(QStringLiteral("JACK is running · choose an input and output port."));
-    }
+    setStatus(qtext(devicechoice::audioStatus({m_monitorEnabled, m_inputConnected, m_outputConnected, m_connectionError.toStdString(),
+                                               m_activeInput.toStdString(), m_selectedOutputLeft.toStdString()})));
 }
 
 void EngineController::refreshAudioInfo()
@@ -781,7 +699,7 @@ void EngineController::setCountInEnabled(bool enabled) {
 TempoMap EngineController::transportTempo(double rate) const {
     return (m_project ? m_project->project().tempo() : TempoMap{}).withBase(m_bpm, m_numerator, m_denominator, rate);
 }
-double EngineController::engineRate() const { return m_engine->sampleRate()>1000 ? m_engine->sampleRate() : 48000; }
+double EngineController::engineRate() const { return enginerules::deviceRate(m_engine->sampleRate()); }
 // The count-in clicks in the tempo and meter where recording starts.
 TempoMap::Section EngineController::countInSection() const {
     return transportTempo(engineRate()).sectionAt(positionBeats());
@@ -789,21 +707,20 @@ TempoMap::Section EngineController::countInSection() const {
 bool EngineController::countingIn() const { return m_engine->countInSamplesRemaining()>0; }
 int EngineController::countInBeatsRemaining() const {
     const auto section=countInSection();
-    const double beats=m_engine->countInSamplesRemaining()*section.bpm*section.denominator/(60*engineRate()*4);
-    return int(std::min(double(INT_MAX),std::ceil(beats)));
+    return enginerules::countInBeats(double(m_engine->countInSamplesRemaining()),section.bpm,section.denominator,engineRate());
 }
 
 bool EngineController::postMetronome(bool enabled, double volume) {
     EngineCommand command; command.type=EngineCommand::Type::SetMetronome;
     command.a=enabled; command.value=float(volume);
-    if (!m_engine->post(command)) { setTransportMessage("Audio command queue is full; try again."); return false; }
+    if (!m_engine->post(command)) { setTransportMessage(qtext(enginerules::QueueFull)); return false; }
     m_metronomeEnabled=enabled; m_metronomeVolume=volume; emit metronomeChanged(); return true;
 }
 void EngineController::setMetronomeEnabled(bool enabled) {
     if (enabled!=m_metronomeEnabled) postMetronome(enabled,m_metronomeVolume);
 }
 void EngineController::setMetronomeVolume(double volume) {
-    if (std::isfinite(volume) && volume>=0 && volume<=1 && volume!=m_metronomeVolume)
+    if (enginerules::validMetronomeVolume(volume) && volume!=m_metronomeVolume)
         postMetronome(m_metronomeEnabled,volume);
 }
 
@@ -831,7 +748,7 @@ void EngineController::clearTrackClips(int trackId)
 void EngineController::setMasterVolume(double volume)
 {
     if (!std::isfinite(volume)) return;
-    const double clamped = std::clamp(volume, 0.0, 2.0);
+    const double clamped = enginerules::gain(volume);
     if (m_masterVolume == clamped) return;
     m_masterVolume = clamped;
     if (m_engine) m_engine->setMasterVolume(static_cast<float>(clamped));
@@ -856,14 +773,14 @@ void EngineController::setMasterMuted(bool muted)
 
 namespace {
 QString sessionPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/last-session.json");
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QLatin1Char('/') + qtext(enginerules::SessionFile);
 }
 }
 bool EngineController::playing() const { return m_engine->playing(); }
 bool EngineController::recording() const { return m_engine->recording(); }
 double EngineController::positionSeconds() const {
     const double rate = m_engine->sampleRate();
-    return double(m_engine->position()) / (rate > 1000 ? rate : 48000);
+    return double(m_engine->position()) / enginerules::deviceRate(rate);
 }
 double EngineController::positionBeats() const { return transportTempo(engineRate()).beatAt(m_engine->position()); }
 bool EngineController::restoreSessionOnStartup() const {
@@ -871,7 +788,7 @@ bool EngineController::restoreSessionOnStartup() const {
 }
 void EngineController::setRestoreSessionOnStartup(bool enabled) {
     QSettings settings; settings.setValue(QStringLiteral("session/restoreOnStartup"), enabled); settings.sync();
-    if (settings.status() != QSettings::NoError) { setTransportMessage("Could not save startup preference."); return; }
+    if (settings.status() != QSettings::NoError) { setTransportMessage(qtext(enginerules::StartupNotSaved)); return; }
     emit restoreSessionOnStartupChanged();
     if (enabled) saveSession();
 }
@@ -881,10 +798,10 @@ bool EngineController::stopPlaybackAtEnd() const {
 void EngineController::setStopPlaybackAtEnd(bool enabled) {
     if (enabled == stopPlaybackAtEnd()) return;
     if (!m_engine->post({EngineCommand::Type::SetStopAtEnd, enabled ? 1 : 0})) {
-        setTransportMessage("Audio command queue is full; try again."); return;
+        setTransportMessage(qtext(enginerules::QueueFull)); return;
     }
     QSettings settings; settings.setValue(QString::fromLatin1(AppSettings::KeyStopPlaybackAtEnd), enabled); settings.sync();
-    if (settings.status() != QSettings::NoError) setTransportMessage("Could not save the stop-at-end preference.");
+    if (settings.status() != QSettings::NoError) setTransportMessage(qtext(enginerules::StopAtEndNotSaved));
     emit stopPlaybackAtEndChanged();
 }
 bool EngineController::recordingLatencyCompensation() const {
@@ -893,19 +810,19 @@ bool EngineController::recordingLatencyCompensation() const {
 void EngineController::setRecordingLatencyCompensation(bool enabled) {
     if (enabled == recordingLatencyCompensation()) return;
     QSettings settings; settings.setValue(QString::fromLatin1(AppSettings::KeyRecordingLatencyCompensation), enabled); settings.sync();
-    if (settings.status() != QSettings::NoError) setTransportMessage("Could not save the latency compensation preference.");
+    if (settings.status() != QSettings::NoError) setTransportMessage(qtext(enginerules::LatencyNotSaved));
     emit recordingLatencyChanged();
 }
 double EngineController::recordingExtraOffsetMs() const {
     const double ms = QSettings().value(QString::fromLatin1(AppSettings::KeyRecordingExtraOffsetMs), 0.0).toDouble();
-    return std::isfinite(ms) ? std::clamp(ms, -100.0, 100.0) : 0.0;
+    return enginerules::recordingOffsetMs(ms);
 }
 void EngineController::setRecordingExtraOffsetMs(double ms) {
     if (!std::isfinite(ms)) return;
-    ms = std::clamp(ms, -100.0, 100.0);
+    ms = enginerules::recordingOffsetMs(ms);
     if (ms == recordingExtraOffsetMs()) return;
     QSettings settings; settings.setValue(QString::fromLatin1(AppSettings::KeyRecordingExtraOffsetMs), ms); settings.sync();
-    if (settings.status() != QSettings::NoError) setTransportMessage("Could not save the recording offset.");
+    if (settings.status() != QSettings::NoError) setTransportMessage(qtext(enginerules::OffsetNotSaved));
     emit recordingLatencyChanged();
 }
 double EngineController::reportedRoundTripMs() const {
@@ -924,17 +841,17 @@ void EngineController::attachProject(TrackListModelWrap* model) {
     m_sessionSaveBlocked = false;
     m_project = model;
     m_repeatStartBeat=0; m_repeatEndBeat=0;
-    model->setSampleRate(m_engine->sampleRate() > 1000 ? m_engine->sampleRate() : 48000);
+    model->setSampleRate(enginerules::deviceRate(m_engine->sampleRate()));
     m_restoring = true;
     if (restoreSessionOnStartup()) {
         const QString path = sessionPath();
         if (QFile::exists(path)) {
             persistence::ProjectFileContent content;
             std::string error;
-            const double rate = m_engine->sampleRate() > 1000 ? m_engine->sampleRate() : 48000;
+            const double rate = enginerules::deviceRate(m_engine->sampleRate());
             if (!persistence::ProjectDocument::loadFromFile(path.toStdString(), content, error, rate)) {
                 m_sessionSaveBlocked = true;
-                setTransportMessage(QString::fromStdString(error.empty() ? "Invalid saved session; original file kept." : error));
+                setTransportMessage(qtext(enginerules::sessionNotLoaded(error)));
             } else {
                 model->replaceDocument(std::move(content.project), std::move(content.audio), std::move(content.mediaPaths));
                 m_numerator = model->project().tempo().numerator(); m_denominator = model->project().tempo().denominator();
@@ -948,7 +865,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
                     // Empty: the document dropped this pedalboard (no GuitarSuite on the track).
                     if (!state.empty() && !fx->restoreSessionData(state)) {
                         m_sessionSaveBlocked = true;
-                        setTransportMessage(fx->lastError() + " · saved session kept unchanged.");
+                        setTransportMessage(qtext(enginerules::pedalsNotRestored(fx->lastError().toStdString())));
                     }
                     ++row;
                 }
@@ -996,8 +913,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->harmonium(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        if (it->second.instrument && it->second.instrument->typeId() == "harmonium")
-            static_cast<Harmonium&>(*it->second.instrument).setSettings(*settings);
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Drum kit edits: the kit rebuilds its zones in the background; no playback rebuild.
@@ -1006,8 +922,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->drumKit(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        if (it->second.instrument && it->second.instrument->typeId() == "drumkit")
-            static_cast<DrumKit&>(*it->second.instrument).setSettings(*settings);
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Piano edits: the piano rebuilds its zones in the background; no playback rebuild.
@@ -1016,10 +931,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->piano(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        if (it->second.instrument && it->second.instrument->typeId() == "piano")
-            static_cast<Piano&>(*it->second.instrument).setSettings(*settings);
-        if (it->second.instrument && it->second.instrument->typeId() == "chords")
-            static_cast<ChordsInstrument&>(*it->second.instrument).piano().setSettings(*settings);
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Chords edits (strips, autoplay, volume, bass with chords): straight into the track's
@@ -1029,11 +941,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->chords(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        if (it->second.instrument && it->second.instrument->typeId() == "chords") {
-            auto& chordsTrack = static_cast<ChordsInstrument&>(*it->second.instrument);
-            chords::applyTo(chordsTrack.player(), *settings);
-            chordsTrack.setInstrument(settings->instrument);   // loads a guitar the first time
-        }
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Synth edits: straight into the track's synth (atomic parameters); no playback rebuild.
@@ -1042,8 +950,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->synth(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        if (it->second.instrument && it->second.instrument->typeId() == "synth")
-            static_cast<Synth&>(*it->second.instrument).setSettings(*settings);
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Bass edits: straight into the track's bass (atomic parameters); no playback rebuild.
@@ -1052,8 +959,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->bass(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        if (it->second.instrument && it->second.instrument->typeId() == "bassguitar")
-            static_cast<BassGuitar&>(*it->second.instrument).setSettings(*settings);
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Acoustic guitar edits: the guitar rebuilds its zones in the background; no playback rebuild.
@@ -1062,11 +968,8 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->acousticGuitar(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        const auto& instrument = it->second.instrument;
-        if (instrument && (instrument->typeId() == steelguitar::TypeId || instrument->typeId() == nylonguitar::TypeId))
-            static_cast<AcousticGuitar&>(*instrument).setSettings(*settings);
-        if (const auto* track = m_project->project().findTrack(trackId); instrument && instrument->typeId() == "chords" && track)
-            static_cast<ChordsInstrument&>(*instrument).setGuitarSettings(track->chords.instrument, *settings);
+        if (const auto* track = m_project->project().findTrack(trackId))
+            instrumentsync::apply(it->second.instrument.get(), *settings, track->chords.instrument);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Strings edits: the strings rebuild their zones in the background; no playback rebuild.
@@ -1075,9 +978,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->strings(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        const auto& instrument = it->second.instrument;
-        if (instrument && instrument->typeId() == Strings::TypeId)
-            static_cast<Strings&>(*instrument).setSettings(*settings);
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     // Electronic drum edits: straight into the track's kit (atomic parameters); no rebuild.
@@ -1086,8 +987,7 @@ void EngineController::attachProject(TrackListModelWrap* model) {
         const auto* settings = m_project->electroDrums(trackId);
         const auto it = m_trackEffects.find(trackId);
         if (!settings || it == m_trackEffects.end()) return;
-        if (it->second.instrument && it->second.instrument->typeId() == "electrodrums")
-            static_cast<ElectroDrums&>(*it->second.instrument).setSettings(*settings);
+        instrumentsync::apply(it->second.instrument.get(), *settings);
         if (!m_restoring) { m_sessionTimer.start(); setProjectDirty(true); }
     });
     refreshProject();
@@ -1141,9 +1041,9 @@ void EngineController::setMeter(int numerator, int denominator) {
     emit meterChanged(); m_sessionTimer.start();
 }
 bool EngineController::postTransport(int type, qint64 a, qint64 b) {
-    if (!m_audioReady) { setTransportMessage("Audio is unavailable; connect JACK/PipeWire before using transport."); return false; }
+    if (!m_audioReady) { setTransportMessage(qtext(enginerules::NoAudioForTransport)); return false; }
     if (!m_engine->post({static_cast<EngineCommand::Type>(type), a, b})) {
-        setTransportMessage("Audio command queue is full; try again."); return false;
+        setTransportMessage(qtext(enginerules::QueueFull)); return false;
     }
     return true;
 }
@@ -1160,10 +1060,9 @@ std::optional<std::pair<std::int64_t, std::int64_t>> EngineController::rangeSamp
     return std::pair{std::llround(a),std::llround(b)};
 }
 bool EngineController::postRepeatLoop() {
-    const double start=m_repeatEndBeat>m_repeatStartBeat ? m_repeatStartBeat : 0;
-    const double end=m_repeatEndBeat>m_repeatStartBeat ? m_repeatEndBeat
-        : (m_project ? std::max(m_project->contentEndBeats(),m_numerator*4.0/m_denominator) : 4);
-    const auto range=rangeSamples(start,end);
+    const auto loop=enginerules::loopRange(m_repeatStartBeat,m_repeatEndBeat,m_project ? m_project->contentEndBeats() : 0.0,
+                                           m_project ? m_numerator*4.0/m_denominator : 4.0);
+    const auto range=rangeSamples(loop.start,loop.end);
     return range && postTransport(int(EngineCommand::Type::SetLoop),range->first,range->second);
 }
 // The loop the engine runs (the same samples postRepeatLoop sends) and the punch range.
@@ -1174,9 +1073,8 @@ TrackList::TakeShape EngineController::recordingShape(std::int64_t recordStart) 
 }
 
 bool EngineController::setRepeatRange(double startBeat, double endBeat) {
-    if (takeBusy() || !std::isfinite(startBeat) || !std::isfinite(endBeat) || startBeat<0
-        || (endBeat<=startBeat && (startBeat!=0 || endBeat!=0))) return false;
-    const double samples=endBeat*60*(m_engine->sampleRate()>1000 ? m_engine->sampleRate() : 48000)/m_bpm;
+    if (takeBusy() || !enginerules::validSelection(startBeat,endBeat)) return false;
+    const double samples=endBeat*60*enginerules::deviceRate(m_engine->sampleRate())/m_bpm;
     if (!std::isfinite(samples) || samples>=double(INT64_MAX/4)) return false;
     const double oldStart=m_repeatStartBeat,oldEnd=m_repeatEndBeat;
     m_repeatStartBeat=startBeat; m_repeatEndBeat=endBeat;
@@ -1187,33 +1085,35 @@ bool EngineController::setRepeatRange(double startBeat, double endBeat) {
     return true;
 }
 
-void EngineController::transportAction(const QString& action) {
+void EngineController::transportAction(const QString& name) {
     using Type = EngineCommand::Type;
-    if (action == "stop") { postTransport(int(Type::Stop)); return; }
-    if (action == "pause") { postTransport(int(Type::Pause)); return; }
-    if (action == "play") { postTransport(int(Type::Play)); return; }
-    if (action == "rewind") { seekBeat(0); return; }
-    if (action == "forward") {
+    using Action = enginerules::Action;
+    switch (enginerules::actionNamed(name.toStdString())) {
+    case Action::Stop: postTransport(int(Type::Stop)); return;
+    case Action::Pause: postTransport(int(Type::Pause)); return;
+    case Action::Play: postTransport(int(Type::Play)); return;
+    case Action::Rewind: seekBeat(0); return;
+    case Action::Forward: {
         const double here = positionBeats();
         seekBeat(here + transportTempo(engineRate()).beatsPerBarAt(here));
         return;
     }
-    if (action == "punch") {   // restMap G11
-        if (takeBusy()) { setTransportMessage("Finish the take before changing punch."); return; }
+    case Action::Punch:   // restMap G11
+        if (takeBusy()) { setTransportMessage(qtext(enginerules::FinishTakePunch)); return; }
         m_punch = !m_punch; emit transportChanged();
         return;
-    }
-    if (action == "repeat") {
-        if (takeBusy()) { setTransportMessage("Finish the take before changing repeat."); return; }
+    case Action::Repeat:
+        if (takeBusy()) { setTransportMessage(qtext(enginerules::FinishTakeRepeat)); return; }
         if (m_repeating ? postTransport(int(Type::ClearLoop)) : postRepeatLoop()) {
             m_repeating = !m_repeating; emit transportChanged();
         }
         return;
+    case Action::Record: break;
+    case Action::None: return;
     }
-    if (action != "record") return;
     if (takeBusy()) { postTransport(int(Type::Pause)); return; }
     if (!m_audioReady || !m_inputConnected || !m_outputConnected || !m_project) {
-        setTransportMessage("Recording needs a connected audio input and output."); return;
+        setTransportMessage(qtext(enginerules::RecordingNeedsIo)); return;
     }
     syncTrackEffects(); publishPlayback();
     if(!m_trackRoutingError.isEmpty()) { setTransportMessage(m_trackRoutingError); return; }
@@ -1227,21 +1127,19 @@ void EngineController::transportAction(const QString& action) {
     // selection when PUNCH is on.
     m_takeShape = {};
     if (m_repeating) {
-        const double start=m_repeatEndBeat>m_repeatStartBeat ? m_repeatStartBeat : 0;
-        const double end=m_repeatEndBeat>m_repeatStartBeat ? m_repeatEndBeat
-            : (m_project ? std::max(m_project->contentEndBeats(),m_numerator*4.0/m_denominator) : 4);
-        if (const auto loop=rangeSamples(start,end)) { m_takeShape.loopStart=loop->first; m_takeShape.loopEnd=loop->second; }
+        const auto beats=enginerules::loopRange(m_repeatStartBeat,m_repeatEndBeat,m_project->contentEndBeats(),m_numerator*4.0/m_denominator);
+        if (const auto loop=rangeSamples(beats.start,beats.end)) { m_takeShape.loopStart=loop->first; m_takeShape.loopEnd=loop->second; }
     }
     if (m_punch) {
-        const auto range=m_repeatEndBeat>m_repeatStartBeat ? rangeSamples(m_repeatStartBeat,m_repeatEndBeat) : std::nullopt;
-        if (!range) { setTransportMessage("PUNCH records only inside the time selection: drag one over the part to re-record."); return; }
+        const auto range=enginerules::hasSelection(m_repeatStartBeat,m_repeatEndBeat) ? rangeSamples(m_repeatStartBeat,m_repeatEndBeat) : std::nullopt;
+        if (!range) { setTransportMessage(qtext(enginerules::PunchNeedsSelection)); return; }
         m_takeShape.punchFrom=range->first; m_takeShape.punchTo=range->second;
     }
-    const QString folder=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/Recordings";
-    if(!QDir().mkpath(folder)) { setTransportMessage("Cannot create recordings folder."); return; }
+    const QString folder=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+QLatin1Char('/')+qtext(enginerules::RecordingsFolder);
+    if(!QDir().mkpath(folder)) { setTransportMessage(qtext(enginerules::NoRecordingsFolder)); return; }
     try {
         std::string msg;
-        const double rate = m_engine->sampleRate() > 1000 ? m_engine->sampleRate() : 48000;
+        const double rate = enginerules::deviceRate(m_engine->sampleRate());
         // restMap G10: fixed for this recording, from what the device reports right now.
         m_recordingController.setLatencyCompensation(RecordingController::compensationSamples(
             recordingLatencyCompensation(), m_engine->latency().roundTripFrames, recordingExtraOffsetMs(), rate));
@@ -1279,7 +1177,7 @@ QVariantList EngineController::monitoredTracks() const {
 }
 QVariantList EngineController::recordingWaveform(int trackId, int bins, double from, double to) const {
     QVariantList result;
-    for (const auto& [low, high] : m_recordingController.livePeaks(trackId, std::clamp(bins, 0, 20000), from, to))
+    for (const auto& [low, high] : m_recordingController.livePeaks(trackId, enginerules::waveformBins(bins), from, to))
         result.push_back(QVariantList{low, high});
     return result;
 }
@@ -1293,7 +1191,7 @@ QVariantList EngineController::recordingTracks() const {
 void EngineController::pollTransport() {
     if (m_recordingController.countInMessagePending() && recording()) {
         m_recordingController.clearCountInMessagePending();
-        setTransportMessage(QStringLiteral("Recording %1 track(s)…").arg(m_recordingController.takeCount()));
+        setTransportMessage(qtext(enginerules::recordingTracks(int(m_recordingController.takeCount()))));
     }
     bool done = m_recordingController.poll(
         recording(),
@@ -1344,9 +1242,9 @@ QJsonObject EngineController::projectDocument() {
 bool EngineController::saveProject(const QUrl& file) {
     const QUrl target=file.isEmpty()?projectFile():file;
     if(!m_projectSession.canPerformProjectActions(takeBusy(), projectLoading(), effectsBusy()) || !m_project) {
-        setTransportMessage("Finish recording or loading effects before saving a project."); return false;
+        setTransportMessage(qtext(enginerules::BusyBeforeSave)); return false;
     }
-    if(!target.isLocalFile()) { setTransportMessage("Choose a local project file."); return false; }
+    if(!target.isLocalFile()) { setTransportMessage(qtext(enginerules::NotLocalProject)); return false; }
     std::vector<std::string> effects;
     for(const auto& track:m_project->project().tracks()) {
         auto* fx=qobject_cast<GuitarSuiteModel*>(trackEffects(track->id));
@@ -1355,10 +1253,10 @@ bool EngineController::saveProject(const QUrl& file) {
     std::string err, warning;
     const std::string localPath = QFileInfo(target.toLocalFile()).absoluteFilePath().toStdString();
     if(!m_projectSession.saveProjectFile(localPath, m_project->project(), m_project->mediaPaths(), effects, &err, &warning)) {
-        setTransportMessage("Could not save project: "+QString::fromStdString(err)); return false;
+        setTransportMessage(qtext(enginerules::projectNotSaved(err))); return false;
     }
     emit projectFileChanged(); emit projectDirtyChanged();
-    setTransportMessage(warning.empty() ? QStringLiteral("Project saved.") : "Project saved. "+QString::fromStdString(warning));
+    setTransportMessage(qtext(enginerules::projectSaved(warning)));
     return true;
 }
 void EngineController::cancelProjectLoad() {
@@ -1366,13 +1264,13 @@ void EngineController::cancelProjectLoad() {
     m_loadingEffects.clear(); m_loadingProject.reset(); emit projectLoadingChanged();
 }
 bool EngineController::openProject(const QUrl& file) {
-    if(!m_project || takeBusy() || projectLoading() || effectsBusy()) { setTransportMessage("Finish recording or loading effects before opening a project."); return false; }
-    if(!file.isLocalFile()) { setTransportMessage("Choose a local project file."); return false; }
+    if(!m_project || takeBusy() || projectLoading() || effectsBusy()) { setTransportMessage(qtext(enginerules::BusyBeforeOpen)); return false; }
+    if(!file.isLocalFile()) { setTransportMessage(qtext(enginerules::NotLocalProject)); return false; }
     persistence::ProjectFileContent content;
     std::string error;
-    const double sampleRate = m_engine->sampleRate() > 1000 ? m_engine->sampleRate() : 48000;
+    const double sampleRate = enginerules::deviceRate(m_engine->sampleRate());
     if(!persistence::ProjectDocument::loadFromFile(file.toLocalFile().toStdString(), content, error, sampleRate)) {
-        setTransportMessage(QString::fromStdString(error.empty() ? "Invalid project file; current project kept." : error)); return false;
+        setTransportMessage(qtext(enginerules::projectNotOpened(error))); return false;
     }
     auto candidate=std::make_unique<TrackListModelWrap>();
     candidate->setSampleRate(sampleRate);
@@ -1381,11 +1279,11 @@ bool EngineController::openProject(const QUrl& file) {
     m_loadingProject=std::move(candidate); m_loadingFile=file; emit projectLoadingChanged();
     for(int row=0;row<m_loadingProject->count();++row) {
         auto* fx=new GuitarSuiteModel(this); m_loadingEffects.push_back(fx);
-        fx->configure(sampleRate,std::max(128,m_engine->latency().captureFrames));
+        fx->configure(sampleRate,enginerules::bufferFrames(m_engine->latency().captureFrames));
         connect(fx,&GuitarSuiteModel::busyChanged,this,[this] { QTimer::singleShot(0,this,[this]{finishProjectLoad();}); });
         const auto& state = content.trackEffectsJson[row];
         if(!state.empty() && !fx->restoreSessionData(state)) { // empty: pedalboard dropped by the document
-            const auto message=fx->lastError(); cancelProjectLoad(); setTransportMessage(message+" · current project kept."); return false;
+            const auto message=fx->lastError(); cancelProjectLoad(); setTransportMessage(qtext(enginerules::effectsNotLoaded(message.toStdString()))); return false;
         }
     }
     finishProjectLoad(); return true;
@@ -1394,9 +1292,9 @@ void EngineController::finishProjectLoad() {
     if(!m_loadingProject)return;
     for(auto* model:m_loadingEffects)if(model->busy())return;
     for(auto* model:m_loadingEffects)if(!model->lastError().isEmpty()) {
-        const auto message=model->lastError(); cancelProjectLoad(); setTransportMessage(message+" · current project kept."); return;
+        const auto message=model->lastError(); cancelProjectLoad(); setTransportMessage(qtext(enginerules::effectsNotLoaded(message.toStdString()))); return;
     }
-    if(!m_project || !m_engine->post({EngineCommand::Type::Stop})) { cancelProjectLoad(); setTransportMessage("Could not switch projects; try again."); return; }
+    if(!m_project || !m_engine->post({EngineCommand::Type::Stop})) { cancelProjectLoad(); setTransportMessage(qtext(enginerules::NoProjectSwitch)); return; }
     m_restoring=true; clearTrackEffects();
     for(int row=0;row<m_loadingProject->count();++row) {
         auto* fx=m_loadingEffects[row]; disconnect(fx,nullptr,this,nullptr);
@@ -1411,13 +1309,13 @@ void EngineController::finishProjectLoad() {
     m_loadingProject.reset(); m_sessionSaveBlocked=false;
     m_restoringPreset=false; m_restoring=false; refreshProject(); setProjectDirty(false);
     emit projectFileChanged(); emit projectLoadingChanged();
-    setTransportMessage(m_loadingWarning.isEmpty()?"Project opened.":m_loadingWarning);
+    setTransportMessage(m_loadingWarning.isEmpty()?qtext(enginerules::ProjectOpened):m_loadingWarning);
     emit transportChanged();
 }
 bool EngineController::newProject() {
-    if(!m_project || takeBusy() || projectLoading() || effectsBusy()) { setTransportMessage("Finish recording or loading effects before creating a project."); return false; }
+    if(!m_project || takeBusy() || projectLoading() || effectsBusy()) { setTransportMessage(qtext(enginerules::BusyBeforeNew)); return false; }
     m_loadingProject=std::make_unique<TrackListModelWrap>();
-    m_loadingProject->setSampleRate(m_engine->sampleRate()>1000?m_engine->sampleRate():48000);
+    m_loadingProject->setSampleRate(enginerules::deviceRate(m_engine->sampleRate()));
     m_loadingFile=QUrl(); m_loadingWarning.clear(); finishProjectLoad(); return !projectLoading();
 }
 
@@ -1431,7 +1329,7 @@ bool EngineController::saveSession() {
     }
     std::string err;
     if (!m_projectSession.saveSession(m_project->project(), m_project->mediaPaths(), effects, &err)) {
-        setTransportMessage("Could not save startup session."); return false;
+        setTransportMessage(qtext(enginerules::SessionNotSaved)); return false;
     }
     return true;
 }
@@ -1455,31 +1353,16 @@ void EngineController::shutdownSession() {
     saveSession();
 }
 
-void EngineController::sendLiveNoteOn(int trackId, int note, int velocity) {
-    if (!m_engine || note < 0 || note > 127) return;
-    const int vel = std::clamp(velocity, 0, 127);
-    EngineCommand cmd;
-    cmd.type = EngineCommand::Type::NoteFromUi;
-    cmd.a = trackId;
-    cmd.b = (std::int64_t(0x90) << 16) | (std::int64_t(note & 0x7F) << 8) | vel;
-    m_engine->post(cmd);
-}
+void EngineController::sendLiveNoteOn(int trackId, int note, int velocity) { postLiveMidi(trackId, enginerules::noteOn(note, velocity)); }
+void EngineController::sendLiveNoteOff(int trackId, int note) { postLiveMidi(trackId, enginerules::noteOff(note)); }
+void EngineController::sendLiveControl(int trackId, int controller, int value) { postLiveMidi(trackId, enginerules::control(controller, value)); }
 
-void EngineController::sendLiveNoteOff(int trackId, int note) {
-    if (!m_engine || note < 0 || note > 127) return;
+void EngineController::postLiveMidi(int trackId, std::optional<std::int64_t> word) {
+    if (!m_engine || !word) return;
     EngineCommand cmd;
     cmd.type = EngineCommand::Type::NoteFromUi;
     cmd.a = trackId;
-    cmd.b = (std::int64_t(0x80) << 16) | (std::int64_t(note & 0x7F) << 8) | 0;
-    m_engine->post(cmd);
-}
-
-void EngineController::sendLiveControl(int trackId, int controller, int value) {
-    if (!m_engine || controller < 0 || controller > 127) return;
-    EngineCommand cmd;
-    cmd.type = EngineCommand::Type::NoteFromUi;
-    cmd.a = trackId;
-    cmd.b = (std::int64_t(0xB0) << 16) | (std::int64_t(controller & 0x7F) << 8) | std::clamp(value, 0, 127);
+    cmd.b = *word;
     m_engine->post(cmd);
 }
 
@@ -1526,15 +1409,15 @@ QVariantMap chainResult(bool ok, const QString& error, const std::vector<std::st
 // Reads and checks a chain file; false with `error` set.
 bool readChainFile(const QUrl& file, persistence::chainjson::ChainFile& chain, QString& error)
 {
-    if (!file.isLocalFile()) { error = QStringLiteral("Choose a local FX chain file."); return false; }
+    if (!file.isLocalFile()) { error = qtext(enginerules::NotLocalChain); return false; }
     QFile in(file.toLocalFile());
-    if (!in.open(QIODevice::ReadOnly)) { error = QStringLiteral("Could not open the FX chain file."); return false; }
-    if (in.size() > qint64(persistence::chainjson::MaxFileSize)) { error = QStringLiteral("The FX chain file is too large."); return false; }
+    if (!in.open(QIODevice::ReadOnly)) { error = qtext(enginerules::ChainNotOpened); return false; }
+    if (in.size() > qint64(persistence::chainjson::MaxFileSize)) { error = qtext(enginerules::ChainTooLarge); return false; }
     const QByteArray bytes = in.readAll();
     const auto json = nlohmann::json::parse(bytes.constData(), bytes.constData() + bytes.size(), nullptr, false);
     std::string why;
     if (json.is_discarded() || !persistence::chainjson::fromJson(json, chain, why)) {
-        error = why.empty() ? QStringLiteral("Not an FX chain file.") : QString::fromStdString(why);
+        error = qtext(enginerules::notAChain(why));
         return false;
     }
     return true;
@@ -1545,7 +1428,7 @@ bool readChainFile(const QUrl& file, persistence::chainjson::ChainFile& chain, Q
 QVariantMap EngineController::previewEffectChain(int trackId, const QUrl& file)
 {
     const auto* track = m_project ? m_project->project().findTrack(trackId) : nullptr;
-    if (!track) return chainResult(false, QStringLiteral("Pick a track first."));
+    if (!track) return chainResult(false, qtext(enginerules::PickTrack));
     persistence::chainjson::ChainFile chain;
     QString error;
     if (!readChainFile(file, chain, error)) return chainResult(false, error);
@@ -1558,9 +1441,9 @@ QVariantMap EngineController::previewEffectChain(int trackId, const QUrl& file)
 QVariantMap EngineController::importEffectChain(int trackId, const QUrl& file)
 {
     const auto* track = m_project ? m_project->project().findTrack(trackId) : nullptr;
-    if (!track) return chainResult(false, QStringLiteral("Pick a track first."));
+    if (!track) return chainResult(false, qtext(enginerules::PickTrack));
     if (m_project->domain().trackLocked(trackId) || takeBusy())
-        return chainResult(false, QStringLiteral("Finish recording before changing the effects."));
+        return chainResult(false, qtext(enginerules::FinishBeforeEffects));
     persistence::chainjson::ChainFile chain;
     QString error;
     if (!readChainFile(file, chain, error)) return chainResult(false, error);
@@ -1568,54 +1451,27 @@ QVariantMap EngineController::importEffectChain(int trackId, const QUrl& file)
     std::string why;
     if (!persistence::chainjson::planImport(*track, chain, plan, why)) return chainResult(false, QString::fromStdString(why));
     auto* pedals = plan.guitarSuite ? qobject_cast<GuitarSuiteModel*>(trackEffects(trackId)) : nullptr;
-    if (pedals && pedals->busy()) return chainResult(false, QStringLiteral("GuitarSuite is still loading; try again in a moment."));
+    if (pedals && pedals->busy()) return chainResult(false, qtext(enginerules::PedalsLoading));
 
-    // A Chords track's instrument first: its page in the chain follows it.
-    if (plan.chords) m_project->setChords(trackId, *plan.chords);
-    // The chain: the effects the user can add go, the file's come in, then the order.
-    std::vector<int> removable;
-    for (const auto& slot : track->effects) if (effectchain::canRemove(slot.type)) removable.push_back(slot.id);
-    for (int id : removable) m_project->removeTrackEffect(trackId, id);
-    for (const auto& type : plan.addTypes) m_project->addTrackEffect(trackId, QString::fromStdString(type));
-    for (int index = 0; index < int(plan.finalOrder.size()); ++index) {
-        const auto* now = m_project->project().findTrack(trackId);
-        if (!now) break;
-        for (const auto& slot : now->effects) {
-            if (slot.type != plan.finalOrder[index]) continue;
-            m_project->moveTrackEffect(trackId, slot.id, index);
-            break;
-        }
-    }
-    // The settings.
-    if (plan.eqGainsDb) for (int band = 0; band < int(plan.eqGainsDb->size()); ++band) m_project->setEqBand(trackId, band, (*plan.eqGainsDb)[band]);
-    if (plan.chaosEq) m_project->setChaosEq(trackId, *plan.chaosEq);
-    if (plan.harmonium) m_project->setHarmonium(trackId, *plan.harmonium);
-    if (plan.drumkit) m_project->setDrumKit(trackId, *plan.drumkit);
-    if (plan.electrodrums) m_project->setElectroDrums(trackId, *plan.electrodrums);
-    if (plan.piano) m_project->setPiano(trackId, *plan.piano);
-    if (plan.synth) m_project->setSynth(trackId, *plan.synth);
-    if (plan.bass) m_project->setBass(trackId, *plan.bass);
-    if (plan.acousticGuitar) m_project->setAcousticGuitar(trackId, *plan.acousticGuitar);
-    if (plan.strings) m_project->setStrings(trackId, *plan.strings);
-    for (const auto& [type, settings] : plan.mixEffects) m_project->setMixEffect(trackId, QString::fromStdString(type), settings);
+    m_project->importEffectChain(trackId, plan);
     if (pedals && plan.guitarSuite && !pedals->restoreSessionData(QByteArray::fromStdString(plan.guitarSuite->dump())))
-        return chainResult(false, QStringLiteral("The effects were replaced, but the GuitarSuite pedalboard in the file did not load."),
+        return chainResult(false, qtext(enginerules::PedalsNotImported),
                            plan.kept, plan.skipped, chain.trackType);
-    setTransportMessage(QStringLiteral("FX chain imported."));
+    setTransportMessage(qtext(enginerules::ChainImported));
     return chainResult(true, {}, plan.kept, plan.skipped, chain.trackType);
 }
 
 QVariantMap EngineController::exportEffectChain(int trackId, const QUrl& file)
 {
     const auto* track = m_project ? m_project->project().findTrack(trackId) : nullptr;
-    if (!track) return chainResult(false, QStringLiteral("Pick a track first."));
-    if (!file.isLocalFile()) return chainResult(false, QStringLiteral("Choose a local file to export to."));
+    if (!track) return chainResult(false, qtext(enginerules::PickTrack));
+    if (!file.isLocalFile()) return chainResult(false, qtext(enginerules::NotLocalExport));
     nlohmann::json pedals = nullptr;
     const bool hasSuite = std::any_of(track->effects.begin(), track->effects.end(),
                                       [](const TrackEffectSlot& s) { return s.type == effectchain::GuitarSuite; });
     if (hasSuite) {
         auto* model = qobject_cast<GuitarSuiteModel*>(trackEffects(trackId));
-        if (model && model->busy()) return chainResult(false, QStringLiteral("GuitarSuite is still loading; try again in a moment."));
+        if (model && model->busy()) return chainResult(false, qtext(enginerules::PedalsLoading));
         if (model) {
             const std::string data = model->sessionDataStd();
             pedals = nlohmann::json::parse(data, nullptr, false);
@@ -1626,12 +1482,12 @@ QVariantMap EngineController::exportEffectChain(int trackId, const QUrl& file)
     QSaveFile out(file.toLocalFile());
     const std::string text = persistence::chainjson::toJson(chain).dump(2) + "\n";
     if (!out.open(QIODevice::WriteOnly) || out.write(text.data(), qint64(text.size())) != qint64(text.size()) || !out.commit())
-        return chainResult(false, QStringLiteral("Could not write the FX chain file."));
+        return chainResult(false, qtext(enginerules::ChainNotWritten));
     std::vector<std::string> titles;
     for (const auto& e : chain.effects) {
         const auto* def = effectchain::find(e.type);
         titles.push_back(def ? std::string(def->title) : e.type);
     }
-    setTransportMessage(QStringLiteral("FX chain exported."));
+    setTransportMessage(qtext(enginerules::ChainExported));
     return chainResult(true, {}, titles, {}, chain.trackType);
 }

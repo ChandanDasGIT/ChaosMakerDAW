@@ -1,4 +1,5 @@
 #include "acousticWrap.h"
+#include "instruments/common/librarystatus.h"
 #include "instruments/drums/acoustic/drumkit.h"
 #include "instruments/drums/acoustic/drumkitlibrary.h"
 #include "instruments/drums/acoustic/drummap.h"
@@ -11,11 +12,11 @@ AcousticWrap::AcousticWrap(QObject* parent)
     : QObject(parent)
 {
     // The kit loads in the background: look again until it is ready or known to be missing.
-    m_statusTimer.setInterval(250);
+    m_statusTimer.setInterval(librarystatus::PollMs);
     connect(&m_statusTimer, &QTimer::timeout, this, &AcousticWrap::pollStatus);
     m_statusTimer.start();
     pollStatus();
-    m_hitTimer.setInterval(33);
+    m_hitTimer.setInterval(HitWatch::PollMs);
     connect(&m_hitTimer, &QTimer::timeout, this, &AcousticWrap::pollHits);
 }
 
@@ -29,7 +30,7 @@ void AcousticWrap::setEngine(QObject* engine)
     auto* controller = qobject_cast<EngineController*>(engine);
     if (controller == m_engine) return;
     m_engine = controller;
-    m_watched.reset();
+    m_watch.restart();
     emit engineChanged();
 }
 
@@ -37,7 +38,7 @@ void AcousticWrap::setWatchHits(bool watch)
 {
     if (watch == m_watchHits) return;
     m_watchHits = watch;
-    m_watched.reset();                                      // start from the counts as they are
+    m_watch.restart();                                      // start from the counts as they are
     if (watch) { pollHits(); m_hitTimer.start(); } else { m_hitTimer.stop(); }
     emit watchHitsChanged();
 }
@@ -71,18 +72,7 @@ void AcousticWrap::stop(int key)
 void AcousticWrap::pollHits()
 {
     if (!m_engine || !valid()) return;
-    const auto instrument = m_engine->trackInstrument(m_trackId);
-    if (!instrument || instrument->typeId() != "drumkit") return;
-    const auto& kit = static_cast<const DrumKit&>(*instrument);
-    // A new kit (a new track, a buffer change): take its counts without lighting anything.
-    const bool fresh = m_watched.lock() != instrument;
-    m_watched = instrument;
-    for (const auto& pad : drummap::pads()) {
-        const auto hits = kit.hits(pad.key);
-        auto& seen = m_seen[std::size_t(pad.key)];
-        if (!fresh && hits.count != seen) emit hit(pad.key, hits.velocity);
-        seen = hits.count;
-    }
+    for (const auto& [key, velocity] : m_watch.look(m_engine->trackInstrument(m_trackId))) emit hit(key, velocity);
 }
 
 QObject* AcousticWrap::trackModel() const
@@ -112,7 +102,7 @@ void AcousticWrap::setTrackId(int id)
 {
     if (id == m_trackId) return;
     m_trackId = id;
-    m_watched.reset();                                      // another track's kit: new counts
+    m_watch.restart();                                      // another track's kit: new counts
     emit trackIdChanged();
     reload();
 }
@@ -158,19 +148,19 @@ bool AcousticWrap::resetToDefaults()
 
 QVariantList AcousticWrap::rooms() const
 {
-    return {QVariantMap{{"id", "close"}, {"title", "Close mics"}},
-            QVariantMap{{"id", "front"}, {"title", "Close + front room"}},
-            QVariantMap{{"id", "full"}, {"title", "Full room"}}};
+    QVariantList list;
+    for (const auto& room : drumkit::roomChoices())
+        list.append(QVariantMap{{"id", QString::fromUtf8(room.id.data(), qsizetype(room.id.size()))},
+                                {"title", QString::fromUtf8(room.title.data(), qsizetype(room.title.size()))}});
+    return list;
 }
 
 void AcousticWrap::pollStatus()
 {
-    const auto library = drumkit::Library::shared();
-    const auto state = library->state();
-    const QString status = state == drumkit::Library::State::Loading || state == drumkit::Library::State::Missing
-                         ? QString::fromStdString(library->message()) : QString();
-    const bool missing = state == drumkit::Library::State::Missing;
-    if (state == drumkit::Library::State::Ready || missing) m_statusTimer.stop();
+    const auto page = librarystatus::of(*drumkit::Library::shared());
+    const QString status = QString::fromStdString(page.text);
+    const bool missing = page.missing;
+    if (page.settled) m_statusTimer.stop();
     if (status == m_status && missing == m_missing) return;
     m_status = status;
     m_missing = missing;

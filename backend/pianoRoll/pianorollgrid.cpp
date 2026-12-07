@@ -1,4 +1,7 @@
 #include "pianoRoll/pianorollgrid.h"
+#include "common/session/project.h"
+#include "instruments/chords/chordspage.h"
+#include "instruments/common/instrumentcatalog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -130,4 +133,10 @@ int PianoRollGrid::linesPerBar(double pixelsPerBeat) const noexcept
 bool PianoRollGrid::isOnGrid(double position, double unit) noexcept
 {
     return MusicalGrid::isOnGrid(position, unit);
+}
+
+std::string rowName(const Track& track, int note)
+{
+    if (const auto* chords = track.chordsSettings()) return chords::page::keyLabel(*chords, note);
+    return std::string(instrumentcatalog::drumName(track.type, note));
 }

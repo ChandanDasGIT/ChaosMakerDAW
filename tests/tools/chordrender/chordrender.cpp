@@ -2,14 +2,20 @@
 // offline and writes stereo WAV files, for listening to the autoplay patterns (restMap G4).
 //
 //   chordrender <out-dir> [chords ...]
+//   chordrender --guitar <out-dir> [chords ...]
 //
 // For every meter (4/4, 3/4, 6/8, 7/8, 5/4), style (Flowing, Pop, Comping, Ballad) and each of its
 // variations, at 100 BPM, it writes <out-dir>/<n>-<d>-<style>-<v>-<variation>.wav: the chords
 // (default Am G F E) one per bar, twice
 // through, then the last chord stopped and the piano left to ring out. The piano comes from the
 // resources/sample-kits (or $CHAOSMAKER_SAMPLE_KITS); nothing else is read or written.
+// --guitar plays the steel-string guitar instead: its Strum, Arpeggio and Rhythm styles in 4/4,
+// 3/4 and 6/8, as <n>-<d>-guitar-<style>-<v>-<variation>.wav.
 #include "instruments/piano/piano.h"
 #include "instruments/chords/chordplayer.h"
+#include "instruments/chords/chordsinstrument.h"
+#include "instruments/chords/guitarpattern.h"
+#include "instruments/guitar/acoustic/steel/steelguitar.h"
 #include "instruments/chords/chordsymbol.h"
 #include "common/processor/processor.h"
 
@@ -109,12 +115,94 @@ double render(Piano& piano, const std::array<ChordPlayer::Strip, 8>& strips, int
     return peak;
 }
 
+// The same take on the Chords instrument's steel-string guitar.
+double renderGuitar(ChordsInstrument& chords, const std::array<ChordPlayer::Strip, 8>& strips, int chordCount,
+                    const Take& take, const std::string& path)
+{
+    chords.reset();
+    chords.player().setGuitarAutoplay(take.mode);
+    chords.player().setGuitarVariation(take.variation);
+    chords.player().setStrips(strips);
+
+    const double barBeats = take.numerator * 4.0 / take.denominator;
+    const auto sampleOf = [&](double beat) { return long(std::lround(beat * 60.0 / take.bpm * Rate)); };
+    std::vector<std::pair<long, int>> presses;
+    const int bars = 2 * chordCount;
+    for (int bar = 0; bar < bars; ++bar) presses.push_back({sampleOf(bar * barBeats), bar % chordCount});
+    const long stop = sampleOf(bars * barBeats);
+    presses.push_back({stop, (bars - 1) % chordCount});
+    const long total = stop + 2 * Rate;
+
+    std::vector<float> left, right;
+    std::array<float, Block> l{}, r{};
+    for (long position = 0; position < total; position += Block) {
+        const int frames = int(std::min<long>(Block, total - position));
+        MidiBuffer midi;
+        for (const auto& [at, strip] : presses)
+            if (at >= position && at < position + frames)
+                midi.add({int(at - position), 0x90, std::uint8_t(ChordPlayer::ChordKeys[std::size_t(strip)]), 100});
+        l.fill(0); r.fill(0);
+        float* channels[]{l.data(), r.data()};
+        ProcessContext c;
+        c.audio = AudioView{channels, 2, frames};
+        c.midi = &midi;
+        c.sampleRate = Rate;
+        c.samplePosition = position;
+        c.bpm = take.bpm;
+        c.beat = position * take.bpm / 60.0 / Rate;
+        c.beatsPerBar = barBeats;
+        c.timeSigNumerator = take.numerator;
+        c.timeSigDenominator = take.denominator;
+        c.playing = true;
+        chords.process(c);
+        left.insert(left.end(), l.begin(), l.begin() + frames);
+        right.insert(right.end(), r.begin(), r.begin() + frames);
+    }
+    double peak = 0;
+    for (std::size_t i = 0; i < left.size(); ++i) peak = std::max({peak, double(std::abs(left[i])), double(std::abs(right[i]))});
+    writeWav(path, left, right);
+    return peak;
+}
+
+int guitarTakes(const std::filesystem::path& out, const std::array<ChordPlayer::Strip, 8>& strips, int chordCount)
+{
+    ChordsInstrument chords;
+    chords.prepare(Rate, Block);
+    chords.setInstrument(chords::InstrumentSteel);
+    steelguitar::library()->waitUntilIdle();
+    if (steelguitar::library()->state() != acousticguitar::Library::State::Ready)
+        throw std::runtime_error("steel guitar: " + steelguitar::library()->message());
+    {                                                                  // let the sampler take its zones
+        std::array<float, Block> l{}, r{};
+        float* channels[]{l.data(), r.data()};
+        MidiBuffer midi;
+        ProcessContext c;
+        c.audio = AudioView{channels, 2, Block};
+        c.midi = &midi;
+        c.sampleRate = Rate;
+        for (int i = 0; i < 4; ++i) chords.process(c);
+    }
+    for (auto [n, d] : std::vector<std::pair<int, int>>{{4, 4}, {3, 4}, {6, 8}})
+        for (int mode : {1, 5, 7})
+            for (int variation = 0; variation < chords::Variations; ++variation) {
+                std::string name(chords::guitarVariationName(mode, variation));
+                for (auto& c : name) if (c == ' ') c = '-';
+                const std::string file = std::to_string(n) + "-" + std::to_string(d) + "-guitar-" + std::string(chords::guitarAutoplayName(mode))
+                                         + "-" + std::to_string(variation + 1) + "-" + name + ".wav";
+                const double peak = renderGuitar(chords, strips, chordCount, Take{n, d, 100.0, mode, variation}, (out / file).string());
+                std::printf("%-44s peak %6.1f dBFS\n", file.c_str(), 20 * std::log10(std::max(peak, 1e-12)));
+            }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
+    const bool guitar = argc > 1 && std::string(argv[1]) == "--guitar";
+    if (guitar) { --argc; ++argv; }
     if (argc < 2) {
-        std::fprintf(stderr, "usage: chordrender <out-dir> [chords ...]   (default chords: Am G F E)\n");
+        std::fprintf(stderr, "usage: chordrender [--guitar] <out-dir> [chords ...]   (default chords: Am G F E)\n");
         return 2;
     }
     try {
@@ -129,6 +217,7 @@ int main(int argc, char** argv)
             if (!chord) throw std::runtime_error("not a chord: " + names[i]);
             strips[i] = ChordPlayer::stripOf(*chord);
         }
+        if (guitar) return guitarTakes(out, strips, int(names.size()));
 
         const std::string folder = piano::findFolder();
         if (folder.empty()) throw std::runtime_error("no sample-kits folder with the grand piano found");

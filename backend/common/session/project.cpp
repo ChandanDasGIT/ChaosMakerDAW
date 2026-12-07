@@ -18,6 +18,13 @@ const acousticguitar::Settings* Track::playedGuitar() const
     return nullptr;
 }
 
+std::string Track::guitarPageType() const
+{
+    if (!playedGuitar()) return {};
+    if (type != "Chords") return type;
+    return chords.instrument == chords::InstrumentNylon ? "Nylon Guitar" : "Acoustic Guitar";
+}
+
 std::string Track::chordsPage(int instrument)
 {
     return std::string(instrument == chords::InstrumentSteel ? effectchain::SteelGuitar

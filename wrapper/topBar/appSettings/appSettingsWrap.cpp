@@ -20,9 +20,9 @@ AppSettingsWrap::AppSettingsWrap(AppSettings* backend, QObject* parent)
 void AppSettingsWrap::loadFromPlatform()
 {
     QSettings qs;
-    if (qs.contains(QStringLiteral("ui/pianoRollPresentation"))) {
+    if (qs.contains(QString::fromLatin1(AppSettings::KeyPianoRollPresentation))) {
         m_settings.importValue(AppSettings::KeyPianoRollPresentation,
-                               qs.value(QStringLiteral("ui/pianoRollPresentation")).toString().toStdString());
+                               qs.value(QString::fromLatin1(AppSettings::KeyPianoRollPresentation)).toString().toStdString());
     }
     for (const char* key : {AppSettings::KeyTrackListWidth, AppSettings::KeyMixerHeight, AppSettings::KeyPianoRollDockHeight,
                             AppSettings::KeyDefaultRecordMode, AppSettings::KeyChordZoneMapping,
@@ -30,17 +30,17 @@ void AppSettingsWrap::loadFromPlatform()
         const QString name = QString::fromLatin1(key);
         if (qs.contains(name)) m_settings.importValue(key, qs.value(name).toString().toStdString());
     }
-    if (qs.contains(QStringLiteral("paths/defaultProjectDirectory"))) {
+    if (qs.contains(QString::fromLatin1(AppSettings::KeyDefaultProjectDir))) {
         m_settings.importValue(AppSettings::KeyDefaultProjectDir,
-                               qs.value(QStringLiteral("paths/defaultProjectDirectory")).toString().toStdString());
+                               qs.value(QString::fromLatin1(AppSettings::KeyDefaultProjectDir)).toString().toStdString());
     }
-    if (qs.contains(QStringLiteral("autosave/enabled"))) {
+    if (qs.contains(QString::fromLatin1(AppSettings::KeyAutoSaveEnabled))) {
         m_settings.importValue(AppSettings::KeyAutoSaveEnabled,
-                               qs.value(QStringLiteral("autosave/enabled")).toBool() ? "true" : "false");
+                               AppSettings::boolText(qs.value(QString::fromLatin1(AppSettings::KeyAutoSaveEnabled)).toBool()));
     }
-    if (qs.contains(QStringLiteral("autosave/intervalSeconds"))) {
+    if (qs.contains(QString::fromLatin1(AppSettings::KeyAutoSaveInterval))) {
         m_settings.importValue(AppSettings::KeyAutoSaveInterval,
-                               qs.value(QStringLiteral("autosave/intervalSeconds")).toString().toStdString());
+                               qs.value(QString::fromLatin1(AppSettings::KeyAutoSaveInterval)).toString().toStdString());
     }
 }
 
@@ -55,10 +55,10 @@ void AppSettingsWrap::saveValue(const QString& key, const QVariant& value)
 void AppSettingsWrap::saveToPlatform()
 {
     QSettings qs;
-    qs.setValue(QStringLiteral("ui/pianoRollPresentation"), QString::fromStdString(m_settings.pianoRollPresentation()));
-    qs.setValue(QStringLiteral("paths/defaultProjectDirectory"), QString::fromStdString(m_settings.defaultProjectDirectory()));
-    qs.setValue(QStringLiteral("autosave/enabled"), m_settings.autoSaveEnabled());
-    qs.setValue(QStringLiteral("autosave/intervalSeconds"), m_settings.autoSaveIntervalSeconds());
+    qs.setValue(QString::fromLatin1(AppSettings::KeyPianoRollPresentation), QString::fromStdString(m_settings.pianoRollPresentation()));
+    qs.setValue(QString::fromLatin1(AppSettings::KeyDefaultProjectDir), QString::fromStdString(m_settings.defaultProjectDirectory()));
+    qs.setValue(QString::fromLatin1(AppSettings::KeyAutoSaveEnabled), m_settings.autoSaveEnabled());
+    qs.setValue(QString::fromLatin1(AppSettings::KeyAutoSaveInterval), m_settings.autoSaveIntervalSeconds());
     for (const char* key : {AppSettings::KeyTrackListWidth, AppSettings::KeyMixerHeight, AppSettings::KeyPianoRollDockHeight,
                             AppSettings::KeyDefaultRecordMode, AppSettings::KeySnapPlayhead, AppSettings::KeySnapSelection, AppSettings::KeyRippleEditing})
         qs.setValue(QString::fromLatin1(key), QString::fromStdString(m_settings.exportValue(key)));
@@ -74,7 +74,7 @@ void AppSettingsWrap::setPianoRollPresentation(const QString& presentation)
 {
     if (m_settings.pianoRollPresentation() != presentation.toStdString()) {
         m_settings.setPianoRollPresentation(presentation.toStdString());
-        saveValue(QStringLiteral("ui/pianoRollPresentation"), QString::fromStdString(m_settings.pianoRollPresentation()));
+        saveValue(QString::fromLatin1(AppSettings::KeyPianoRollPresentation), QString::fromStdString(m_settings.pianoRollPresentation()));
         emit pianoRollPresentationChanged();
         emit preferenceSaved(QString::fromLatin1(AppSettings::KeyPianoRollPresentation));
     }
@@ -119,7 +119,7 @@ void AppSettingsWrap::setDefaultProjectDirectory(const QString& path)
     std::string pathStd = path.toStdString();
     if (m_settings.defaultProjectDirectory() != pathStd) {
         m_settings.setDefaultProjectDirectory(std::move(pathStd));
-        saveValue(QStringLiteral("paths/defaultProjectDirectory"), QString::fromStdString(m_settings.defaultProjectDirectory()));
+        saveValue(QString::fromLatin1(AppSettings::KeyDefaultProjectDir), QString::fromStdString(m_settings.defaultProjectDirectory()));
         emit defaultProjectDirectoryChanged();
         emit preferenceSaved(QString::fromLatin1(AppSettings::KeyDefaultProjectDir));
     }
@@ -156,7 +156,7 @@ void AppSettingsWrap::setAutoSaveEnabled(bool enabled)
 {
     if (m_settings.autoSaveEnabled() != enabled) {
         m_settings.setAutoSaveEnabled(enabled);
-        saveValue(QStringLiteral("autosave/enabled"), m_settings.autoSaveEnabled());
+        saveValue(QString::fromLatin1(AppSettings::KeyAutoSaveEnabled), m_settings.autoSaveEnabled());
         emit autoSaveChanged();
         emit preferenceSaved(QString::fromLatin1(AppSettings::KeyAutoSaveEnabled));
     }
@@ -166,7 +166,7 @@ void AppSettingsWrap::setAutoSaveIntervalSeconds(int seconds)
 {
     if (m_settings.autoSaveIntervalSeconds() != seconds) {
         if (m_settings.setAutoSaveIntervalSeconds(seconds)) {
-            saveValue(QStringLiteral("autosave/intervalSeconds"), m_settings.autoSaveIntervalSeconds());
+            saveValue(QString::fromLatin1(AppSettings::KeyAutoSaveInterval), m_settings.autoSaveIntervalSeconds());
             emit autoSaveChanged();
             emit preferenceSaved(QString::fromLatin1(AppSettings::KeyAutoSaveInterval));
         }

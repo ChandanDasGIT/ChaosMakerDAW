@@ -23,6 +23,8 @@ std::string rounded(double value);
 std::string signedValue(double value, int decimals);
 // A 0..1 fraction as a whole percent: 0.456 -> "46 %".
 std::string percent(double fraction);
+// Seconds with two decimals under a second, one above: "0.25 s", "1.5 s".
+std::string seconds(double value);
 // Whole minutes and seconds: 65.4 -> "1:05".
 std::string clock(double seconds);
 }

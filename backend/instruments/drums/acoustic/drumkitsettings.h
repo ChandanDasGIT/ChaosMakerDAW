@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 
 #include <map>
 #include <string_view>
@@ -16,6 +17,11 @@ enum class Room {
     Front,                                // + the front room mic (the kit's default)
     Full,                                 // + the window and retro room mics
 };
+
+struct RoomChoice {
+    std::string_view id, title;
+};
+std::vector<RoomChoice> roomChoices();   // the page's mic menu
 
 constexpr double MinLevelDb = -24.0, MaxLevelDb = 12.0;
 constexpr double MaxTuneSemitones = 12.0;

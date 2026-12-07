@@ -866,30 +866,19 @@ Item {
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
-                        const shown = []
-                        let lo = 127, hi = 0
-                        for (let i = 0; i < clipItem.notes.length; ++i) {
-                            const n = clipItem.notes[i]
-                            const start = n.startBeat - trimShift
-                            if (start + n.lengthBeats <= 0 || start >= visibleLength) continue // hidden
-                            shown.push({ start: start, length: n.lengthBeats, note: n.note })
-                            lo = Math.min(lo, n.note); hi = Math.max(hi, n.note)
-                        }
-                        if (shown.length === 0) return
-                        // At least an octave of rows so a single note doesn't fill the clip
-                        const rows = Math.max(12, hi - lo + 1)
-                        const base = lo - Math.floor((rows - (hi - lo + 1)) / 2)
-                        const rowH = height / rows
+                        const preview = editor.notePreview(clipItem.notes, trimShift, visibleLength)
+                        if (preview.notes.length === 0) return
+                        const rowH = height / preview.rows
                         const barH = Math.max(1.5, Math.min(6, rowH - 1))
                         ctx.fillStyle = Qt.rgba(noteColour.r, noteColour.g, noteColour.b, 0.55)
                         ctx.strokeStyle = noteColour
                         ctx.lineWidth = 1
-                        for (const n of shown) {
+                        for (const n of preview.notes) {
                             // Clip-local x (the block is drawn 4px right of its start beat)
                             const x0 = Math.max(0, n.start * root.beatWidth - 4) - x
                             const x1 = Math.min(clipItem.width, (n.start + n.length) * root.beatWidth - 4) - x
                             if (x1 <= 0 || x0 >= width) continue
-                            const ny = (rows - 1 - (n.note - base)) * rowH + (rowH - barH) / 2
+                            const ny = n.row * rowH + (rowH - barH) / 2
                             const w = Math.max(2, x1 - x0)
                             ctx.fillRect(x0, ny, w, barH)
                             ctx.strokeRect(Math.round(x0) + 0.5, Math.round(ny) + 0.5, Math.max(1, Math.round(w) - 1), Math.max(1, Math.round(barH) - 1))

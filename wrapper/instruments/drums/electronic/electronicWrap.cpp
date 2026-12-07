@@ -18,7 +18,7 @@ QString text(std::string_view s)
 ElectronicWrap::ElectronicWrap(QObject* parent)
     : QObject(parent)
 {
-    m_hitTimer.setInterval(33);
+    m_hitTimer.setInterval(HitWatch::PollMs);
     connect(&m_hitTimer, &QTimer::timeout, this, &ElectronicWrap::pollHits);
 }
 
@@ -49,7 +49,7 @@ void ElectronicWrap::setTrackId(int id)
 {
     if (id == m_trackId) return;
     m_trackId = id;
-    m_watched.reset();                                      // another track's kit: new counts
+    m_watch.restart();                                      // another track's kit: new counts
     emit trackIdChanged();
     reload();
 }
@@ -148,9 +148,9 @@ bool ElectronicWrap::resetToDefaults()
 
 QVariantList ElectronicWrap::styles() const
 {
-    return {QVariantMap{{"id", "808"}, {"title", "Deep"}},
-            QVariantMap{{"id", "909"}, {"title", "Bright"}},
-            QVariantMap{{"id", "studio"}, {"title", "Studio"}}};
+    QVariantList list;
+    for (const auto& style : electrodrums::styleChoices()) list.append(QVariantMap{{"id", text(style.id)}, {"title", text(style.title)}});
+    return list;
 }
 
 QVariantMap ElectronicWrap::drumSettings() const
@@ -204,7 +204,7 @@ void ElectronicWrap::setEngine(QObject* engine)
     auto* controller = qobject_cast<EngineController*>(engine);
     if (controller == m_engine) return;
     m_engine = controller;
-    m_watched.reset();
+    m_watch.restart();
     emit engineChanged();
 }
 
@@ -212,7 +212,7 @@ void ElectronicWrap::setWatchHits(bool watch)
 {
     if (watch == m_watchHits) return;
     m_watchHits = watch;
-    m_watched.reset();                                      // start from the counts as they are
+    m_watch.restart();                                      // start from the counts as they are
     if (watch) { pollHits(); m_hitTimer.start(); } else { m_hitTimer.stop(); }
     emit watchHitsChanged();
 }
@@ -232,18 +232,7 @@ void ElectronicWrap::stop(int key)
 void ElectronicWrap::pollHits()
 {
     if (!m_engine || !valid()) return;
-    const auto instrument = m_engine->trackInstrument(m_trackId);
-    if (!instrument || instrument->typeId() != "electrodrums") return;
-    const auto& kit = static_cast<const ElectroDrums&>(*instrument);
-    // A new kit (a new track, a buffer change): take its counts without lighting anything.
-    const bool fresh = m_watched.lock() != instrument;
-    m_watched = instrument;
-    for (const auto& pad : electromap::pads()) {
-        const auto hits = kit.hits(pad.key);
-        auto& seen = m_seen[std::size_t(pad.key)];
-        if (!fresh && hits.count != seen) emit hit(pad.key, hits.velocity);
-        seen = hits.count;
-    }
+    for (const auto& [key, velocity] : m_watch.look(m_engine->trackInstrument(m_trackId))) emit hit(key, velocity);
 }
 
 QString ElectronicWrap::styleTitle(const QString& id) const

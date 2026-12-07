@@ -66,3 +66,8 @@ bool styleFromName(std::string_view name, Style& style) noexcept
 }
 
 } // namespace harmonium
+
+std::vector<harmonium::StyleChoice> harmonium::styleChoices()
+{
+    return {{"indian", "Indian"}, {"western", "Western reed organ"}};
+}

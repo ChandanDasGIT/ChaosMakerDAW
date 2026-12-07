@@ -7,6 +7,11 @@
 // Piano roll grid and snapping rules. Beats are quarter notes; positions are clip-relative.
 // The grid restarts at every bar line, so triplet/dotted steps that do not divide the bar still
 // line up with bars. Pure C++: the piano roll view only draws what this computes.
+struct Track;
+
+// A key row's name: what a Chords track's key plays, a drum kit's part, else "".
+std::string rowName(const Track& track, int note);
+
 class PianoRollGrid {
 public:
     enum class Division { Quarter, Eighth, Sixteenth, ThirtySecond, SixtyFourth, Off };

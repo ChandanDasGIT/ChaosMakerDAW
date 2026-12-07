@@ -1,6 +1,6 @@
 #pragma once
 
-#include "instruments/chords/chordsettings.h"
+#include "instruments/chords/chordspage.h"
 
 #include <QObject>
 #include <QPointer>
@@ -55,9 +55,13 @@ class ChordsWrap : public QObject {
     // [{mode, title, variations: [{index, name, description}]}] (index into autoplayModes).
     Q_PROPERTY(QVariantList autoplayStyles READ autoplayStyles NOTIFY settingsChanged)
     Q_PROPERTY(int autoplayChoice READ autoplayChoice NOTIFY settingsChanged)
-    // Per strip, its zones' ranges for its chord: [low, middle, high], "G3–G5" ...; on a guitar
-    // each zone's shape, "x32010" ...; [] for an empty strip.
+    // Per strip, its zones' ranges for its chord: [low, middle, high], "G3–G5" ...; "" on a
+    // guitar; [] for an empty strip.
     Q_PROPERTY(QVariantList zoneRanges READ zoneRanges NOTIFY settingsChanged)
+    // On a guitar, per strip, its zones' chord diagrams [low, middle, high] (the zone playing
+    // shows the shape that sounds): {marks, rows, nut, fretLabel, barreRow, barreFrom, barreTo,
+    // tab}; [] on the piano and for an empty strip.
+    Q_PROPERTY(QVariantList zoneShapes READ zoneShapes NOTIFY zoneShapesChanged)
     // [{index, name, description}], named for the key's mode ("Pop I–V–vi–IV" / "Pop i–v–VI–iv").
     Q_PROPERTY(QVariantList progressions READ progressions NOTIFY settingsChanged)
     // The progression the strips hold in the key, or -1 (chords of your own).
@@ -82,12 +86,12 @@ public:
     bool valid() const;
 
     QStringList chords() const;
-    int autoplay() const { return guitar() ? m_s.guitarAutoplay : m_s.autoplay; }
+    int autoplay() const;
     void setAutoplay(int mode);                          // a new style starts on its first variation
-    int variation() const { return guitar() ? m_s.guitarVariation : m_s.variation; }
+    int variation() const;
     int instrument() const { return m_s.instrument; }
     void setInstrument(int instrument);
-    bool guitar() const { return m_s.instrument != chords::InstrumentPiano; }
+    bool guitar() const;
     QStringList instrumentNames() const;
     bool fixedClickVelocity() const { return m_s.fixedClickVelocity; }
     void setFixedClickVelocity(bool fixed);
@@ -106,12 +110,13 @@ public:
     QVariantList autoplayModes() const;
     QVariantList autoplayStyles() const;
     QVariantList zoneRanges() const;
+    QVariantList zoneShapes() const;
     QVariantList progressions() const;
     int currentProgression() const;
-    int activeStrip() const { return m_activeStrip; }
-    bool activeBass() const { return m_activeBass; }
-    int activeZone() const { return m_activeZone; }
-    bool activeWhole() const { return m_activeStrip >= 0 && m_activeStrip == m_whole && !m_activeBass && m_activeZone == 1; }
+    int activeStrip() const { return m_presses.activeStrip(); }
+    bool activeBass() const { return m_presses.activeBass(); }
+    int activeZone() const { return m_presses.activeZone(); }
+    bool activeWhole() const { return m_presses.activeWhole(); }
     QString lastError() const { return m_lastError; }
 
     // A chord typed for strip 0..7 ("" empties it). False (lastError says why) if it does not read.
@@ -145,11 +150,15 @@ signals:
     void watchActiveChanged();
     void settingsChanged();
     void activeChanged();
+    void zoneShapesChanged();
     void lastErrorChanged();
 
 private:
     void reload();
-    bool commit(const chords::Settings& settings);
+    bool commit(const std::optional<chords::Settings>& settings);
+    void send(const std::vector<chords::page::LiveNote>& notes);
+    void clearError();
+    ChordPlayer::KeyMapping keyMapping() const;
     void pollActive();
     void fail(const QString& message);
 
@@ -159,10 +168,6 @@ private:
     chords::Settings m_s;
     bool m_watch = false;
     QTimer m_timer;
-    int m_activeStrip = -1;
-    bool m_activeBass = false;
-    int m_activeZone = 1;
-    int m_whole = -1;                                     // the strip last played from its name
-    std::array<int, 16> m_down{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // key held per strip (8 chord + 8 bass)
+    chords::page::Presses m_presses;
     QString m_lastError;
 };

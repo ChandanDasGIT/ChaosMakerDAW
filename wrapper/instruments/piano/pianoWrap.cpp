@@ -1,7 +1,7 @@
 #include "pianoWrap.h"
-#include "instruments/chords/chordsinstrument.h"
 #include "instruments/piano/piano.h"
 #include "instruments/piano/pianolibrary.h"
+#include "instruments/common/librarystatus.h"
 #include "common/midi/notenames.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/common/trackListModelWrap.h"
@@ -10,11 +10,11 @@ PianoWrap::PianoWrap(QObject* parent)
     : QObject(parent)
 {
     // The piano loads in the background: look again until it is ready or known to be missing.
-    m_statusTimer.setInterval(250);
+    m_statusTimer.setInterval(librarystatus::PollMs);
     connect(&m_statusTimer, &QTimer::timeout, this, &PianoWrap::pollStatus);
     m_statusTimer.start();
     pollStatus();
-    m_keyTimer.setInterval(33);
+    m_keyTimer.setInterval(PianoWatch::PollMs);
     connect(&m_keyTimer, &QTimer::timeout, this, &PianoWrap::pollKeys);
 }
 
@@ -45,7 +45,7 @@ void PianoWrap::setTrackId(int id)
 {
     if (id == m_trackId) return;
     m_trackId = id;
-    m_watched.reset();                                      // another track's piano: new counts
+    m_watch.restart();                                      // another track's piano: new counts
     emit trackIdChanged();
     reload();
 }
@@ -87,7 +87,7 @@ void PianoWrap::setEngine(QObject* engine)
     auto* controller = qobject_cast<EngineController*>(engine);
     if (controller == m_engine) return;
     m_engine = controller;
-    m_watched.reset();
+    m_watch.restart();
     emit engineChanged();
 }
 
@@ -95,7 +95,7 @@ void PianoWrap::setWatchKeys(bool watch)
 {
     if (watch == m_watchKeys) return;
     m_watchKeys = watch;
-    m_watched.reset();                                      // start from the counts as they are
+    m_watch.restart();                                      // start from the counts as they are
     if (watch) { pollKeys(); m_keyTimer.start(); } else { m_keyTimer.stop(); }
     emit watchKeysChanged();
 }
@@ -115,7 +115,7 @@ void PianoWrap::stop(int key)
 void PianoWrap::setPedalDown(bool down)
 {
     if (!m_engine || !valid()) return;
-    m_engine->sendLiveControl(m_trackId, 64, down ? 127 : 0);
+    m_engine->sendLiveControl(m_trackId, Piano::SustainController, Piano::pedalValue(down));
     emit pedalSent(down);
 }
 
@@ -127,26 +127,12 @@ QString PianoWrap::noteName(int key) const
 void PianoWrap::pollKeys()
 {
     if (!m_engine || !valid()) return;
-    const auto instrument = m_engine->trackInstrument(m_trackId);
-    if (!instrument) return;
-    // A Piano track's piano, or the one a Chords track plays through.
-    const Piano* found = instrument->typeId() == "piano" ? &static_cast<const Piano&>(*instrument)
-                       : instrument->typeId() == "chords" ? &static_cast<const ChordsInstrument&>(*instrument).piano()
-                       : nullptr;
-    if (!found) return;
-    const auto& piano = *found;
-    // A new piano (a new track, a buffer change): take its counts without striking anything.
-    const bool fresh = m_watched.lock() != instrument;
-    m_watched = instrument;
+    const auto seen = m_watch.look(m_engine->trackInstrument(m_trackId));
+    if (!seen.piano) return;
+    for (const auto& [key, velocity] : seen.struck) emit struck(key, velocity);
     QVariantMap down;
-    for (int key = 0; key < 128; ++key) {
-        const auto presses = piano.presses(key);
-        auto& seen = m_seen[std::size_t(key)];
-        if (!fresh && presses != seen) emit struck(key, std::max(1, piano.keyVelocity(key)));
-        seen = presses;
-        if (const int v = piano.keyVelocity(key); v > 0) down.insert(QString::number(key), v);
-    }
-    const int pedal = piano.pedal();
+    for (const auto& [key, velocity] : seen.down) down.insert(QString::number(key), velocity);
+    const int pedal = seen.pedal;
     if (down == m_keysDown && pedal == m_pedal) return;
     m_keysDown = down;
     m_pedal = pedal;
@@ -155,12 +141,10 @@ void PianoWrap::pollKeys()
 
 void PianoWrap::pollStatus()
 {
-    const auto library = piano::Library::shared();
-    const auto state = library->state();
-    const QString status = state == piano::Library::State::Loading || state == piano::Library::State::Missing
-                         ? QString::fromStdString(library->message()) : QString();
-    const bool missing = state == piano::Library::State::Missing;
-    if (state == piano::Library::State::Ready || missing) m_statusTimer.stop();
+    const auto page = librarystatus::of(*piano::Library::shared());
+    const QString status = QString::fromStdString(page.text);
+    const bool missing = page.missing;
+    if (page.settled) m_statusTimer.stop();
     if (status == m_status && missing == m_missing) return;
     m_status = status;
     m_missing = missing;

@@ -2320,9 +2320,13 @@ private slots:
         QTRY_COMPARE(autoplayButton->property("displayText").toString(),QString::fromUtf8("Strum \u00b7 Down-up"));
         QMetaObject::invokeMethod(autoplayButton,"click");
         QTRY_VERIFY(autoplayMenu->property("visible").toBool());
-        QTRY_COMPARE(autoplayMenu->property("count").toInt(),8);                     // Off, a line, six styles
+        QTRY_COMPARE(autoplayMenu->property("count").toInt(),9);                     // Off, a line, seven styles
         QMetaObject::invokeMethod(autoplayMenu,"close");
         QTRY_VERIFY(!autoplayMenu->property("visible").toBool());
+        // Each zone shows its chord shape as a diagram on a guitar.
+        auto* shape=visualItem(window->contentItem(),"chordShape0_1"); QVERIFY(shape);
+        QTRY_VERIFY(shape->isVisible());
+        QCOMPARE(shape->property("shape").toMap().value("tab").toString(),QString("x02210"));   // strip 1 holds Am here
         QTRY_VERIFY(visualItem(window->contentItem(),"selectEffect_steelguitar"));
         panel->setProperty("selectedEffect","steelguitar");
         QTRY_VERIFY(visualObject(window->contentItem(),"trackSteelGuitar"+QString::number(id)));
@@ -2331,6 +2335,7 @@ private slots:
         instrument=visualItem(window->contentItem(),"chordsInstrument");
         QMetaObject::invokeMethod(instrument,"activated",Q_ARG(int,0));
         QTRY_COMPARE(tracks.chords(id)->instrument,0);
+        QTRY_VERIFY(!visualItem(window->contentItem(),"chordShape0_1")->isVisible());   // the piano shows ranges
         QTRY_VERIFY(panel->property("supportsPiano").toBool());
         QVERIFY(!panel->property("supportsSteelGuitar").toBool());
         QTRY_COMPARE(autoplayButton->property("displayText").toString(),QString::fromUtf8("Flowing \u00b7 Open"));   // the piano's kept

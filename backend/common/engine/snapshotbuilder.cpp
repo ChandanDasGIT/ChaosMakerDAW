@@ -473,3 +473,12 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildEmptySnapshot()
 {
     return std::make_unique<EngineSnapshot>();
 }
+
+float SnapshotBuilder::TrackEffects::reductionDb(std::string_view type) const
+{
+    float db = 0.0f;
+    for (const auto* set : {&mixEffects, &playbackMixEffects})
+        if (const auto effect = set->find(type); effect != set->end() && effect->second)
+            db = std::max(db, effect->second->reductionDb());
+    return db;
+}

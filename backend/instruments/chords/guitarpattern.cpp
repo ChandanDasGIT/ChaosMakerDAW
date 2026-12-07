@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <string_view>
 
 namespace chords {
 
@@ -87,20 +89,49 @@ const char* travis(int variation, const Pulse& p, int offbeat) noexcept
     }
 }
 
-const char* arpeggio(int variation, const Pulse& p, int fingers) noexcept
+// A figure written out for a group of 2, 3, 4, 6, 8 or 12 pulses (the one as long as the group),
+// else `cycle`: its first stroke, then the rest over and over. Every group starts it afresh, so
+// the figure is the same in every group and every bar.
+struct Figure {
+    std::array<const char*, 4> written;
+    const char* cycle;
+};
+
+std::string_view figureAt(const Figure& f, int n, int pos) noexcept
 {
-    static constexpr const char* Rising[3]{"1", "2", "3"};
-    static constexpr const char* UpDown[4]{"1", "2", "3", "2"};
-    static constexpr const char* Folk[4]{"1", "2", "1", "3"};
-    static constexpr const char* Wide[3]{"3", "2", "1"};
-    if (p.pos == 0) return "T";
-    const int k = p.pos - 1;
-    switch (variation) {
-    case 0: return Rising[k % 3];
-    case 1: return UpDown[fingers % 4];                                // up and down across the bar
-    case 2: return Folk[k % 4];
-    default: return Wide[k % 3];
-    }
+    for (const char* w : f.written)
+        if (w && int(std::char_traits<char>::length(w)) == n) return {w + pos, 1};
+    const int len = int(std::char_traits<char>::length(f.cycle));
+    if (pos == 0 || len < 2) return {f.cycle, 1};
+    return {f.cycle + 1 + (pos - 1) % (len - 1), 1};
+}
+
+// The thumb (p) on each group, the fingers on fixed strings: i (1) the third string from the top
+// of the shape, m (2) the second, a (3) the top: G, B and high E on an open shape.
+constexpr Figure ArpeggioFigures[Variations]{
+    {{"T1", "T12", "T123", "T12312"}, "T123"},          // p-i-m-a
+    {{"T2", "T23", "T232", "T12321"}, "T1232"},         // p-m-a-m, p-i-m-a-m-i
+    {{"T1", "T13", "T131", "T12131"}, "T1213"},         // p-i-a-i, p-i-m-i-a-i
+    {{"T3", "T32", "T321", "T32123"}, "T321"},          // p-a-m-i
+};
+
+std::string_view arpeggio(int variation, const Pulse& p) noexcept
+{
+    return figureAt(ArpeggioFigures[variation], p.n, p.pos);
+}
+
+// Rhythm strums: Folk and Reggae on eighths, Pop on sixteenths; c is a short chopped strum.
+constexpr Figure RhythmFigures[Variations]{
+    {{"DU", "DDU", "D-DU", "D-DUDU"}, "D-DU"},
+    {{"D-DU", "D-DUDU", "D-DU-UDU", "D-DU-UDUD-DU"}, "D-DU-UDU"},
+    {{"Tc", "T-c", "Tc-c", "Tc-c-c"}, "Tc-"},
+    {{nullptr, nullptr, nullptr, nullptr}, "D"},
+};
+
+std::string_view rhythm(int variation, const Pulse& p) noexcept
+{
+    if (variation == 3) return strum(1, p);                            // Shuffle: Calypso, swung
+    return figureAt(RhythmFigures[variation], p.n, p.pos);
 }
 
 const char* classical(int variation, const Pulse& p) noexcept
@@ -123,6 +154,7 @@ struct Stroke {
     int degree;
     int velocity;
     double spreadMs;
+    double length = Ring;
 };
 
 bool strokeOf(char c, bool thumbBass, Stroke& out) noexcept
@@ -134,6 +166,7 @@ bool strokeOf(char c, bool thumbBass, Stroke& out) noexcept
     case 'u': out = {Kind::StrumUp, 3, 66, 7}; return true;
     case 'W': out = {Kind::StrumDown, 0, 90, 28}; return true;
     case 'R': out = {Kind::StrumDown, 0, 86, 55}; return true;
+    case 'c': out = {Kind::StrumDown, 2, 78, 5, 0.2}; return true;   // the hand damps it at once
     // Picked notes are struck harder than a strum's strings: one string carries the sound.
     case 'T': out = {Kind::String, thumbBass ? RoleBass : RoleAltBass, thumbBass ? 100 : 96, 0}; return true;
     case 'B': out = {Kind::String, RoleBass, 100, 0}; return true;
@@ -165,10 +198,10 @@ void buildGuitarPattern(int mode, int variation, int numerator, int denominator,
     std::array<double, 32> groups{};
     const int groupCount = std::max(groupStarts(numerator, den, groups), 1);
     const bool compound = den >= 8;
-    const bool fine = mode == 6;                       // Classical picks in sixteenths
+    const bool fine = mode == 6 || (mode == 7 && variation == 1);   // Classical and Pop in sixteenths
     const double eighth = den <= 8 ? 0.5 : 4.0 / den;
     const double pulse = fine ? eighth / 2 : eighth;
-    const bool swing = mode == 4 && variation == 3 && !compound;
+    const bool swing = (mode == 4 || mode == 7) && variation == 3 && !compound;
 
     const auto accentAt = [&](double beatInBar, bool groupStart) {
         if (near(beatInBar, 0)) return AccentOne;
@@ -181,7 +214,7 @@ void buildGuitarPattern(int mode, int variation, int numerator, int denominator,
 
     int weak = 0;
     for (int bar = 0; bar < PatternBars; ++bar) {
-        int thumbs = 0, offbeats = 0, sinceThumb = 0, fingerNotes = 0;
+        int thumbs = 0, offbeats = 0, sinceThumb = 0;
         for (int g = 0; g < groupCount; ++g) {
             const double start = groups[std::size_t(g)];
             const double end = g + 1 < groupCount ? groups[std::size_t(g + 1)] : out.barBeats;
@@ -202,23 +235,23 @@ void buildGuitarPattern(int mode, int variation, int numerator, int denominator,
                     if (thumb) sinceThumb = 0;
                     p.sinceThumb = sinceThumb++;
                 }
-                const char* strokes = "-";
+                std::string_view strokes = "-";
                 switch (mode) {
                 case 1: strokes = strum(variation, p); break;
                 case 2: strokes = boomChick(variation, p); break;
                 case 3: strokes = ballad(variation, p); break;
                 case 4: strokes = travis(variation, p, offbeats); break;
-                case 5: strokes = arpeggio(variation, p, fingerNotes); break;
-                default: strokes = classical(variation, p); break;
+                case 5: strokes = arpeggio(variation, p); break;
+                case 6: strokes = classical(variation, p); break;
+                default: strokes = rhythm(variation, p); break;
                 }
                 const bool beatPulse = compound ? pos == 0 : p.onBeat;
                 if (mode == 4 && !beatPulse) ++offbeats;
-                if (pos != 0) ++fingerNotes;
                 bool usedThumb = false;
-                for (const char* c = strokes; *c; ++c) {
+                for (const char c : strokes) {
                     Stroke s{};
-                    if (!strokeOf(*c, thumbs % 2 == 0, s)) continue;
-                    if (*c == 'T') usedThumb = true;
+                    if (!strokeOf(c, thumbs % 2 == 0, s)) continue;
+                    if (c == 'T') usedThumb = true;
                     const bool thumbString = s.kind == Kind::String && (s.degree == RoleBass || s.degree == RoleAltBass);
                     if (part == Part::Bass) {
                         // The thumb only; a strum's group start gives its bass.
@@ -233,7 +266,7 @@ void buildGuitarPattern(int mode, int variation, int numerator, int denominator,
                     if (out.count >= MaxSteps) break;
                     PatternStep step;
                     step.beat = bar * out.barBeats + inBar;
-                    step.length = Ring;
+                    step.length = s.length;
                     step.kind = s.kind;
                     step.degree = s.degree;
                     step.spreadMs = s.spreadMs;
@@ -258,7 +291,7 @@ void buildGuitarPattern(int mode, int variation, int numerator, int denominator,
 
 std::string_view guitarAutoplayName(int mode) noexcept
 {
-    static constexpr std::string_view Names[GuitarModes]{"Off", "Strum", "Boom-chick", "Ballad", "Travis", "Arpeggio", "Classical"};
+    static constexpr std::string_view Names[GuitarModes]{"Off", "Strum", "Boom-chick", "Ballad", "Travis", "Arpeggio", "Classical", "Rhythm"};
     return mode >= 0 && mode < GuitarModes ? Names[mode] : "";
 }
 
@@ -272,6 +305,7 @@ std::string_view guitarAutoplayDescription(int mode) noexcept
         "Travis picking: the thumb alternates bass strings on the beats, the fingers pick between",
         "A picked arpeggio: the thumb on each group, the fingers rising through the chord",
         "Classical sixteenth-note picking, as on a nylon-string guitar",
+        "Written-out rhythm strums: folk, pop sixteenths, reggae and shuffle",
     };
     return mode >= 0 && mode < GuitarModes ? Text[mode] : "";
 }
@@ -285,6 +319,7 @@ std::string_view guitarVariationName(int mode, int variation) noexcept
         {"Basic", "Pinch", "Rolling", "Swing"},
         {"Rising", "Up and down", "Folk", "Wide"},
         {"p-i-m-a", "Descending", "Pinch and roll", "Tremolo"},
+        {"Folk", "Pop sixteenths", "Reggae", "Shuffle"},
     };
     if (mode < 1 || mode >= GuitarModes || variation < 0 || variation >= Variations) return "";
     return Names[mode - 1][variation];
@@ -309,14 +344,18 @@ std::string_view guitarVariationDescription(int mode, int variation) noexcept
          "As Basic, with the bass and the top string pinched together on the one",
          "Thumb on the beats, pinched with a finger on the off-groups' beats",
          "As Basic with a swung off-beat, two to one"},
-        {"Thumb, then the top three strings rising",
-         "Thumb, then up and back down the top strings",
-         "Thumb, then i-m-i-a: a folk ballad pattern",
-         "Thumb, then the top string first, falling"},
+        {"p-i-m-a: the thumb on each group, then the G, B and high E strings rising",
+         "p-m-a-m (p-i-m-a-m-i in 3/4): up to the top string and back down",
+         "p-i-a-i (p-i-m-i-a-i in 3/4): a folk ballad pattern",
+         "p-a-m-i: the thumb, then the top string first, falling"},
         {"Sixteenths: thumb on the beat, then i, m, a rising",
          "Sixteenths: thumb on the beat, then a, m, i falling",
          "The thumb and the top string together, then i-m-i",
          "Thumb on the beat, then the top string three times: classical tremolo"},
+        {"D-DU on every group (D-DU-DU in 3/4): the folk strum",
+         "D-DU-UDU in sixteenths on every group: busy pop strumming",
+         "The bass on each group, short chopped strums on the off-beats",
+         "D-DU-UDU with a swung off-beat, two to one"},
     };
     if (mode < 1 || mode >= GuitarModes || variation < 0 || variation >= Variations) return "";
     return Text[mode - 1][variation];

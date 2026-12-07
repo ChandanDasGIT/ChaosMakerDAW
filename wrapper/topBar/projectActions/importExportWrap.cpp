@@ -53,9 +53,7 @@ void ImportExportWrap::cancel()
 
 bool ImportExportWrap::isImportable(const QUrl& file) const
 {
-    const QString suffix = QFileInfo(file.isLocalFile() ? file.toLocalFile() : file.toString()).suffix().toLower();
-    return suffix == QLatin1String("wav") || suffix == QLatin1String("wave") || suffix == QLatin1String("flac")
-        || suffix == QLatin1String("mp3");
+    return audioimport::isImportable((file.isLocalFile() ? file.toLocalFile() : file.toString()).toStdString());
 }
 
 bool ImportExportWrap::importFiles(const QVariantList& files, double startBeat, int targetTrackId)
@@ -70,7 +68,7 @@ bool ImportExportWrap::importFiles(const QVariantList& files, double startBeat, 
     if (paths.empty()) return false;
     m_problems.clear();
     m_cancel = std::make_shared<std::atomic<bool>>(false);
-    setState(true, 0.0, QStringLiteral("Importing %1 file(s)…").arg(paths.size()));
+    setState(true, 0.0, QString::fromStdString(audioimport::importing(paths.size())));
     const auto cancelled = m_cancel;
     const std::string folder = m_mediaFolder.toStdString();
     QPointer<ImportExportWrap> self(this);
@@ -80,7 +78,7 @@ bool ImportExportWrap::importFiles(const QVariantList& files, double startBeat, 
         for (std::size_t i = 0; i < paths.size() && !cancelled->load(); ++i) {
             const auto name = QString::fromStdString(std::filesystem::path(paths[i]).filename().string());
             if (self) QMetaObject::invokeMethod(self, [self, i, total = paths.size(), name] {
-                if (self) self->setState(true, double(i) / double(total), QStringLiteral("Reading %1…").arg(name));
+                if (self) self->setState(true, double(i) / double(total), QString::fromStdString(audioimport::reading(name.toStdString())));
             }, Qt::QueuedConnection);
             try {
                 const auto audio = audioimport::read(paths[i]);
@@ -98,10 +96,7 @@ bool ImportExportWrap::importFiles(const QVariantList& files, double startBeat, 
             int clips = 0;
             if (!wasCancelled && !done.empty() && self->m_model)
                 clips = int(self->m_model->importAudio(done, startBeat, targetTrackId).size());
-            QString status = wasCancelled ? QStringLiteral("Import cancelled.")
-                           : clips > 0 ? QStringLiteral("Imported %1 file(s).").arg(clips)
-                                       : QStringLiteral("Nothing was imported.");
-            if (!problems.isEmpty()) status += QStringLiteral(" %1 could not be read.").arg(problems.size());
+            const auto status = QString::fromStdString(audioimport::finished(wasCancelled, clips, int(problems.size())));
             self->setState(false, 1.0, status);
             emit self->finished(!wasCancelled && clips > 0, clips);
         }, Qt::QueuedConnection);

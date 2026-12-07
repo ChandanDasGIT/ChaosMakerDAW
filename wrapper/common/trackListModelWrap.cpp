@@ -1,4 +1,5 @@
 #include "trackListModelWrap.h"
+#include "common/persistence/sessionstate.h"
 #include "trackList/clipwaveform.h"
 #include "common/engine/snapshotbuilder.h"
 #include "common/mixerpanel.h"
@@ -179,12 +180,12 @@ bool TrackListModelWrap::setEnvelopePointShape(int trackId, int point, const QSt
 
 QVariantList TrackListModelWrap::envelopeShapes() const
 {
-    static const char* const names[automation::curveShapeCount] = {"Linear", "Smooth", "Fast start", "Fast end", "Hold"};
     QVariantList result;
     for (int i = 0; i < automation::curveShapeCount; ++i) {
-        const auto id = automation::curveShapeId(static_cast<automation::CurveShape>(i));
+        const auto shape = static_cast<automation::CurveShape>(i);
+        const auto id = automation::curveShapeId(shape), name = automation::curveShapeName(shape);
         result.append(QVariantMap{{QStringLiteral("id"), QString::fromUtf8(id.data(), qsizetype(id.size()))},
-                                  {QStringLiteral("name"), QString::fromUtf8(names[i])}});
+                                  {QStringLiteral("name"), QString::fromUtf8(name.data(), qsizetype(name.size()))}});
     }
     return result;
 }
@@ -280,7 +281,7 @@ QVariant TrackListModelWrap::data(const QModelIndex& index, int role) const
     case ColourRole:
         return QString::fromStdString(track.colour);
     case KindRole:
-        return track.kind == TrackKind::Instrument ? QStringLiteral("instrument") : QStringLiteral("audio");
+        return QString::fromStdString(trackKindName(track.kind));
     case LiveInputRole:
         return track.hasLiveInput();
     case CanMonitorRole:
@@ -482,16 +483,7 @@ bool TrackListModelWrap::selectTrack(int id)
 
 void TrackListModelWrap::setSelectedClipId(int id)
 {
-    if (id < 0) {
-        m_state.clearSelectedClip();
-    } else {
-        for (const auto& track : m_project.tracks()) {
-            if (m_state.findClip(track->id, id)) {
-                m_state.selectClip(track->id, id);
-                break;
-            }
-        }
-    }
+    m_state.selectClipById(id);
     syncSelectionState();
 }
 
@@ -723,7 +715,7 @@ bool TrackListModelWrap::setChaosEq(int trackId, const chaoseq::Settings& settin
 const drumkit::Settings* TrackListModelWrap::drumKit(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && track->type == "Drums" ? &track->drumkit : nullptr;
+    return track ? track->drumKitSettings() : nullptr;
 }
 
 bool TrackListModelWrap::setDrumKit(int trackId, const drumkit::Settings& settings)
@@ -738,13 +730,13 @@ bool TrackListModelWrap::setDrumKit(int trackId, const drumkit::Settings& settin
 const piano::Settings* TrackListModelWrap::piano(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && (track->type == "Piano" || track->type == "Chords") ? &track->piano : nullptr;
+    return track ? track->pianoSettings() : nullptr;
 }
 
 const chords::Settings* TrackListModelWrap::chords(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && track->type == "Chords" ? &track->chords : nullptr;
+    return track ? track->chordsSettings() : nullptr;
 }
 
 bool TrackListModelWrap::setChords(int trackId, const chords::Settings& settings)
@@ -775,7 +767,7 @@ bool TrackListModelWrap::setPiano(int trackId, const piano::Settings& settings)
 const electrodrums::Settings* TrackListModelWrap::electroDrums(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && track->type == "Electronic Drums" ? &track->electrodrums : nullptr;
+    return track ? track->electroDrumsSettings() : nullptr;
 }
 
 bool TrackListModelWrap::setElectroDrums(int trackId, const electrodrums::Settings& settings)
@@ -790,7 +782,7 @@ bool TrackListModelWrap::setElectroDrums(int trackId, const electrodrums::Settin
 const synth::Settings* TrackListModelWrap::synth(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && track->type == "Synth" ? &track->synth : nullptr;
+    return track ? track->synthSettings() : nullptr;
 }
 
 bool TrackListModelWrap::setSynth(int trackId, const synth::Settings& settings)
@@ -805,7 +797,7 @@ bool TrackListModelWrap::setSynth(int trackId, const synth::Settings& settings)
 const bass::Settings* TrackListModelWrap::bass(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && track->type == "Bass Guitar" ? &track->bass : nullptr;
+    return track ? track->bassSettings() : nullptr;
 }
 
 bool TrackListModelWrap::setBass(int trackId, const bass::Settings& settings)
@@ -826,9 +818,7 @@ const acousticguitar::Settings* TrackListModelWrap::acousticGuitar(int trackId) 
 QString TrackListModelWrap::guitarPageType(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    if (!track || !track->playedGuitar()) return {};
-    if (track->type != "Chords") return QString::fromStdString(track->type);
-    return track->chords.instrument == chords::InstrumentNylon ? QStringLiteral("Nylon Guitar") : QStringLiteral("Acoustic Guitar");
+    return track ? QString::fromStdString(track->guitarPageType()) : QString();
 }
 
 bool TrackListModelWrap::setAcousticGuitar(int trackId, const acousticguitar::Settings& settings)
@@ -843,7 +833,7 @@ bool TrackListModelWrap::setAcousticGuitar(int trackId, const acousticguitar::Se
 const strings::Settings* TrackListModelWrap::strings(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && track->type == "Strings" ? &track->strings : nullptr;
+    return track ? track->stringsSettings() : nullptr;
 }
 
 bool TrackListModelWrap::setStrings(int trackId, const strings::Settings& settings)
@@ -858,7 +848,7 @@ bool TrackListModelWrap::setStrings(int trackId, const strings::Settings& settin
 const harmonium::Settings* TrackListModelWrap::harmonium(int trackId) const
 {
     const auto* track = m_project.findTrack(trackId);
-    return track && track->type == "Harmonium" ? &track->harmonium : nullptr;
+    return track ? track->harmoniumSettings() : nullptr;
 }
 
 bool TrackListModelWrap::setHarmonium(int trackId, const harmonium::Settings& settings)
@@ -891,6 +881,29 @@ int TrackListModelWrap::addTrackEffect(int trackId, const QString& type)
     const int id = m_state.addTrackEffect(trackId, type.toStdString());
     notifyTrackChanged(trackId, EffectsRole, {id > 0, id > 0});
     return id;
+}
+
+void TrackListModelWrap::importEffectChain(int trackId, const persistence::chainjson::ImportPlan& plan)
+{
+    const auto done = m_state.importEffectChain(trackId, plan);
+    const TrackList::Change changed{true, true};
+    if (done.chords) emit chordsChanged(trackId);
+    if (done.chordsInstrument || done.effects) notifyTrackChanged(trackId, EffectsRole, changed);
+    if (done.chordsInstrument) emit acousticGuitarChanged(trackId);
+    if (done.eq) {
+        notifyTrackChanged(trackId, EqBandsRole, changed);
+        if (m_state.isMonitored(trackId)) emit cleanMonitorEqChanged();
+    }
+    if (done.chaosEq) emit chaosEqChanged(trackId);
+    if (done.harmonium) emit harmoniumChanged(trackId);
+    if (done.drumkit) emit drumKitChanged(trackId);
+    if (done.electrodrums) emit electroDrumsChanged(trackId);
+    if (done.piano) emit pianoChanged(trackId);
+    if (done.synth) emit synthChanged(trackId);
+    if (done.bass) emit bassChanged(trackId);
+    if (done.acousticGuitar) emit acousticGuitarChanged(trackId);
+    if (done.strings) emit stringsChanged(trackId);
+    for (const auto& type : done.mixEffects) emit mixEffectChanged(trackId, QString::fromStdString(type));
 }
 
 bool TrackListModelWrap::removeTrackEffect(int trackId, int effectId)
@@ -1026,13 +1039,7 @@ bool TrackListModelWrap::editClips(const QVariantList& values, const QString& op
 }
 
 namespace {
-std::optional<TrackList::ClipTool> clipTool(const QString& name)
-{
-    if (name == QLatin1String("reverse")) return TrackList::ClipTool::Reverse;
-    if (name == QLatin1String("invertPolarity")) return TrackList::ClipTool::InvertPolarity;
-    if (name == QLatin1String("normalise")) return TrackList::ClipTool::Normalise;
-    return std::nullopt;
-}
+std::optional<TrackList::ClipTool> clipTool(const QString& name) { return TrackList::clipToolNamed(name.toStdString()); }
 }
 
 int TrackListModelWrap::clipEffectsId(int clipId) const { return Project::clipEffectsId(clipId); }
@@ -1047,8 +1054,7 @@ QVariantMap TrackListModelWrap::clipEffectsInfo(int clipId) const
     QVariantList bands;
     for (float gain : clip->fx.eqGainDb) bands.push_back(gain);
     return {{QStringLiteral("effectsId"), Project::clipEffectsId(clipId)}, {QStringLiteral("trackId"), trackId},
-            {QStringLiteral("name"), QString::fromStdString(clip->poolId.empty() ? std::string("Audio clip")
-                                         : std::filesystem::path(clip->poolId).filename().string())},
+            {QStringLiteral("name"), QString::fromStdString(TrackList::clipEffectsName(*clip))},
             {QStringLiteral("effects"), effectList(clip->fx)}, {QStringLiteral("eqBands"), bands}};
 }
 
@@ -1085,12 +1091,7 @@ bool TrackListModelWrap::takeAction(const QVariantList& values, const QString& a
 {
     const auto ids = clipIds(values);
     if (!ids) return false;
-    TrackList::Change change;
-    if (action == "set") change = m_state.setActiveTake(*ids, index);
-    else if (action == "next") change = m_state.nextTake(*ids);
-    else if (action == "delete") change = m_state.deleteActiveTake(*ids);
-    else if (action == "crop") change = m_state.cropToActiveTake(*ids);
-    else return false;
+    const auto change = m_state.takeAction(*ids, action.toStdString(), index);
     if (change.changed) notifyClipEdit(-1);
     return change.changed;
 }
@@ -1153,55 +1154,34 @@ bool TrackListModelWrap::removeAudioClip(int id, int clip)
 
 bool TrackListModelWrap::copyClips(const QVariantList& ids)
 {
-    std::vector<int> intIds;
-    intIds.reserve(ids.size());
-    for (const auto& id : ids) intIds.push_back(id.toInt());
-    const bool ok = m_state.copyClips(intIds);
-    if (ok) emit clipboardChanged();
-    return ok;
+    TrackList::Selection selection;
+    for (const auto& id : ids) selection.clipIds.push_back(id.toInt());
+    return applyEdit(m_state.copySelection(selection)).accepted;
 }
 
 QVariantList TrackListModelWrap::cutClips(const QVariantList& ids, bool ripple)
 {
-    std::vector<int> intIds;
-    intIds.reserve(ids.size());
-    for (const auto& id : ids) intIds.push_back(id.toInt());
-    const auto cut = m_state.cutClips(intIds, ripple);
-    if (!cut.empty()) {
-        emit clipboardChanged();
-        if (ripple) notifyContentEdit(); else notifyClipEdit(-1);
-    }
+    TrackList::Selection selection;
+    for (const auto& id : ids) selection.clipIds.push_back(id.toInt());
+    selection.ripple = ripple;
     QVariantList result;
-    result.reserve(cut.size());
-    for (int id : cut) result.append(id);
+    for (int id : applyEdit(m_state.cutSelection(selection)).clipIds) result.append(id);
     return result;
 }
 
 QVariantList TrackListModelWrap::pasteClips(int targetTrackId, double targetBeat, bool ripple)
 {
-    const bool content = ripple || !m_state.clipboardEnvelopes().empty();
-    const auto pasted = m_state.pasteClips(targetTrackId, targetBeat, ripple);
-    if (!pasted.empty()) {
-        if (content) notifyContentEdit(); else notifyClipEdit(targetTrackId);
-    }
     QVariantList result;
-    result.reserve(pasted.size());
-    for (int id : pasted) result.append(id);
+    for (int id : applyEdit(m_state.pasteAt(targetTrackId, targetBeat, ripple)).clipIds) result.append(id);
     return result;
 }
 
 QVariantList TrackListModelWrap::duplicateClips(const QVariantList& ids, double beatOffset, bool ripple)
 {
     std::vector<int> intIds;
-    intIds.reserve(ids.size());
     for (const auto& id : ids) intIds.push_back(id.toInt());
-    const auto duplicated = m_state.duplicateClips(intIds, beatOffset, ripple);
-    if (!duplicated.empty()) {
-        if (ripple) notifyContentEdit(); else notifyClipEdit(-1);
-    }
     QVariantList result;
-    result.reserve(duplicated.size());
-    for (int id : duplicated) result.append(id);
+    for (int id : applyEdit(m_state.duplicateSelection(intIds, beatOffset, ripple)).clipIds) result.append(id);
     return result;
 }
 
@@ -1209,29 +1189,31 @@ bool TrackListModelWrap::deleteClips(const QVariantList& values, bool ripple)
 {
     const auto ids = clipIds(values);
     if (!ids) return false;
-    const auto change = m_state.deleteClips(*ids, ripple);
-    if (change.changed) { if (ripple) notifyContentEdit(); else notifyClipEdit(-1); }
-    return change.accepted;
+    return applyEdit(m_state.deleteSelection({false, 0.0, 0.0, *ids, ripple})).accepted;
 }
 bool TrackListModelWrap::copyRange(double startBeat, double endBeat)
 {
-    const bool ok = m_state.copyRange(startBeat, endBeat);
-    if (ok) emit clipboardChanged();
-    return ok;
+    return applyEdit(m_state.copySelection({true, startBeat, endBeat, {}, false})).accepted;
 }
 bool TrackListModelWrap::cutRange(double startBeat, double endBeat, bool ripple)
 {
-    const auto change = m_state.cutRange(startBeat, endBeat, ripple);
-    if (change.accepted) emit clipboardChanged();
-    if (change.changed) notifyContentEdit();
-    return change.accepted;
+    return applyEdit(m_state.cutSelection({true, startBeat, endBeat, {}, ripple})).accepted;
 }
 bool TrackListModelWrap::deleteRange(double startBeat, double endBeat, bool ripple)
 {
-    const auto change = m_state.deleteRange(startBeat, endBeat, ripple);
-    if (change.changed) notifyContentEdit();
-    return change.accepted;
+    return applyEdit(m_state.deleteSelection({true, startBeat, endBeat, {}, ripple})).accepted;
 }
+TrackList::Edit TrackListModelWrap::applyEdit(const TrackList::Edit& edit)
+{
+    if (edit.clipboard) emit clipboardChanged();
+    switch (edit.reach) {
+    case TrackList::Reach::Content: notifyContentEdit(); break;
+    case TrackList::Reach::Clips: notifyClipEdit(edit.trackId); break;
+    case TrackList::Reach::None: break;
+    }
+    return edit;
+}
+
 void TrackListModelWrap::notifyContentEdit() {
     notifyClipEdit(-1);
     if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole});
@@ -1393,8 +1375,9 @@ QStringList TrackListModelWrap::eqPresetNames() const {
     return names;
 }
 bool TrackListModelWrap::applyEqBands(int trackId, const std::array<float,10>& bands) {
-    if (!m_project.effects(trackId)) { setEqPresetError(QStringLiteral("Track is unavailable.")); return false; }
-    for (int i=0;i<10;++i) m_project.setTrackEqBand(trackId,i,bands[i]);
+    if (const auto error = m_state.applyEqBands(trackId, bands); !error.empty()) {
+        setEqPresetError(QString::fromStdString(error)); return false;
+    }
     if (trackId == Project::MasterTrackId) { emit masterChanged(); emit projectChanged(); setEqPresetError({}); return true; }
     if (Project::isClipEffectsId(trackId)) { notifyClipEdit(-1); setEqPresetError({}); return true; }
     auto* track = m_project.findTrack(trackId);
@@ -1410,7 +1393,7 @@ bool TrackListModelWrap::applyEqPreset(int trackId, int preset) {
 }
 bool TrackListModelWrap::saveEqPreset(int trackId, const QUrl& url) {
     const auto* track = m_project.effects(trackId);   // a track, the master or a clip
-    if (!track || !url.isLocalFile()) { setEqPresetError(QStringLiteral("Choose a local file for an existing track.")); return false; }
+    if (!track || !url.isLocalFile()) { setEqPresetError(QString::fromUtf8(EqPresetStore::NotLocalSave.data(), qsizetype(EqPresetStore::NotLocalSave.size()))); return false; }
     std::string error;
     if (!EqPresetStore::saveToFile(url.toLocalFile().toStdString(), track->eqGainDb, &error)) {
         setEqPresetError(QString::fromStdString(error)); return false;
@@ -1418,7 +1401,7 @@ bool TrackListModelWrap::saveEqPreset(int trackId, const QUrl& url) {
     setEqPresetError({}); return true;
 }
 bool TrackListModelWrap::loadEqPreset(int trackId, const QUrl& url) {
-    if (!url.isLocalFile()) { setEqPresetError(QStringLiteral("Choose a local EQ preset.")); return false; }
+    if (!url.isLocalFile()) { setEqPresetError(QString::fromUtf8(EqPresetStore::NotLocalLoad.data(), qsizetype(EqPresetStore::NotLocalLoad.size()))); return false; }
     std::array<float,10> candidate;
     std::string error;
     if (!EqPresetStore::loadFromFile(url.toLocalFile().toStdString(), candidate, &error)) {
@@ -1456,117 +1439,16 @@ std::unique_ptr<EngineSnapshot> TrackListModelWrap::playbackSnapshot() const
 
 QJsonObject TrackListModelWrap::sessionState() const
 {
-    QJsonArray tracks;
-    for (const auto& track : m_project.tracks()) {
-        QJsonArray eq, clips;
-        for (float value : track->eqGainDb) eq.append(value);
-        for (const auto& clip : track->audioClips) {
-            clips.append(QJsonObject{{"path", QString::fromStdString(clip.poolId)},
-                {"hasAudio", m_mediaPaths.contains(clip.poolId)},
-                {"start", QString::number(clip.start)}, {"length", QString::number(clip.length)},
-                {"offset", QString::number(clip.sourceOffset)}, {"gainDb", clip.gainDb}, {"effectsPrinted", clip.effectsPrinted}});
-        }
-        QJsonObject entry{{"name", QString::fromStdString(track->name)},
-            {"type", QString::fromStdString(track->type)}, {"instrument", track->kind == TrackKind::Instrument},
-            {"solo", track->solo}, {"muted", track->muted}, {"volume", track->volume}, {"pan", track->pan}, {"stripWidth", track->stripWidth},
-            {"rowHeight", track->rowHeight}, {"envelopeHeight", track->envelopeHeight},
-            {"input", QString::fromStdString(track->inputPort)}, {"recordDry", track->recordDry}, {"eq", eq}, {"clips", clips}};
-        // No colour: the entry is left out, as the project file does (an empty one is not a colour).
-        if (!track->colour.empty()) entry["colour"] = QString::fromStdString(track->colour);
-        tracks.append(entry);
-    }
-    const auto& tempo = m_project.tempo();
-    return {{"version", 1}, {"tracks", tracks}, {"bpm", tempo.bpm()},
-        {"numerator", tempo.numerator()}, {"denominator", tempo.denominator()}, {"sampleRate", tempo.sampleRate()}};
+    return QJsonDocument::fromJson(QByteArray::fromStdString(persistence::sessionState(m_project, m_mediaPaths))).object();
 }
 
 bool TrackListModelWrap::restoreSessionState(const QJsonObject& state, QString& error)
 {
-    // Parse into a candidate first. Missing media is retained as an offline clip.
-    Project candidate;
-    TrackList::AudioMap audio;
-    QStringList missing;
-    TrackList::MediaPaths mediaPaths;
-    const double bpm = state["bpm"].toDouble(-1), oldRate = state["sampleRate"].toDouble(-1);
-    const int numerator = state["numerator"].toInt(), denominator = state["denominator"].toInt();
-    if (state["version"].toInt() != 1 || !state["tracks"].isArray() || bpm < 0.01 || bpm > 10000
-        || oldRate < 1000 || oldRate > 768000 || numerator <= 0 || denominator <= 0) {
-        error = QStringLiteral("Invalid session document."); return false;
-    }
-    const double rate = m_project.tempo().sampleRate();
-    candidate.tempo().set(bpm, numerator, denominator, rate);
-    const auto tracks = state["tracks"].toArray();
-    if (tracks.size() > 1024) { error = "Too many session tracks."; return false; }
-    for (const auto& value : tracks) {
-        if (!value.isObject()) { error = "Invalid session track."; return false; }
-        const auto item = value.toObject();
-        auto& track = candidate.addTrack(item["instrument"].toBool() ? TrackKind::Instrument : TrackKind::Audio,
-            item["name"].toString().toStdString(), item["type"].toString().toStdString());
-        track.recordDry = item["recordDry"].toBool(track.type=="Audio");
-        // An empty colour is a track without one (as a new track is).
-        if (item.contains("colour") && (!item["colour"].isString()
-            || (!item["colour"].toString().isEmpty()
-                && !candidate.setTrackColour(track.id, item["colour"].toString().toStdString())))) {
-            error = "Invalid track colour."; return false;
-        }
-        track.solo = item["solo"].toBool(); track.muted = item["muted"].toBool();
-        track.volume = float(item["volume"].toDouble(-1));
-        // Sessions saved before pan existed restore centred.
-        track.pan = float(item["pan"].toDouble(0));
-        track.stripWidth = float(item["stripWidth"].toDouble(Track{}.stripWidth));
-        track.rowHeight = float(item["rowHeight"].toDouble(Track{}.rowHeight));   // restMap U9
-        track.envelopeHeight = float(item["envelopeHeight"].toDouble(Track{}.envelopeHeight));
-        track.inputPort = item["input"].toString().toStdString();
-        const auto eq = item["eq"].toArray();
-        if (track.volume < 0 || track.volume > 2 || (item.contains("pan") && !item["pan"].isDouble())
-            || !std::isfinite(track.pan) || track.pan < -1 || track.pan > 1
-            || (item.contains("stripWidth") && !item["stripWidth"].isDouble())
-            || track.stripWidth < mixer::minStripWidth || track.stripWidth > mixer::maxStripWidth
-            || (item.contains("rowHeight") && !item["rowHeight"].isDouble())
-            || (item.contains("envelopeHeight") && !item["envelopeHeight"].isDouble())
-            || track.rowHeight < trackheight::minTrack || track.rowHeight > trackheight::maxTrack
-            || track.envelopeHeight < trackheight::minEnvelope || track.envelopeHeight > trackheight::maxEnvelope
-            || eq.size() != 10 || !item["clips"].isArray()) {
-            error = "Invalid track controls."; return false;
-        }
-        for (int i = 0; i < 10; ++i) {
-            const double gain = eq[i].toDouble(1000);
-            if (gain < -12 || gain > 12) { error = "Invalid track EQ."; return false; }
-            track.eqGainDb[i] = float(gain);
-        }
-        for (const auto& value : item["clips"].toArray()) {
-            const auto c = value.toObject(); AudioClip clip;
-            bool okStart, okLength, okOffset;
-            const qint64 start = c["start"].toString().toLongLong(&okStart);
-            const qint64 length = c["length"].toString().toLongLong(&okLength);
-            clip.sourceOffset = c["offset"].toString().toLongLong(&okOffset);
-            if (!okStart || !okLength || !okOffset || start < 0 || length <= 0 || clip.sourceOffset < 0
-                || double(start) + double(length) > double(INT64_MAX / 4) * std::min(1.0, oldRate/rate)) {
-                error = "Invalid clip timing."; return false;
-            }
-            clip.start = std::llround(start * rate / oldRate); clip.length = std::max<std::int64_t>(1, std::llround(length * rate / oldRate));
-            const QString path = c["path"].toString(); clip.poolId = path.toStdString();
-            clip.effectsPrinted = c["effectsPrinted"].toBool(true);
-            clip.gainDb = float(c["gainDb"].toDouble(0));
-            if (!std::isfinite(clip.gainDb) || clip.gainDb < -120 || clip.gainDb > 24) { error = "Invalid clip gain."; return false; }
-            if (c["hasAudio"].toBool()) mediaPaths.insert(path.toStdString());
-            if (c["hasAudio"].toBool() && !audio.contains(path.toStdString())) {
-                try { audio[path.toStdString()] = loadTakeWav(path.toStdString()); }
-                catch (const std::exception&) { missing.append(QFileInfo(path).fileName()); }
-            }
-            if (candidate.addAudioClip(track.id, std::move(clip)) < 0) { error = "Invalid clip."; return false; }
-        }
-    }
-    candidate.clearHistory();
-    beginResetModel();
-    m_state.replaceDocument(std::move(candidate), std::move(audio), std::move(mediaPaths));
-    endResetModel();
-    syncSelectionState();
-    emit countChanged(); emit clipsChanged(); emit contentEndBeatsChanged();
-    emit cleanMonitorChanged(cleanMonitorArmed()); emit cleanMonitorInputChanged();
-    emit cleanMonitorGainChanged(cleanMonitorGain()); emit cleanMonitorEqChanged();
-    emit masterVolumeChanged(); emit masterMutedChanged();
-    error = missing.isEmpty() ? QString() : QStringLiteral("Missing audio (clips kept offline): %1").arg(missing.join(", "));
+    auto restored = persistence::restoreSessionState(QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString(),
+                                                     m_project.tempo().sampleRate());
+    if (!restored.ok) { error = QString::fromStdString(restored.error); return false; }
+    replaceDocument(std::move(restored.project), std::move(restored.audio), std::move(restored.mediaPaths));
+    error = QString::fromStdString(restored.missing);
     return true;
 }
 

@@ -29,16 +29,11 @@ void GroovePanelWrap::setEngine(QObject* engine)
     emit groovesChanged();
 }
 
-GroovePanelWrap::Meter GroovePanelWrap::meter() const
+groovechoice::Meter GroovePanelWrap::meter() const
 {
-    Meter m;
-    if (m_engine) { m.numerator = m_engine->numerator(); m.denominator = m_engine->denominator(); }
-    if (m_engine && m_trackModel) {
-        const auto& section = m_trackModel->project().tempo().sectionAt(std::max(0.0, m_engine->positionBeats()));
-        m.numerator = section.numerator; m.denominator = section.denominator;
-    }
-    if (!drumgroove::validMeter(m.numerator, m.denominator)) m = Meter{};
-    return m;
+    return groovechoice::meterAt(m_trackModel && m_engine ? &m_trackModel->project().tempo() : nullptr,
+                                 m_engine ? m_engine->positionBeats() : 0.0,
+                                 m_engine ? m_engine->numerator() : 4, m_engine ? m_engine->denominator() : 4);
 }
 
 GroovePanelWrap::~GroovePanelWrap() = default;
@@ -77,7 +72,7 @@ bool GroovePanelWrap::valid() const
 QString GroovePanelWrap::folder() const
 {
     if (!m_folder.isEmpty()) return m_folder;
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/grooves");
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QLatin1Char('/') + QString::fromUtf8(groovechoice::FolderName.data(), qsizetype(groovechoice::FolderName.size()));
 }
 
 void GroovePanelWrap::setFolder(const QString& folder)
@@ -96,20 +91,14 @@ GrooveStore& GroovePanelWrap::store() const
 
 QString GroovePanelWrap::projectMeter() const
 {
-    const Meter m = meter();
-    return QString::number(m.numerator) + QLatin1Char('/') + QString::number(m.denominator);
+    return QString::fromStdString(meter().text());
 }
 
 QVariantList GroovePanelWrap::grooves() const
 {
-    const Meter m = meter();
-    auto all = store().all();
-    // The project's time signature first; the store's order (factory, then user) otherwise.
-    std::stable_partition(all.begin(), all.end(), [&](const drumgroove::Groove& g) {
-        return g.numerator == m.numerator && g.denominator == m.denominator;
-    });
+    const auto m = meter();
     QVariantList list;
-    for (const auto& g : all) {
+    for (const auto& g : groovechoice::listed(store().all(), m)) {
         list.append(QVariantMap{
             {QStringLiteral("name"), QString::fromStdString(g.name)},
             {QStringLiteral("meter"), QString::fromStdString(g.meterText())},
@@ -117,7 +106,7 @@ QVariantList GroovePanelWrap::grooves() const
             {QStringLiteral("denominator"), g.denominator},
             {QStringLiteral("bars"), g.bars},
             {QStringLiteral("factory"), g.factory},
-            {QStringLiteral("matchesProject"), g.numerator == m.numerator && g.denominator == m.denominator},
+            {QStringLiteral("matchesProject"), groovechoice::matches(g, m)},
         });
     }
     return list;
@@ -126,11 +115,7 @@ QVariantList GroovePanelWrap::grooves() const
 int GroovePanelWrap::selectedClipOnTrack() const
 {
     if (!valid()) return -1;
-    const auto& tracks = m_trackModel->domain();
-    const int clip = tracks.selectedClipId();
-    const auto* found = clip >= 0 ? tracks.findClip(m_trackId, clip) : nullptr;
-    if (!found || !tracks.isPatternClip(*found) || tracks.clipNotes(m_trackId, clip).empty()) return -1;
-    return clip;
+    return groovechoice::savableClip(m_trackModel->domain(), m_trackId);
 }
 
 bool GroovePanelWrap::canSaveClip() const { return selectedClipOnTrack() >= 0; }
@@ -151,17 +136,15 @@ void GroovePanelWrap::succeed()
 
 int GroovePanelWrap::addToTrack(const QString& name, int bars)
 {
-    if (!valid()) { fail(QStringLiteral("Pick a drum track first.")); return -1; }
-    const auto groove = store().find(name.toStdString());
-    if (!groove) { fail(QStringLiteral("There is no groove named \"%1\".").arg(name)); return -1; }
-    if (bars < 1 || bars > drumgroove::MaxRepeatBars) { fail(QStringLiteral("Choose 1 to 64 bars.")); return -1; }
-
-    // The start of the bar the playhead is in.
-    const double position = m_engine ? std::max(0.0, m_engine->positionBeats()) : 0.0;
-    const double start = m_trackModel->project().tempo().barStartAt(position);
+    const auto groove = valid() ? store().find(name.toStdString()) : std::nullopt;
+    if (const auto problem = groovechoice::insertProblem(valid(), groove.has_value(), name.toStdString(), bars); !problem.empty()) {
+        fail(QString::fromStdString(problem));
+        return -1;
+    }
+    const double start = groovechoice::insertBeat(m_trackModel->project().tempo(), m_engine ? m_engine->positionBeats() : 0.0);
     const int clip = m_trackModel->addPatternClipAtBeat(m_trackId, start, bars * groove->barBeats(),
                                                         drumgroove::repeated(*groove, bars));
-    if (clip < 0) { fail(QStringLiteral("The groove could not be added (is the track recording?).")); return -1; }
+    if (clip < 0) { fail(QString::fromUtf8(groovechoice::NotAdded.data(), qsizetype(groovechoice::NotAdded.size()))); return -1; }
     succeed();
     return clip;
 }
@@ -169,9 +152,9 @@ int GroovePanelWrap::addToTrack(const QString& name, int bars)
 bool GroovePanelWrap::saveSelectedClip(const QString& name, bool replace)
 {
     const int clip = selectedClipOnTrack();
-    if (clip < 0) return fail(QStringLiteral("Select a drum clip with notes on this track first."));
+    if (clip < 0) return fail(QString::fromUtf8(groovechoice::SelectClip.data(), qsizetype(groovechoice::SelectClip.size())));
     const auto& tracks = m_trackModel->domain();
-    const Meter m = meter();
+    const auto m = meter();
     std::string error;
     auto groove = drumgroove::fromClip(name.toStdString(), tracks.clipNotes(m_trackId, clip),
                                        tracks.clipLengthBeats(m_trackId, clip), m.numerator, m.denominator, error);

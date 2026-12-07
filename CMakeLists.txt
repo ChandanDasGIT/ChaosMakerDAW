@@ -244,6 +244,7 @@ if(DAW_BUILD_APP)
                       frontend/transportBar/VirtualKeyboard.qml
                       frontend/common/trackEffectsPanel/TrackEffectsPanel.qml frontend/common/trackEffectsPanel/plugins/NoiseReductionEditor.qml frontend/common/trackEffectsPanel/plugins/PitchMonitorEditor.qml frontend/common/trackEffectsPanel/plugins/Tenbandeq.qml frontend/common/trackEffectsPanel/plugins/ChaosEqEditor.qml
                       frontend/instruments/chords/ChordsEditor.qml frontend/instruments/chords/ChordStrips.qml
+                      frontend/instruments/chords/ChordShapeDiagram.qml
                       frontend/TrackList.qml frontend/timeline/Timeline.qml frontend/timeline/VolumeEnvelopeLane.qml frontend/timeline/TempoChangeDialog.qml frontend/common/trackEffectsPanel/plugins/MixEffectEditor.qml
                       frontend/mixerPanel/MixerPanel.qml
                       frontend/mixerPanel/StereoLevelMeter.qml

@@ -1,4 +1,5 @@
 #include "acousticGuitarWrap.h"
+#include "instruments/common/librarystatus.h"
 #include "instruments/guitar/acoustic/common/acousticlibrary.h"
 #include "wrapper/common/trackListModelWrap.h"
 
@@ -6,7 +7,7 @@ AcousticGuitarWrap::AcousticGuitarWrap(QString trackType, std::shared_ptr<acoust
     : QObject(parent), m_trackType(std::move(trackType)), m_library(std::move(library))
 {
     // The guitar loads in the background: look again until it is ready or known to be missing.
-    m_statusTimer.setInterval(250);
+    m_statusTimer.setInterval(librarystatus::PollMs);
     connect(&m_statusTimer, &QTimer::timeout, this, &AcousticGuitarWrap::pollStatus);
     m_statusTimer.start();
     pollStatus();
@@ -73,19 +74,16 @@ bool AcousticGuitarWrap::resetToDefaults()
 
 QString AcousticGuitarWrap::releaseText(double release) const
 {
-    const double seconds = acousticguitar::releaseSeconds(release);
-    return QString::number(seconds, 'f', seconds < 1.0 ? 2 : 1) + QStringLiteral(" s");
+    return QString::fromStdString(acousticguitar::releaseText(release));
 }
 
 void AcousticGuitarWrap::pollStatus()
 {
     if (!m_library) return;
-    const auto state = m_library->state();
-    using State = acousticguitar::Library::State;
-    const QString status = state == State::Loading || state == State::Missing
-                         ? QString::fromStdString(m_library->message()) : QString();
-    const bool missing = state == State::Missing;
-    if (state == State::Ready || missing) m_statusTimer.stop();
+    const auto page = librarystatus::of(*m_library);
+    const QString status = QString::fromStdString(page.text);
+    const bool missing = page.missing;
+    if (page.settled) m_statusTimer.stop();
     if (status == m_status && missing == m_missing) return;
     m_status = status;
     m_missing = missing;

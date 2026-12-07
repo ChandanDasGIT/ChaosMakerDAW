@@ -91,11 +91,9 @@ QHash<int, QByteArray> ElectricWrap::roleNames() const
 
 void ElectricWrap::setInputTrimDb(double db)
 {
-    if (!std::isfinite(db)) return;
-    db = std::clamp(db, -24.0, 24.0);
-    if (m_editor.inputTrimDb() == db) return;
+    const double before = m_editor.inputTrimDb();
     m_editor.setInputTrimDb(db);
-    emit inputTrimDbChanged();
+    if (m_editor.inputTrimDb() != before) emit inputTrimDbChanged();
 }
 
 QString ElectricWrap::presetFilePath() const
@@ -223,7 +221,7 @@ bool ElectricWrap::savePreset()
     if (m_editor.busy()) return false;
     const QFileInfo info(presetFilePath());
     if (!QDir().mkpath(info.absolutePath())) {
-        setError(QStringLiteral("Could not create GuitarSuite preset folder."));
+        setError(QString::fromUtf8(GuitarSuitePreset::FolderNotMade.data(), qsizetype(GuitarSuitePreset::FolderNotMade.size())));
         return false;
     }
 
@@ -241,7 +239,7 @@ bool ElectricWrap::savePresetTo(const QUrl& url)
 {
     if (m_editor.busy()) return false;
     if (!url.isLocalFile()) {
-        setError(QStringLiteral("GuitarSuite presets must be saved to a local file."));
+        setError(QString::fromUtf8(GuitarSuitePreset::SaveNotLocal.data(), qsizetype(GuitarSuitePreset::SaveNotLocal.size())));
         return false;
     }
     const QString local = url.toLocalFile();
@@ -256,7 +254,7 @@ bool ElectricWrap::loadPresetFrom(const QUrl& url)
 {
     if (m_editor.busy()) return false;
     if (!url.isLocalFile()) {
-        setError(QStringLiteral("GuitarSuite presets must be loaded from a local file."));
+        setError(QString::fromUtf8(GuitarSuitePreset::LoadNotLocal.data(), qsizetype(GuitarSuitePreset::LoadNotLocal.size())));
         return false;
     }
     const QString local = url.toLocalFile();
@@ -272,11 +270,11 @@ bool ElectricWrap::loadPreset()
     if (m_editor.busy()) return false;
     QFile file(presetFilePath());
     if (!file.open(QIODevice::ReadOnly)) {
-        setError(QStringLiteral("GuitarSuite preset not found: %1").arg(presetFilePath()));
+        setError(QString::fromStdString(GuitarSuitePreset::notFound(presetFilePath().toStdString())));
         return false;
     }
-    if (file.size() > 1024 * 1024) {
-        setError(QStringLiteral("GuitarSuite preset is too large."));
+    if (file.size() > qint64(GuitarSuitePreset::MaxPresetFileSize)) {
+        setError(QString::fromUtf8(GuitarSuitePreset::TooLarge.data(), qsizetype(GuitarSuitePreset::TooLarge.size())));
         return false;
     }
     return loadPresetData(file.readAll(), QFileInfo(file).absolutePath(), false, QFileInfo(file).completeBaseName());
@@ -286,12 +284,12 @@ bool ElectricWrap::applyFactoryPreset(const QString& name)
 {
     if (m_editor.busy()) return false;
     if (!factoryPresetNames().contains(name)) {
-        setError(QStringLiteral("Unknown GuitarSuite factory preset."));
+        setError(QString::fromUtf8(GuitarSuitePreset::UnknownFactory.data(), qsizetype(GuitarSuitePreset::UnknownFactory.size())));
         return false;
     }
     QFile file(QStringLiteral(":/GuitarSuitePresets/%1.gspreset").arg(name));
     if (!file.open(QIODevice::ReadOnly)) {
-        setError(QStringLiteral("Could not open GuitarSuite factory preset."));
+        setError(QString::fromUtf8(GuitarSuitePreset::FactoryNotOpened.data(), qsizetype(GuitarSuitePreset::FactoryNotOpened.size())));
         return false;
     }
     return loadPresetData(file.readAll(), {}, true, name);
@@ -407,7 +405,7 @@ bool ElectricWrap::loadCabinetIr(int pedalId, const QUrl& url)
         return false;
 
     const auto slot = m_editor.slotAt(row);
-    if (!slot || slot->type != "pedal.cabinet")
+    if (!slot || !pedaleditor::features(slot->type).cabinetIr)
         return false;
 
     struct Result {

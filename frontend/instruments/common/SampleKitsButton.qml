@@ -6,21 +6,21 @@ import QtQuick.Layouts
 RowLayout {
     id: root
     property bool missing: false
-    readonly property string state: SampleKits.state
+    readonly property var view: SampleKits.view
     visible: missing && SampleKits.available
     spacing: 8
 
     PanelButton {
         objectName: "sampleKitsDownload"
-        visible: root.state === "idle" || root.state === "failed"
-        text: root.state === "failed" ? "Try again" : "Download sample kits"
+        visible: root.view.download
+        text: root.view.downloadText
         primary: true
         tooltip: "Downloads the drum kit, the piano, the acoustic guitars and the strings (about 900 MB)"
         onClicked: SampleKits.download()
     }
     PanelButton {
         objectName: "sampleKitsRestart"
-        visible: root.state === "done"
+        visible: root.view.restart
         text: "Restart Chaos Maker"
         primary: true
         tooltip: "Closes and opens Chaos Maker again (you are asked to save first)"
@@ -29,10 +29,8 @@ RowLayout {
     Text {
         objectName: "sampleKitsMessage"
         visible: text.length > 0
-        text: root.state === "running" && SampleKits.progress >= 0
-              ? "Downloading the sample kits... " + Math.round(SampleKits.progress * 100) + " %"
-              : SampleKits.message
-        color: root.state === "failed" ? Theme.meterWarning : Theme.textMuted
+        text: root.view.message
+        color: root.view.warning ? Theme.meterWarning : Theme.textMuted
         font.pixelSize: Theme.captionSize
         wrapMode: Text.WordWrap
         Layout.fillWidth: true

@@ -33,6 +33,21 @@ public:
     // (upper Ma), backslash 18 (upper tivra Ma). NoNote for other keys.
     static int semitoneFor(char key) noexcept;
 
+    // A key event from the window: whether the typing keyboard takes it, and what it does.
+    // A release always ends its note; with Ctrl, Alt or Meta held, or while typing into a text
+    // field, keys are left alone; a shortcut check is claimed so no shortcut fires; a key is
+    // played once, at the window; a held key's repeats are taken but play nothing.
+    struct KeyEvent {
+        enum class Type { Press, Release, ShortcutCheck } type = Type::Press;
+        char key = 0;
+        bool modifier = false, typingInText = false, atWindow = false, autoRepeat = false;
+    };
+    struct Handled {
+        bool taken = false;
+        Action action;
+    };
+    Handled handle(const KeyEvent& event) noexcept;
+
     Action press(char key) noexcept;
     Action release(char key) noexcept;
     // Ends every held note (the keyboard is turned off, the window loses focus). Writes the notes

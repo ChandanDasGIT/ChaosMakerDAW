@@ -16,19 +16,10 @@ Popup {
     focus: true
     padding: 16
     // A click beside the dialog does not stop a download or an install.
-    closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: view.closable ? Popup.CloseOnEscape | Popup.CloseOnPressOutside : Popup.NoAutoClose
     background: Rectangle { color: Theme.popupBg; border.color: Theme.popupBorder; radius: Theme.panelRadius }
 
-    readonly property bool downloading: AppUpdater.downloading
-    readonly property bool installing: AppUpdater.installing
-    readonly property bool installed: AppUpdater.installed
-    readonly property bool unfinished: AppUpdater.unfinished
-    readonly property bool busy: downloading || installing
-    readonly property bool found: AppUpdater.version !== ""
-    readonly property string checkState: AppUpdater.checkState
-    readonly property bool failed: AppUpdater.error !== "" || unfinished
-    // Only the check's answer to show: checking, the newest already, or GitHub not reached.
-    readonly property bool checkOnly: !found || checkState === "checking" || checkState === "latest" || checkState === "failed"
+    readonly property var view: AppUpdater.view
 
     onClosed: AppUpdater.cancel()            // what was downloaded stays, for next time
 
@@ -48,12 +39,7 @@ Popup {
         Text {
             objectName: "updateTitle"
             Layout.fillWidth: true
-            text: root.checkOnly ? "Updates"
-                : root.installed ? "Version " + AppUpdater.version + " is installed"
-                : root.installing ? "Installing version " + AppUpdater.version
-                : root.downloading ? "Downloading version " + AppUpdater.version
-                : root.unfinished ? "The update did not finish"
-                : "Update available"
+            text: root.view.title
             color: Theme.text; font.pixelSize: Theme.bodySize; font.bold: true
             wrapMode: Text.WordWrap
         }
@@ -62,17 +48,7 @@ Popup {
             objectName: "updateText"
             Layout.fillWidth: true
             visible: text !== ""
-            text: root.checkState === "checking" ? "Looking for a new version..."
-                : root.checkState === "latest" ? "Chaos Maker " + AppUpdater.runningVersion + " is the newest version."
-                : root.checkState === "failed" ? "Could not reach GitHub. Check the internet connection and try again."
-                : !root.found ? ""
-                : root.installed ? "Restart Chaos Maker to use it. Unsaved changes are asked about first."
-                : root.busy ? ""
-                : root.unfinished ? (AppUpdater.canInstall
-                                     ? "Version " + AppUpdater.version + " did not install: this is still version " + AppUpdater.runningVersion + ". Try again, or get it from its page."
-                                     : "Version " + AppUpdater.version + " did not install: this is still version " + AppUpdater.runningVersion + ". Get it from its page.")
-                : AppUpdater.canInstall ? "Version " + AppUpdater.version + " is available. You have version " + AppUpdater.runningVersion + "."
-                : "Version " + AppUpdater.version + " is available. You have version " + AppUpdater.runningVersion + ". Get it from its page."
+            text: root.view.text
             color: Theme.textMuted; font.pixelSize: Theme.smallSize
             wrapMode: Text.WordWrap
         }
@@ -81,7 +57,7 @@ Popup {
         ScrollView {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(notes.implicitHeight, 220)
-            visible: notes.text !== "" && !root.checkOnly && !root.busy && !root.installed && !root.unfinished
+            visible: root.view.notes
             clip: true
             contentWidth: availableWidth
             Text {
@@ -100,12 +76,12 @@ Popup {
         Rectangle {
             objectName: "updateProgress"
             Layout.fillWidth: true
-            visible: root.busy && !root.checkOnly
+            visible: root.view.progress
             implicitHeight: 6
             radius: 3
             color: Theme.faderSlot
             Rectangle {
-                width: parent.width * (root.installing ? 1 : AppUpdater.progress / 100)
+                width: parent.width * root.view.progressFill
                 height: parent.height
                 radius: 3
                 color: Theme.accent
@@ -113,15 +89,15 @@ Popup {
         }
         Text {
             Layout.fillWidth: true
-            visible: root.busy && !root.checkOnly
-            text: root.installing ? "Checking and installing..." : AppUpdater.progress + " %"
+            visible: root.view.progress
+            text: root.view.progressText
             color: Theme.textMuted; font.pixelSize: Theme.captionSize
         }
 
         Text {
             objectName: "updateError"
             Layout.fillWidth: true
-            visible: AppUpdater.error !== "" && !root.checkOnly
+            visible: root.view.error
             text: AppUpdater.error
             color: Theme.meterWarning; font.pixelSize: Theme.captionSize
             wrapMode: Text.WordWrap
@@ -132,37 +108,29 @@ Popup {
             spacing: 6
             PanelButton {
                 objectName: "updateSkip"
-                visible: !root.checkOnly && !root.failed && !root.busy && !root.installed
+                visible: root.view.skip
                 text: "Skip this version"
                 onClicked: { AppUpdater.skipThisVersion(); root.close() }
             }
             PanelButton {
                 objectName: "updatePage"
-                visible: !root.checkOnly && !root.busy && !root.installed && (root.failed || !AppUpdater.canInstall)
+                visible: root.view.page
                 text: "Release page"
                 onClicked: { AppUpdater.openDownloadPage(); root.close() }
             }
             Item { Layout.fillWidth: true }
             PanelButton {
                 objectName: "updateLater"
-                visible: !root.installing
-                text: root.downloading ? "Cancel" : root.checkOnly ? "Close" : "Later"
+                visible: root.view.later
+                text: root.view.laterText
                 onClicked: root.close()
             }
             PanelButton {
                 objectName: "updateAction"
-                visible: root.checkState === "failed"
-                         || (!root.checkOnly && !root.busy && (root.installed || AppUpdater.canInstall))
+                visible: root.view.action
                 primary: true
-                text: root.checkState === "failed" ? "Try again"
-                    : root.installed ? "Restart now"
-                    : root.failed ? "Try again"
-                    : "Update"
-                onClicked: {
-                    if (root.checkState === "failed") AppUpdater.checkNow()
-                    else if (root.installed) AppUpdater.restartNow()
-                    else AppUpdater.startUpdate()
-                }
+                text: root.view.actionText
+                onClicked: AppUpdater.act()
             }
         }
     }

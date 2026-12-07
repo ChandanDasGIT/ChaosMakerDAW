@@ -7,8 +7,6 @@
 #include <cmath>
 
 namespace {
-constexpr int CurvePoints = 160;
-constexpr double FallDbPerSecond = 60.0;
 const QString DenoiseType = QStringLiteral("denoise");
 
 QVariantList toList(const std::vector<double>& values)
@@ -22,9 +20,8 @@ QVariantList toList(const std::vector<double>& values)
 
 DenoiseWrap::DenoiseWrap(QObject* parent) : QObject(parent)
 {
-    for (int i = 0; i < CurvePoints; ++i)
-        m_frequencies.push_back(20.0 * std::pow(1000.0, double(i) / double(CurvePoints - 1)));   // 20 Hz .. 20 kHz
-    m_timer.setInterval(33);
+    m_frequencies = denoiseview::frequencies();
+    m_timer.setInterval(denoiseview::PollMs);
     connect(&m_timer, &QTimer::timeout, this, [this] { pollAnalyzer(m_timer.interval() / 1000.0); });
 }
 
@@ -112,8 +109,7 @@ bool DenoiseWrap::forget()
 
 double DenoiseWrap::sampleRate() const
 {
-    const double rate = m_model ? m_model->domain().project().tempo().sampleRate() : 48000.0;
-    return rate > 1000.0 ? rate : 48000.0;
+    return denoiseview::displayRate(m_model ? m_model->domain().project().tempo().sampleRate() : 0.0);
 }
 
 std::vector<std::shared_ptr<Denoise>> DenoiseWrap::processors() const
@@ -157,33 +153,12 @@ void DenoiseWrap::pollAnalyzer(double elapsedSeconds)
     for (std::size_t i = 0; same && i < current.size(); ++i) same = m_listening[i].lock() == current[i];
     if (!same) listen(true);
 
-    std::array<float, 4096> chunk{};
-    const auto take = [&](Feed& feed, bool output) {
-        for (const auto& processor : current)
-            for (std::size_t got; (got = output ? processor->readOutput(chunk) : processor->readInput(chunk)) > 0;) {
-                feed.history.insert(feed.history.end(), chunk.begin(), chunk.begin() + std::ptrdiff_t(got));
-                feed.heard = true;
-            }
-        if (feed.history.size() > std::size_t(Denoise::Size))
-            feed.history.erase(feed.history.begin(), feed.history.end() - Denoise::Size);
-    };
-    take(m_in, false);
-    take(m_out, true);
-    const auto input = update(m_in, elapsedSeconds), output = update(m_out, elapsedSeconds);
+    m_in.take(current, false);
+    m_out.take(current, true);
+    const auto input = toList(m_in.update(m_frequencies, sampleRate(), elapsedSeconds));
+    const auto output = toList(m_out.update(m_frequencies, sampleRate(), elapsedSeconds));
     if (input == m_input && output == m_output) return;
     m_input = input;
     m_output = output;
     emit spectrumChanged();
-}
-
-QVariantList DenoiseWrap::update(Feed& feed, double elapsedSeconds)
-{
-    if (!feed.heard || feed.history.size() < std::size_t(Denoise::Size)) return {};
-    const auto levels = Denoise::learnProfile(feed.history);
-    const auto now = Denoise::curveDb(levels, m_frequencies, sampleRate());
-    if (feed.shown.size() != now.size()) feed.shown = now;
-    const double fall = FallDbPerSecond * std::max(0.0, elapsedSeconds);
-    for (std::size_t i = 0; i < now.size(); ++i)
-        feed.shown[i] = std::max(now[i], feed.shown[i] - fall);   // rises at once, falls slowly
-    return toList(feed.shown);
 }

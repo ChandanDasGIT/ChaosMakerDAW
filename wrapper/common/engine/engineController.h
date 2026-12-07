@@ -130,6 +130,7 @@ public:
     double recordingStartBeats() const { return m_recordingController.recordStartBeat(); }
     int recordingTrackId() const { return m_recordingController.primaryRecordingTrackId(); }
     TempoMap::Section countInSection() const;
+    void postLiveMidi(int trackId, std::optional<std::int64_t> word);
     TempoMap transportTempo(double rate) const;
     double engineRate() const;
     int numerator() const { return m_numerator; }

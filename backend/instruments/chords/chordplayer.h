@@ -116,6 +116,9 @@ public:
     int activeStrip() const noexcept { return m_activeStrip.load(std::memory_order_relaxed); }
     bool activeBass() const noexcept { return m_activeBass.load(std::memory_order_relaxed); }
     int activeZone() const noexcept { return m_activeZone.load(std::memory_order_relaxed); }
+    // On a guitar, the shape the strings play now (voice-led, so it may differ from the zone's
+    // own); an invalid shape on the piano or before the first chord. From any thread.
+    chords::guitar::Shape playingShape() const noexcept;
     // The meter the pattern was last built for (0 before the first block). Read it on the audio
     // thread, or where nothing else drives the player (tests).
     int patternNumerator() const noexcept { return m_patternNumerator; }
@@ -222,4 +225,5 @@ private:
     std::atomic<int> m_activeStrip{-1};
     std::atomic<bool> m_activeBass{false};
     std::atomic<int> m_activeZone{Middle};
+    std::atomic<std::uint32_t> m_activeShape{0};          // 5 bits a string: fret + 1, 0 not played
 };

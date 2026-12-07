@@ -75,7 +75,7 @@ public:
     void setConnectionError(const std::string& error) { m_connectionError = error; }
     void clearConnectionError() { m_connectionError.clear(); }
 
-    std::string statusSummary(double sampleRate) const;
+    std::string statusSummary(double sampleRate = 48000.0) const;
 
 private:
     int m_bufferSize = 128;

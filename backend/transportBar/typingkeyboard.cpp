@@ -83,3 +83,19 @@ int TypingKeyboard::heldCount() const noexcept
 {
     return int(std::count_if(m_held.begin(), m_held.end(), [](int h) { return h != 0 && h != ControlHeld; }));
 }
+
+TypingKeyboard::Handled TypingKeyboard::handle(const KeyEvent& e) noexcept
+{
+    if (!handles(e.key)) return {};
+    if (e.type == KeyEvent::Type::Release) {
+        if (!e.atWindow || e.autoRepeat) return {};
+        const auto action = release(e.key);
+        if (action.kind != Action::Kind::NoteOff) return {};
+        return {true, action};
+    }
+    if (e.modifier || e.typingInText) return {};
+    if (e.type == KeyEvent::Type::ShortcutCheck) return {true, {}};
+    if (!e.atWindow) return {};
+    if (e.autoRepeat) return {true, {}};
+    return {true, press(e.key)};
+}

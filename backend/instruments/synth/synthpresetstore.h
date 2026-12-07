@@ -14,6 +14,10 @@
 // be replaced, renamed or deleted. Files that do not read are skipped.
 class SynthPresetStore {
 public:
+    static constexpr std::string_view FolderName = "synth-presets";
+    static constexpr std::string_view PickTrack = "Pick a synth track first.";
+    static std::string notFound(std::string_view name) { return "There is no preset named \"" + std::string(name) + "\"."; }
+
     explicit SynthPresetStore(std::filesystem::path folder);
 
     const std::filesystem::path& folder() const noexcept { return m_folder; }

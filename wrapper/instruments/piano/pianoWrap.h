@@ -1,5 +1,7 @@
 #pragma once
 
+#include "instruments/piano/pianowatch.h"
+
 #include "instruments/piano/pianosettings.h"
 
 #include <QObject>
@@ -130,8 +132,7 @@ private:
     QPointer<EngineController> m_engine;
     bool m_watchKeys = false;
     QTimer m_keyTimer;
-    std::weak_ptr<Processor> m_watched;                 // the piano the counts below belong to
-    std::array<std::uint32_t, 128> m_seen{};
+    PianoWatch m_watch;
     QVariantMap m_keysDown;
     int m_pedal = 0;
 };

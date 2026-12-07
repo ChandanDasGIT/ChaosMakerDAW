@@ -13,13 +13,14 @@
 //   2 Boom-chick   bass and strum: Boom-chick, Boom-chicka, Alternating, Train
 //   3 Ballad       slow strums: Whole, Halves, Ballad, Rake
 //   4 Travis       thumb alternating on the beats, fingers between: Basic, Pinch, Rolling, Swing
-//   5 Arpeggio     the thumb on each group, the fingers rising: Rising, Up and down, Folk, Wide
+//   5 Arpeggio     set figures, the thumb on each group: Rising, Up and down, Folk, Wide
 //   6 Classical    sixteenth-note picking: p-i-m-a, Descending, Pinch and roll, Tremolo
+//   7 Rhythm       written-out strums: Folk, Pop sixteenths, Reggae, Shuffle
 // Down-strokes go from the lowest string of the shape to the highest; up-strokes from the top
 // string down over the top three or four strings; the strings of a strum are a few ms apart.
 namespace chords {
 
-constexpr int GuitarModes = 7;            // Off and the six styles above
+constexpr int GuitarModes = 8;            // Off and the seven styles above
 
 // A Kind::String step's `degree`: the string it picks in the shape.
 enum StringRole {
@@ -30,7 +31,7 @@ enum StringRole {
     RoleTop = 4,                          // the top string
 };
 
-// Two bars of guitar autoplay `mode` (1 .. 6) and `variation` (0 .. Variations-1). The bass area
+// Two bars of guitar autoplay `mode` (1 .. 7) and `variation` (0 .. Variations-1). The bass area
 // (Part::Bass) keeps the thumb only (strums give the bass on each group); bass with chords off
 // (Part::RightHand) leaves the two lowest strings out of the strums and drops the thumb.
 void buildGuitarPattern(int mode, int variation, int numerator, int denominator, Part part, Pattern& out) noexcept;

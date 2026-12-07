@@ -1,5 +1,7 @@
 #pragma once
 
+#include "instruments/drums/groovePanel/groovechoice.h"
+
 #include "instruments/drums/groovePanel/groovestore.h"
 
 #include <QObject>
@@ -75,8 +77,7 @@ signals:
     void lastErrorChanged();
 
 private:
-    struct Meter { int numerator = 4, denominator = 4; double barBeats() const { return numerator * 4.0 / denominator; } };
-    Meter meter() const;
+    groovechoice::Meter meter() const;
     GrooveStore& store() const;
     int selectedClipOnTrack() const;
     bool fail(const QString& message);

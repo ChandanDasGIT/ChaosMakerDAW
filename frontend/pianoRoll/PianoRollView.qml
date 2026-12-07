@@ -214,12 +214,7 @@ Item {
     readonly property real clipWidthPixels: shownClipLengthBeats * pixelsPerBeat
     // Furthest note end (beats), so the grid keeps room to scroll/drag past the clip end
     property real dragEndBeats: 0
-    readonly property real notesEndBeats: {
-        let end = 0
-        for (let i = 0; i < notes.length; ++i)
-            end = Math.max(end, (notes[i].startBeat ?? 0) + (notes[i].lengthBeats ?? 0))
-        return end
-    }
+    readonly property real notesEndBeats: pianoRollBackend.notesEndBeats
     readonly property real totalGridWidth: Math.max(gridContainer.width,
         (Math.max(shownClipLengthBeats, notesEndBeats, dragEndBeats) + 8) * pixelsPerBeat)
     readonly property real contentGridHeight: 128 * keyHeight

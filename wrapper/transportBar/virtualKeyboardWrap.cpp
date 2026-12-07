@@ -24,35 +24,21 @@ void VirtualKeyboardWrap::setEngine(QObject* engine)
     emit engineChanged();
 }
 
-void VirtualKeyboardWrap::noteOn(int note, int velocity)
-{
-    if (note < 0 || note > 127) return;
-    if (m_held[std::size_t(note)]) send(note, 0, false);    // pressed again: restart it
-    m_held[std::size_t(note)] = true;
-    send(note, std::clamp(velocity, 1, 127), true);
-}
-
-void VirtualKeyboardWrap::noteOff(int note)
-{
-    if (note < 0 || note > 127 || !m_held[std::size_t(note)]) return;
-    m_held[std::size_t(note)] = false;
-    send(note, 0, false);
-}
-
-void VirtualKeyboardWrap::releaseAll()
-{
-    for (int note = 0; note < 128; ++note) noteOff(note);
-}
+void VirtualKeyboardWrap::noteOn(int note, int velocity) { send(m_keys.press(note, velocity)); }
+void VirtualKeyboardWrap::noteOff(int note) { send(m_keys.release(note)); }
+void VirtualKeyboardWrap::releaseAll() { send(m_keys.releaseAll()); }
 
 QString VirtualKeyboardWrap::noteName(int note) const
 {
     return QString::fromStdString(notenames::name(note));
 }
 
-void VirtualKeyboardWrap::send(int note, int velocity, bool on)
+void VirtualKeyboardWrap::send(const std::vector<VirtualKeyboard::Note>& notes)
 {
-    if (auto* wrapper = qobject_cast<AudioEngineWrap*>(m_engine.data()))
-        if (auto* engine = wrapper->engine())
-            engine->sendKeyboardMidi(MidiEvent{0, std::uint8_t(on ? 0x90 : 0x80), std::uint8_t(note), std::uint8_t(velocity)});
-    emit noteSent(note, velocity, on);
+    auto* wrapper = qobject_cast<AudioEngineWrap*>(m_engine.data());
+    auto* engine = wrapper ? wrapper->engine() : nullptr;
+    for (const auto& n : notes) {
+        if (engine) engine->sendKeyboardMidi(MidiEvent::note(n.note, n.velocity, n.on));
+        emit noteSent(n.note, n.velocity, n.on);
+    }
 }

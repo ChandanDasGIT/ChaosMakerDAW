@@ -16,3 +16,22 @@ std::string bass::valueText(std::string_view kind, double value)
                                                      : rounded((1 - value) * 100) + " / " + rounded(value * 100);
     return number(value);
 }
+
+std::string bass::choiceTitle(std::string_view id)
+{
+    if (id == "finger") return "Finger";
+    if (id == "slap") return "Slap / pop";
+    if (id == "mute") return "Palm mute";
+    return std::string(id);
+}
+
+std::string_view bass::kindName(ControlKind kind)
+{
+    switch (kind) {
+    case ControlKind::Number: return "number";
+    case ControlKind::Integer: return "integer";
+    case ControlKind::Toggle: return "toggle";
+    case ControlKind::Choice: return "choice";
+    }
+    return {};
+}

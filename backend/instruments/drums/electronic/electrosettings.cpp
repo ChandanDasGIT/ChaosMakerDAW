@@ -52,6 +52,8 @@ double steppedVolume(double db)
     return std::floor(v * 2 + 0.5) / 2;
 }
 
+std::vector<StyleChoice> styleChoices() { return {{"808", "Deep"}, {"909", "Bright"}, {"studio", "Studio"}}; }
+
 std::string styleTitle(std::string_view id)
 {
     if (id == "studio") return "STUDIO";

@@ -55,7 +55,7 @@ void DeviceSettingsWrap::setSelectedBufferSize(int frames)
 
 QString DeviceSettingsWrap::connectionStatus() const
 {
-    return QString::fromStdString(m_settings.statusSummary(48000.0));
+    return QString::fromStdString(m_settings.statusSummary());
 }
 
 QString DeviceSettingsWrap::connectionError() const

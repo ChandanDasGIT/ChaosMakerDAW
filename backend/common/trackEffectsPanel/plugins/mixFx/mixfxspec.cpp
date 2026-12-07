@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 
 namespace mixfx {
 namespace {
@@ -209,5 +210,83 @@ float value(const Spec& spec, const Settings& settings, std::string_view id)
     const auto* control = findControl(spec, id);
     return control ? control->def : 0.0f;
 }
+
+std::string_view kindName(ControlKind kind)
+{
+    switch (kind) {
+    case ControlKind::Choice: return "choice";
+    case ControlKind::Switch: return "switch";
+    case ControlKind::Slider: break;
+    }
+    return "slider";
+}
+
+std::vector<Card> cards(const Spec& spec)
+{
+    std::vector<Card> out;
+    for (const auto& c : spec.controls) {
+        if (out.empty() || out.back().title != c.card) out.push_back({c.card, {}});
+        out.back().controls.push_back(&c);
+    }
+    return out;
+}
+
+namespace {
+std::string fixed(double v, int decimals)
+{
+    char buffer[64];
+    std::snprintf(buffer, sizeof buffer, "%.*f", decimals, v);
+    return buffer;
+}
+std::string signedNumber(double v, int decimals)
+{
+    const std::string n = fixed(std::abs(v), decimals);
+    return v < -0.0005 ? "\u2212" + n : n;
+}
+} // namespace
+
+std::string valueText(const Control& c, double value)
+{
+    if (!std::isfinite(value)) return {};
+    if (c.kind == ControlKind::Switch) return value >= 0.5 ? "On" : "Off";
+    if (c.kind == ControlKind::Choice) {
+        if (c.choices.empty()) return {};
+        const auto index = std::size_t(std::clamp<long>(std::lround(value), 0, long(c.choices.size()) - 1));
+        return std::string(c.choices[index]);
+    }
+    const std::string_view unit = c.unit;
+    if (unit == "Hz") return value >= 1000.0 ? fixed(value / 1000.0, value >= 10000.0 ? 1 : 2) + " kHz" : fixed(value, 0) + " Hz";
+    if (unit == "ms") return value >= 1000.0 ? fixed(value / 1000.0, 2) + " s" : fixed(value, value < 10.0 ? 1 : 0) + " ms";
+    if (unit == "s") return fixed(value, value < 10.0 ? 2 : 1) + " s";
+    if (unit == ":1") return fixed(value, 1) + ":1";
+    if (unit == "x") return fixed(value, 2) + "\u00d7";
+    if (unit == "%") return fixed(value, 0) + " %";
+    if (unit == "dB") return signedNumber(value, 1) + " dB";
+    if (unit.empty()) return signedNumber(value, 2);
+    return signedNumber(value, 1) + " " + std::string(unit);
+}
+
+double step(const Control& c)
+{
+    if (c.kind != ControlKind::Slider) return 1.0;
+    const double range = c.max - c.min;
+    return range <= 2.0 ? 0.01 : range <= 30.0 ? 0.1 : 1.0;
+}
+
+bool withValue(const Spec& spec, Settings& settings, std::string_view id, double value)
+{
+    if (!findControl(spec, id) || !std::isfinite(value)) return false;
+    settings.values[std::string(id)] = float(value);
+    return true;
+}
+
+bool withBypass(Settings& settings, bool bypassed)
+{
+    if (settings.bypassed == bypassed) return false;
+    settings.bypassed = bypassed;
+    return true;
+}
+
+bool reductionMoved(double shownDb, double nowDb) { return std::abs(nowDb - shownDb) >= 0.05; }
 
 } // namespace mixfx

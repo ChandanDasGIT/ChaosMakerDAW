@@ -28,6 +28,13 @@ struct GuitarSuitePresetData {
 class GuitarSuitePreset {
 public:
     static constexpr std::size_t MaxPresetFileSize = 1024 * 1024; // 1 MB limit
+    static constexpr std::string_view FolderNotMade = "Could not create GuitarSuite preset folder.";
+    static constexpr std::string_view SaveNotLocal = "GuitarSuite presets must be saved to a local file.";
+    static constexpr std::string_view LoadNotLocal = "GuitarSuite presets must be loaded from a local file.";
+    static constexpr std::string_view TooLarge = "GuitarSuite preset is too large.";
+    static constexpr std::string_view UnknownFactory = "Unknown GuitarSuite factory preset.";
+    static constexpr std::string_view FactoryNotOpened = "Could not open GuitarSuite factory preset.";
+    static std::string notFound(const std::string& path) { return "GuitarSuite preset not found: " + path; }
 
     static std::optional<GuitarSuitePresetData> parse(
         std::string_view jsonString,

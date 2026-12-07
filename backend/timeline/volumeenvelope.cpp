@@ -69,6 +69,12 @@ std::string_view curveShapeId(CurveShape shape) noexcept
     return knownShape(shape) ? shapeIds[static_cast<int>(shape)] : shapeIds[0];
 }
 
+std::string_view curveShapeName(CurveShape shape) noexcept
+{
+    static constexpr std::string_view names[curveShapeCount] = {"Linear", "Smooth", "Fast start", "Fast end", "Hold"};
+    return knownShape(shape) ? names[static_cast<int>(shape)] : names[0];
+}
+
 std::optional<CurveShape> curveShapeFromId(std::string_view id) noexcept
 {
     for (int i = 0; i < curveShapeCount; ++i)

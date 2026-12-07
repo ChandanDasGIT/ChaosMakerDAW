@@ -4,7 +4,7 @@
 #include <QPointer>
 #include <QtQml/qqmlregistration.h>
 
-#include <array>
+#include "transportBar/virtualkeyboard.h"
 
 // The on-screen piano (a virtual MIDI keyboard). Its notes go into the engine's keyboard input,
 // the same way as the KEYS typing keyboard and a MIDI keyboard's, so they play the instrument
@@ -26,7 +26,7 @@ public:
     Q_INVOKABLE void noteOn(int note, int velocity);
     Q_INVOKABLE void noteOff(int note);
     Q_INVOKABLE void releaseAll();
-    Q_INVOKABLE bool isHeld(int note) const { return note >= 0 && note < 128 && m_held[std::size_t(note)]; }
+    Q_INVOKABLE bool isHeld(int note) const { return m_keys.held(note); }
     Q_INVOKABLE QString noteName(int note) const;          // "C4" for 60
 
 signals:
@@ -34,8 +34,8 @@ signals:
     void noteSent(int note, int velocity, bool on);         // every note that went to the engine
 
 private:
-    void send(int note, int velocity, bool on);
+    void send(const std::vector<VirtualKeyboard::Note>& notes);
 
     QPointer<QObject> m_engine;
-    std::array<bool, 128> m_held{};
+    VirtualKeyboard m_keys;
 };

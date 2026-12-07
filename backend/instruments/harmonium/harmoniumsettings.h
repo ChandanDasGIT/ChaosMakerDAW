@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 
 #include <array>
 #include <string_view>
@@ -60,6 +61,10 @@ bool operator==(const Settings&, const Settings&) noexcept;
 
 // Names used by save files and the UI. Unknown names give false.
 std::string_view styleName(Style style) noexcept;
+struct StyleChoice {
+    std::string_view id, title;
+};
+std::vector<StyleChoice> styleChoices();   // the page's style menu
 bool styleFromName(std::string_view name, Style& style) noexcept;
 
 } // namespace harmonium

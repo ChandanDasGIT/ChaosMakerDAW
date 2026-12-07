@@ -61,6 +61,17 @@ bool PianoRollPattern::setNoteVelocity(int noteId, int velocity) {
     return true;
 }
 
+bool PianoRollPattern::setNoteVelocities(const std::vector<std::pair<int, int>>& velocities) {
+    bool changed = false;
+    for (const auto& [id, velocity] : velocities) {
+        const MidiNote* n = findNote(id);
+        if (!n || n->velocity == std::clamp(velocity, 0, 127)) continue;
+        setNoteVelocity(id, velocity);
+        changed = true;
+    }
+    return changed;
+}
+
 void PianoRollPattern::setNewNoteVelocity(int velocity) noexcept {
     m_newNoteVelocity = std::clamp(velocity, 1, 127);
 }
@@ -168,4 +179,10 @@ void PianoRollPattern::setNotes(std::vector<MidiNote> notes) {
         n.selected = false;
     }
     m_nextId = maxId + 1;
+}
+
+double PianoRollPattern::endBeats() const noexcept {
+    double end = 0.0;
+    for (const auto& n : m_notes) end = std::max(end, n.startBeat + n.lengthBeats);
+    return end;
 }

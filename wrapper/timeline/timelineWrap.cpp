@@ -53,8 +53,7 @@ void TimelineWrap::commitGroupEdit() { apply(m_timeline.commitEdit()); }
 bool TimelineWrap::copySelectedClips()
 {
     if (!canCopy() || !m_tracks) return false;
-    const bool ok = rangeMode() ? m_tracks->copyRange(m_timeline.savedRangeStart(), m_timeline.savedRangeEnd())
-                                : m_tracks->copyClips(selectedClipIds());
+    const bool ok = m_tracks->applyEdit(m_tracks->domain().copySelection(m_timeline.clipboardSelection())).accepted;
     emit stateChanged();
     return ok;
 }
@@ -62,62 +61,39 @@ bool TimelineWrap::copySelectedClips()
 QVariantList TimelineWrap::cutSelectedClips()
 {
     if (!canCut() || !m_tracks) return {};
-    if (rangeMode()) {
-        m_tracks->cutRange(m_timeline.savedRangeStart(), m_timeline.savedRangeEnd(), ripple());
-        emit stateChanged();
-        return {};
-    }
-    const auto cut = m_tracks->cutClips(selectedClipIds(), ripple());
-    if (!cut.isEmpty()) {
-        m_timeline.deselect();
-        m_timeline.sync();
-        emit stateChanged();
-    }
-    return cut;
+    const auto selection = m_timeline.clipboardSelection();
+    const auto edit = m_tracks->applyEdit(m_tracks->domain().cutSelection(selection));
+    m_timeline.afterRemoval(selection, !edit.clipIds.empty());
+    emit stateChanged();
+    return ids(edit.clipIds);
 }
 
 QVariantList TimelineWrap::pasteClips(double targetBeat, int targetTrackId)
 {
     if (!canPaste() || !m_tracks) return {};
-    if (targetTrackId < 0) {
-        targetTrackId = m_timeline.selectedTrackId() >= 0 ? m_timeline.selectedTrackId() : (m_tracks->count() > 0 ? m_tracks->trackIdAt(0) : -1);
-    }
-    if (targetBeat < 0.0) targetBeat = 0.0;
-    const auto pasted = m_tracks->pasteClips(targetTrackId, targetBeat, ripple());
-    if (!pasted.isEmpty()) {
-        // Pasted clips may land on several tracks: select each on its own track.
-        for (int i = 0; i < pasted.size(); ++i) {
-            const int clip = pasted[i].toInt();
-            int track = targetTrackId;
-            for (const auto& info : m_tracks->domain().clips()) if (info.clipId == clip) { track = info.trackId; break; }
-            m_timeline.selectClip(track, clip, false, i > 0);
-        }
-        if (m_tracks) m_tracks->setSelectedClipId(m_timeline.selectedClipId());
-        emit stateChanged();
-    }
-    return pasted;
+    const int track = m_timeline.pasteTrack(targetTrackId);
+    const auto edit = m_tracks->applyEdit(m_tracks->domain().pasteAt(track, Timeline::pasteBeat(targetBeat), ripple()));
+    m_timeline.selectPasted(edit.clipIds, track);
+    m_tracks->setSelectedClipId(m_timeline.selectedClipId());
+    emit stateChanged();
+    return ids(edit.clipIds);
 }
 
 QVariantList TimelineWrap::duplicateSelectedClips(double beatOffset)
 {
     if (!canDuplicate() || !m_tracks) return {};
-    const auto dup = m_tracks->duplicateClips(selectedClipIds(), beatOffset, ripple());
-    if (!dup.isEmpty()) {
-        const int selTrack = m_timeline.selectedTrackId() >= 0 ? m_timeline.selectedTrackId() : (m_tracks->count() > 0 ? m_tracks->trackIdAt(0) : -1);
-        for (int i = 0; i < dup.size(); ++i) {
-            m_timeline.selectClip(selTrack, dup[i].toInt(), false, i > 0);
-        }
-        if (m_tracks) m_tracks->setSelectedClipId(m_timeline.selectedClipId());
-        emit stateChanged();
-    }
-    return dup;
+    const auto edit = m_tracks->applyEdit(m_tracks->domain().duplicateSelection(m_timeline.selectedIds(), beatOffset, ripple()));
+    m_timeline.selectAdded(edit.clipIds, m_timeline.pasteTrack(-1));
+    m_tracks->setSelectedClipId(m_timeline.selectedClipId());
+    emit stateChanged();
+    return ids(edit.clipIds);
 }
 bool TimelineWrap::deleteSelection()
 {
     if (!canDelete() || !m_tracks) return false;
-    const bool ok = rangeMode() ? m_tracks->deleteRange(m_timeline.savedRangeStart(), m_timeline.savedRangeEnd(), ripple())
-                                : m_tracks->deleteClips(selectedClipIds(), ripple());
-    if (ok && !rangeMode()) { m_timeline.deselect(); m_timeline.sync(); }
+    const auto selection = m_timeline.clipboardSelection();
+    const bool ok = m_tracks->applyEdit(m_tracks->domain().deleteSelection(selection)).accepted;
+    m_timeline.afterRemoval(selection, ok);
     emit stateChanged();
     return ok;
 }
@@ -153,4 +129,22 @@ QVariantList TimelineWrap::gridLines(double fromBeat, double toBeat, double pixe
     for (const auto& line : m_timeline.gridLines(fromBeat, toBeat, pixelsPerBeat))
         list.push_back(QVariantMap{{"beat", line.beat}, {"bar", line.barIndex}, {"isBar", line.bar}, {"label", line.label}});
     return list;
+}
+
+QVariantMap TimelineWrap::notePreview(const QVariantList& notes, double trimShift, double visibleLength) const
+{
+    std::vector<MidiNote> list;
+    for (const auto& value : notes) {
+        const auto map = value.toMap();
+        MidiNote n;
+        n.note = map.value(QStringLiteral("note")).toInt();
+        n.startBeat = map.value(QStringLiteral("startBeat")).toDouble();
+        n.lengthBeats = map.value(QStringLiteral("lengthBeats")).toDouble();
+        list.push_back(n);
+    }
+    const auto preview = Timeline::notePreview(list, trimShift, visibleLength);
+    QVariantList shown;
+    for (const auto& n : preview.notes)
+        shown.append(QVariantMap{{QStringLiteral("start"), n.start}, {QStringLiteral("length"), n.length}, {QStringLiteral("row"), n.row}});
+    return {{QStringLiteral("rows"), preview.rows}, {QStringLiteral("notes"), shown}};
 }

@@ -1,3 +1,4 @@
+#include "common/core/valueformat.h"
 #include "instruments/guitar/acoustic/common/acousticsettings.h"
 
 #include <algorithm>
@@ -49,3 +50,5 @@ double brightnessCutoff(double brightness) noexcept
 }
 
 } // namespace acousticguitar
+
+std::string acousticguitar::releaseText(double release) { return valueformat::seconds(releaseSeconds(release)); }

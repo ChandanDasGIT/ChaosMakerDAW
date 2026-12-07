@@ -53,50 +53,61 @@ QProcessEnvironment systemTools()
     return env;
 }
 
-// Installs the checked download; "" when done, else what went wrong. Runs on a worker thread.
-QString installFile(appupdate::Kind kind, const QString& file, const QString& folder)
-{
-    if (kind == appupdate::Kind::AppImage) {
-        // The new file next to the old one, then put in its place in one step.
-        const QString appImage = qEnvironmentVariable("APPIMAGE");
-        const QString next = QFileInfo(appImage).path() + QStringLiteral("/.ChaosMaker-update.AppImage");
-        QFile::remove(next);
-        if (!QFile::copy(file, next)
-            || !QFile::setPermissions(next, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
-                                                | QFileDevice::ReadGroup | QFileDevice::ExeGroup
-                                                | QFileDevice::ReadOther | QFileDevice::ExeOther)
-            || std::rename(QFile::encodeName(next).constData(), QFile::encodeName(appImage).constData()) != 0) {
-            QFile::remove(next);
-            return QStringLiteral("Could not replace the AppImage (%1).").arg(appImage);
-        }
-        QFile::remove(file);
-        return {};
-    }
-    if (kind != appupdate::Kind::Tarball) return QStringLiteral("This copy of Chaos Maker cannot install updates.");
+QString qtext(std::string_view v) { return QString::fromUtf8(v.data(), qsizetype(v.size())); }
 
-    // The tarball: unpacked, then its own installer run (as by hand), the sample kits left as they are.
+QString replaceAppImage(const QString& file)
+{
+    // The new file next to the old one, then put in its place in one step.
+    const QString appImage = qEnvironmentVariable("APPIMAGE");
+    const QString next = QFileInfo(appImage).path() + QLatin1Char('/') + qtext(appupdate::AppImageNext);
+    QFile::remove(next);
+    if (!QFile::copy(file, next)
+        || !QFile::setPermissions(next, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                                            | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                                            | QFileDevice::ReadOther | QFileDevice::ExeOther)
+        || std::rename(QFile::encodeName(next).constData(), QFile::encodeName(appImage).constData()) != 0) {
+        QFile::remove(next);
+        return QString::fromStdString(appupdate::appImageNotReplaced(appImage.toStdString()));
+    }
+    QFile::remove(file);
+    return {};
+}
+
+// The tarball: unpacked, then its own installer run (as by hand), the sample kits left as they are.
+QString runTarballInstaller(const QString& file, const QString& folder)
+{
     QTemporaryDir unpacked(folder + QStringLiteral("/unpacked-XXXXXX"));
-    if (!unpacked.isValid()) return QStringLiteral("Could not unpack the update.");
+    if (!unpacked.isValid()) return qtext(appupdate::NotUnpacked);
     QProcess tar;
     tar.setProcessEnvironment(systemTools());
     tar.start(QStringLiteral("tar"), {QStringLiteral("-xJf"), file, QStringLiteral("-C"), unpacked.path()});
-    if (!tar.waitForFinished(300000) || tar.exitStatus() != QProcess::NormalExit || tar.exitCode() != 0)
-        return QStringLiteral("Could not unpack the update.");
+    if (!tar.waitForFinished(appupdate::InstallTimeoutMs) || tar.exitStatus() != QProcess::NormalExit || tar.exitCode() != 0)
+        return qtext(appupdate::NotUnpacked);
     QString script;
-    QDirIterator it(unpacked.path(), {QStringLiteral("install-app.sh")}, QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator it(unpacked.path(), {qtext(appupdate::InstallerName)}, QDir::Files, QDirIterator::Subdirectories);
     if (it.hasNext()) script = it.next();
-    if (script.isEmpty()) return QStringLiteral("The update has no installer.");
+    if (script.isEmpty()) return qtext(appupdate::NoInstaller);
     QProcess installer;
     installer.setProcessEnvironment(systemTools());
     installer.setWorkingDirectory(QFileInfo(script).path());
     installer.start(QStringLiteral("bash"), {script, QStringLiteral("--no-kits")});
-    if (!installer.waitForFinished(300000) || installer.exitStatus() != QProcess::NormalExit || installer.exitCode() != 0) {
-        const QString reason = QString::fromLocal8Bit(installer.readAllStandardError()).trimmed();
-        return reason.isEmpty() ? QStringLiteral("The update's installer failed.")
-                                : QStringLiteral("The update's installer failed: %1").arg(reason);
-    }
+    if (!installer.waitForFinished(appupdate::InstallTimeoutMs) || installer.exitStatus() != QProcess::NormalExit
+        || installer.exitCode() != 0)
+        return QString::fromStdString(appupdate::installerFailed(QString::fromLocal8Bit(installer.readAllStandardError()).trimmed().toStdString()));
     QFile::remove(file);
     return {};
+}
+
+// Installs the checked download the way this copy was installed; "" when done, else what went
+// wrong. Runs on a worker thread.
+QString installFile(appupdate::Kind kind, const QString& file, const QString& folder)
+{
+    switch (kind) {
+    case appupdate::Kind::AppImage: return replaceAppImage(file);
+    case appupdate::Kind::Tarball: return runTarballInstaller(file, folder);
+    case appupdate::Kind::None: break;
+    }
+    return qtext(appupdate::CannotInstall);
 }
 
 } // namespace
@@ -106,6 +117,8 @@ UpdateDialogWrap::UpdateDialogWrap(QObject* parent)
       m_folder(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/update")),
       m_running(QStringLiteral(DAW_VERSION))
 {
+    for (auto signal : {&UpdateDialogWrap::stateChanged, &UpdateDialogWrap::progressChanged, &UpdateDialogWrap::checkStateChanged})
+        connect(this, signal, this, &UpdateDialogWrap::viewChanged);
 }
 
 UpdateDialogWrap::~UpdateDialogWrap()
@@ -118,8 +131,7 @@ UpdateDialogWrap::~UpdateDialogWrap()
 
 bool UpdateDialogWrap::canInstall() const
 {
-    // (A release without this copy's kind of file: only its page.)
-    return m_kind != appupdate::Kind::None && (m_version.isEmpty() || m_hasAsset);
+    return appupdate::canInstall(m_kind, !m_version.isEmpty(), m_hasAsset);
 }
 
 bool UpdateDialogWrap::checkAtStartup() const
@@ -159,20 +171,65 @@ void UpdateDialogWrap::check()
 
 void UpdateDialogWrap::checkNow()
 {
-    if (m_checkState == QLatin1String("checking")) return;
+    if (m_checkState == appupdate::CheckState::Checking) return;
     if (downloading() || m_installing || m_installed) {
         emit updateAvailable(m_version);     // already under way: the dialog shows it
         return;
     }
-    setCheckState(QStringLiteral("checking"));
+    setCheckState(appupdate::CheckState::Checking);
     lookForRelease(true, true);
 }
 
-void UpdateDialogWrap::setCheckState(const QString& state)
+void UpdateDialogWrap::setCheckState(appupdate::CheckState state)
 {
     if (m_checkState == state) return;
     m_checkState = state;
     emit checkStateChanged();
+}
+
+QVariantMap UpdateDialogWrap::view() const
+{
+    appupdate::DialogState state;
+    state.found = !m_version.isEmpty();
+    state.downloading = downloading();
+    state.installing = m_installing;
+    state.installed = m_installed;
+    state.unfinished = m_unfinished;
+    state.canInstall = canInstall();
+    state.hasNotes = !m_notes.isEmpty();
+    state.error = m_error.toStdString();
+    state.version = m_version.toStdString();
+    state.running = m_running.toStdString();
+    state.check = m_checkState;
+    state.progress = m_progress;
+    const auto d = appupdate::dialog(state);
+    return {{QStringLiteral("title"), QString::fromStdString(d.title)},
+            {QStringLiteral("text"), QString::fromStdString(d.text)},
+            {QStringLiteral("closable"), d.closable},
+            {QStringLiteral("notes"), d.notes},
+            {QStringLiteral("progress"), d.progress},
+            {QStringLiteral("progressFill"), d.progressFill},
+            {QStringLiteral("progressText"), QString::fromStdString(d.progressText)},
+            {QStringLiteral("error"), d.error},
+            {QStringLiteral("skip"), d.skip},
+            {QStringLiteral("page"), d.page},
+            {QStringLiteral("later"), d.later},
+            {QStringLiteral("laterText"), QString::fromStdString(d.laterText)},
+            {QStringLiteral("action"), d.action},
+            {QStringLiteral("actionText"), QString::fromStdString(d.actionText)}};
+}
+
+void UpdateDialogWrap::act()
+{
+    appupdate::DialogState state;
+    state.found = !m_version.isEmpty();
+    state.installed = m_installed;
+    state.check = m_checkState;
+    switch (appupdate::dialog(state).act) {
+    case appupdate::Action::CheckAgain: checkNow(); return;
+    case appupdate::Action::Restart: restartNow(); return;
+    case appupdate::Action::Update: startUpdate(); return;
+    }
 }
 
 // `anyVersion`: a skipped version too, and one without this copy's kind of file (its page then).
@@ -181,34 +238,27 @@ void UpdateDialogWrap::lookForRelease(bool anyVersion, bool report)
 {
     QNetworkRequest request{QUrl(m_latestUrl)};
     request.setRawHeader("Accept", "application/vnd.github+json");
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ChaosMaker/%1").arg(m_running));
-    request.setTransferTimeout(15000);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QString::fromStdString(appupdate::userAgent(m_running.toStdString())));
+    request.setTransferTimeout(appupdate::CheckTimeoutMs);
     QNetworkReply* reply = m_net.get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply, anyVersion, report] {
         reply->deleteLater();
         const auto release = reply->error() == QNetworkReply::NoError
             ? appupdate::parseRelease(reply->readAll().toStdString()) : std::nullopt;
-        if (!release) {
-            if (report) setCheckState(QStringLiteral("failed"));
-            return;                          // at startup: being offline is normal
-        }
-        if (downloading() || m_installing || m_installed) return;
+        const auto answer = appupdate::releaseAnswer(release, downloading() || m_installing || m_installed,
+                                                     m_running.toStdString(), anyVersion,
+                                                     stored(AppSettings::KeyUpdateSkipped).toStdString(), m_kind);
+        const auto checked = appupdate::checkStateAfter(answer, report, m_checkState);
+        if (answer != appupdate::Answer::Offer) { setCheckState(checked); return; }
         const QString version = QString::fromStdString(release->version);
-        if (!appupdate::isNewer(release->version, m_running.toStdString())
-            || (!anyVersion && version == stored(AppSettings::KeyUpdateSkipped))) {
-            if (report) setCheckState(QStringLiteral("latest"));
-            return;
-        }
-        const std::string suffix = appupdate::assetSuffix(m_kind);
-        const appupdate::Asset* asset = suffix.empty() ? nullptr : release->asset(suffix);
-        if (!suffix.empty() && !asset && !anyVersion) return;   // nothing this copy can install
-        if (version != m_version) m_unfinished = false;         // a newer one than the one that didn't take
+        const appupdate::Asset* asset = appupdate::installAsset(*release, m_kind);
+        m_unfinished = m_unfinished && version == m_version;    // a newer one than the one that didn't take
         m_version = version;
         m_notes = QString::fromStdString(release->notes).trimmed();
         m_pageUrl = QString::fromStdString(release->pageUrl);
         m_hasAsset = asset != nullptr;
         m_asset = asset ? *asset : appupdate::Asset{};
-        if (report) setCheckState(QStringLiteral("found"));
+        setCheckState(checked);
         emit stateChanged();
         emit updateAvailable(m_version);
     });
@@ -223,12 +273,12 @@ void UpdateDialogWrap::failed(const QString& error)
 void UpdateDialogWrap::startUpdate()
 {
     if (downloading() || m_installing || m_installed || !canInstall() || !m_hasAsset) return;
-    if (m_asset.sha256.empty()) {
-        failed(QStringLiteral("This update cannot be checked, so it is not installed. Get it from its page."));
+    if (const auto problem = appupdate::startProblem(m_asset); !problem.empty()) {
+        failed(QString::fromStdString(problem));
         return;
     }
     if (!QDir().mkpath(m_folder)) {
-        failed(QStringLiteral("Could not save the download."));
+        failed(qtext(appupdate::NotSaved));
         return;
     }
     m_error.clear();
@@ -248,21 +298,21 @@ void UpdateDialogWrap::beginDownload()
 {
     const QString target = m_folder + QLatin1Char('/')
         + QString::fromStdString(appupdate::downloadName(m_version.toStdString(), m_asset.name));
-    m_part.setFileName(target + QStringLiteral(".part"));
+    m_part.setFileName(target + qtext(appupdate::PartSuffix));
     if (!m_part.open(QIODevice::WriteOnly | QIODevice::Append)) {
-        failed(QStringLiteral("Could not save the download."));
+        failed(qtext(appupdate::NotSaved));
         return;
     }
-    if (m_part.size() > m_asset.size) m_part.resize(0);
+    if (appupdate::restartPart(m_part.size(), m_asset.size)) m_part.resize(0);
     m_offset = m_part.size();
     m_cancelled = false;
     m_firstData = true;
-    m_progress = int(m_offset * 100 / m_asset.size);
+    m_progress = appupdate::percent(m_offset, m_asset.size);
     emit progressChanged();
 
     QNetworkRequest request{QUrl(QString::fromStdString(m_asset.url))};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("ChaosMaker/%1").arg(m_running));
-    request.setTransferTimeout(30000);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QString::fromStdString(appupdate::userAgent(m_running.toStdString())));
+    request.setTransferTimeout(appupdate::DownloadTimeoutMs);
     if (m_offset > 0) request.setRawHeader("Range", "bytes=" + QByteArray::number(m_offset) + "-");
     m_reply = m_net.get(request);
     connect(m_reply, &QNetworkReply::readyRead, this, [this] {
@@ -270,12 +320,12 @@ void UpdateDialogWrap::beginDownload()
             m_firstData = false;
             // The server sent the whole file instead of the rest: start the file over.
             const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (m_offset > 0 && status == 200) { m_part.resize(0); m_offset = 0; }
+            if (appupdate::serverSentWhole(m_offset, status)) { m_part.resize(0); m_offset = 0; }
         }
         m_part.write(m_reply->readAll());
     });
     connect(m_reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64) {
-        const int percent = int(std::min<qint64>(100, (m_offset + received) * 100 / m_asset.size));
+        const int percent = appupdate::percent(m_offset + received, m_asset.size);
         if (percent == m_progress) return;
         m_progress = percent;
         emit progressChanged();
@@ -292,27 +342,27 @@ void UpdateDialogWrap::downloadFinished()
     if (reply->error() == QNetworkReply::NoError) m_part.write(reply->readAll());
     m_part.close();
     const QString part = m_part.fileName();
-    const QString target = part.chopped(5);
+    const QString target = part.chopped(qsizetype(appupdate::PartSuffix.size()));
     if (m_cancelled) {                       // kept, for next time
         emit stateChanged();
         return;
     }
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const qint64 size = QFileInfo(part).size();
-    if (reply->error() != QNetworkReply::NoError || size != m_asset.size) {
-        // A part the server cannot carry on from (too long, or another file): once more from the start.
-        if (!m_retried && (status == 416 || (reply->error() == QNetworkReply::NoError && size != m_asset.size))) {
-            m_retried = true;
-            QFile::remove(part);
-            beginDownload();
-            return;
-        }
-        failed(QStringLiteral("The download failed. Try again."));
+    switch (appupdate::downloadEnd(reply->error() == QNetworkReply::NoError, status, size, m_asset.size, m_retried)) {
+    case appupdate::DownloadEnd::Retry:
+        m_retried = true;
+        QFile::remove(part);
+        beginDownload();
         return;
+    case appupdate::DownloadEnd::Failed:
+        failed(qtext(appupdate::DownloadFailed));
+        return;
+    case appupdate::DownloadEnd::Done: break;
     }
     QFile::remove(target);
     if (!QFile::rename(part, target)) {
-        failed(QStringLiteral("Could not save the download."));
+        failed(qtext(appupdate::NotSaved));
         return;
     }
     verifyAndInstall(target);
@@ -344,7 +394,7 @@ void UpdateDialogWrap::verifyAndInstall(const QString& file)
         // Also a copy from an earlier start: a damaged one is never installed.
         if (!appupdate::fileMatches(file.toStdString(), asset)) {
             QFile::remove(file);
-            return QStringLiteral("The download was damaged. Try again.");
+            return qtext(appupdate::Damaged);
         }
         return installFile(kind, file, folder);
     }));
@@ -375,6 +425,6 @@ void UpdateDialogWrap::cancel()
     }
     m_unfinished = false;
     m_error.clear();
-    setCheckState(QString());
+    setCheckState(appupdate::CheckState::None);
     emit stateChanged();
 }

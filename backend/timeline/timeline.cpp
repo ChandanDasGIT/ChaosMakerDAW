@@ -404,3 +404,56 @@ double Timeline::fadeLength(double proposed, double otherFade, double clipLength
 {
     return std::max(0.0, std::min(clipLength - otherFade, proposed));
 }
+
+TrackList::Selection Timeline::clipboardSelection() const
+{
+    return {rangeMode(), m_range.start, m_range.end, m_selectedIds, m_ripple};
+}
+
+int Timeline::pasteTrack(int requested) const
+{
+    if (requested >= 0) return requested;
+    if (selectedTrackId() >= 0) return selectedTrackId();
+    return m_tracks && m_tracks->count() > 0 ? m_tracks->trackIdAt(0) : -1;
+}
+
+void Timeline::selectPasted(const std::vector<int>& clips, int trackId)
+{
+    const auto infos = m_tracks ? m_tracks->clips() : std::vector<TrackList::ClipInfo>{};
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+        int track = trackId;
+        for (const auto& info : infos) if (info.clipId == clips[i]) { track = info.trackId; break; }
+        selectClip(track, clips[i], false, i > 0);
+    }
+}
+
+void Timeline::selectAdded(const std::vector<int>& clips, int trackId)
+{
+    for (std::size_t i = 0; i < clips.size(); ++i) selectClip(trackId, clips[i], false, i > 0);
+}
+
+void Timeline::afterRemoval(const TrackList::Selection& selection, bool removed)
+{
+    if (!removed || selection.range) return;
+    deselect();
+    sync();
+}
+
+Timeline::NotePreview Timeline::notePreview(const std::vector<MidiNote>& notes, double trimShift, double visibleLength)
+{
+    NotePreview out;
+    int lo = 127, hi = 0;
+    std::vector<const MidiNote*> shown;
+    for (const auto& n : notes) {
+        const double start = n.startBeat - trimShift;
+        if (start + n.lengthBeats <= 0 || start >= visibleLength) continue;
+        shown.push_back(&n);
+        lo = std::min(lo, n.note);
+        hi = std::max(hi, n.note);
+    }
+    if (shown.empty()) return out;
+    out.rows = std::max(12, hi - lo + 1);
+    const int base = lo - (out.rows - (hi - lo + 1)) / 2;
+    for (const auto* n : shown) out.notes.push_back({n->startBeat - trimShift, n->lengthBeats, out.rows - 1 - (n->note - base)});
+    return out;
+}

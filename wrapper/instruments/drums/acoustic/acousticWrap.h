@@ -1,5 +1,7 @@
 #pragma once
 
+#include "instruments/common/hitwatch.h"
+
 #include "instruments/drums/acoustic/drumkitsettings.h"
 
 #include <QObject>
@@ -143,6 +145,5 @@ private:
     QPointer<EngineController> m_engine;
     bool m_watchHits = false;
     QTimer m_hitTimer;
-    std::weak_ptr<Processor> m_watched;                    // the kit the counts below belong to
-    std::array<std::uint32_t, 128> m_seen{};
+    HitWatch m_watch;
 };

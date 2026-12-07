@@ -7,6 +7,12 @@
 struct MidiEvent {
     int offset = 0;                                       // sample inside this block
     std::uint8_t status = 0, data1 = 0, data2 = 0;
+
+    // A note on (channel 1, velocity as given) or off.
+    static MidiEvent note(int note, int velocity, bool on) noexcept
+    {
+        return {0, std::uint8_t(on ? 0x90 : 0x80), std::uint8_t(note), std::uint8_t(velocity)};
+    }
 };
 
 // Fixed size, so it never allocates. Processors may read and rewrite it: ChordPlayer does.

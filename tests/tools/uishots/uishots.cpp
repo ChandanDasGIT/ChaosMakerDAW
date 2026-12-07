@@ -320,6 +320,20 @@ int main(int argc, char* argv[])
         shots.closeOthers();
     }
 
+    // The Chords track's page: the piano's zone ranges, then a guitar's chord shapes.
+    const int chordsTrack = addTrack(*tracks, "Chords", nullptr);
+    QTest::qWait(300);
+    if (click("trackFxButton" + QString::number(chordsTrack))) {
+        shots.takeOthers("26-fx-chords-piano");
+        QObject* chords = nullptr;
+        for (auto* w : openWindows())
+            for (auto* o : w->findChildren<QObject*>())
+                if (!chords && QByteArray(o->metaObject()->className()).startsWith("ChordsWrap")) chords = o;
+        if (chords && chords->setProperty("instrument", 1)) shots.takeOthers("27-fx-chords-guitar");
+        else std::fprintf(stderr, "uishots: no Chords page to switch to a guitar\n");
+    }
+    shots.closeOthers();
+
     shots.main->setProperty("mixerVisible", true);
 
     // Tool windows.

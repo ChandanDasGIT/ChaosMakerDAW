@@ -28,7 +28,7 @@ char layoutKey(const QKeyEvent* event)
         case Qt::Key_Backslash: c = '\\'; break;
         default: break;
     }
-    return TypingKeyboard::handles(c) ? c : 0;
+    return c;
 }
 
 bool playable(const QKeyEvent* event)
@@ -87,7 +87,7 @@ void TypingKeyWrap::send(int note, int velocity, bool on)
 {
     if (auto* wrapper = qobject_cast<AudioEngineWrap*>(m_engine.data()))
         if (auto* engine = wrapper->engine())
-            engine->sendKeyboardMidi(MidiEvent{0, std::uint8_t(on ? 0x90 : 0x80), std::uint8_t(note), std::uint8_t(velocity)});
+            engine->sendKeyboardMidi(MidiEvent::note(note, velocity, on));
     emit noteSent(note, velocity, on);
 }
 
@@ -104,25 +104,21 @@ bool TypingKeyWrap::eventFilter(QObject* watched, QEvent* event)
     if (type != QEvent::KeyPress && type != QEvent::KeyRelease && type != QEvent::ShortcutOverride)
         return false;
     const auto* key = static_cast<QKeyEvent*>(event);
-    const char c = layoutKey(key);
-    if (!c) return false;
-    // A key release always ends its note, even if Ctrl went down meanwhile or a field took focus.
-    if (type == QEvent::KeyRelease) {
-        if (!watched->isWindowType() || key->isAutoRepeat()) return false;
-        const auto action = m_keys.release(c);
-        if (action.kind != TypingKeyboard::Action::Kind::NoteOff) return false;
-        send(action.note, 0, false);
-        return true;
+    using Type = TypingKeyboard::KeyEvent::Type;
+    TypingKeyboard::KeyEvent e;
+    e.type = type == QEvent::KeyRelease ? Type::Release : type == QEvent::ShortcutOverride ? Type::ShortcutCheck : Type::Press;
+    e.key = layoutKey(key);
+    e.modifier = !playable(key);
+    e.typingInText = e.key && typingIntoText();
+    e.atWindow = watched->isWindowType();
+    e.autoRepeat = key->isAutoRepeat();
+    const auto handled = m_keys.handle(e);
+    switch (handled.action.kind) {
+    case TypingKeyboard::Action::Kind::NoteOn: send(handled.action.note, handled.action.velocity, true); break;
+    case TypingKeyboard::Action::Kind::NoteOff: send(handled.action.note, 0, false); break;
+    case TypingKeyboard::Action::Kind::Changed: emit layoutChanged(); break;
+    case TypingKeyboard::Action::Kind::None: break;
     }
-    if (!playable(key) || typingIntoText()) return false;
-    if (type == QEvent::ShortcutOverride) {                 // claim the key before a shortcut fires
-        event->accept();
-        return true;
-    }
-    if (!watched->isWindowType()) return false;             // seen once, at the window
-    if (key->isAutoRepeat()) return true;                   // held: no new note
-    const auto action = m_keys.press(c);
-    if (action.kind == TypingKeyboard::Action::Kind::NoteOn) send(action.note, action.velocity, true);
-    else if (action.kind == TypingKeyboard::Action::Kind::Changed) emit layoutChanged();
-    return true;
+    if (handled.taken && e.type == Type::ShortcutCheck) event->accept();
+    return handled.taken;
 }

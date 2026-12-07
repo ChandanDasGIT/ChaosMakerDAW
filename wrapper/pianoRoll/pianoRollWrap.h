@@ -26,6 +26,8 @@ class PianoRollWrap : public QObject {
     Q_PROPERTY(PianoRollNoteModel* noteModel READ noteModel CONSTANT)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY notesChanged)
     Q_PROPERTY(int count READ count NOTIFY notesChanged)
+    // Where the furthest note ends, so the grid keeps room past the clip's end.
+    Q_PROPERTY(double notesEndBeats READ notesEndBeats NOTIFY notesChanged)
     Q_PROPERTY(TrackListModelWrap* trackList READ trackList WRITE setTrackList NOTIFY bindingChanged)
     Q_PROPERTY(int trackId READ trackId WRITE setTrackId NOTIFY bindingChanged)
     Q_PROPERTY(int clipId READ clipId WRITE setClipId NOTIFY bindingChanged)
@@ -69,6 +71,7 @@ public:
     QVariantList notes() const;
     PianoRollNoteModel* noteModel() noexcept { return &m_noteModel; }
     int selectedCount() const noexcept { return m_pattern.selectedCount(); }
+    double notesEndBeats() const { return m_pattern.endBeats(); }
     int count() const noexcept { return static_cast<int>(m_pattern.notes().size()); }
 
     TrackListModelWrap* trackList() const { return m_trackList; }
