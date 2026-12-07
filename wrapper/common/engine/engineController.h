@@ -117,6 +117,8 @@ public:
     // resumeAfterOfflineRender() brings live audio back and shows `message`.
     TrackListModelWrap* projectModel() const { return m_project; }
     std::unique_ptr<EngineSnapshot> suspendForOfflineRender();
+    // The same, with `count` snapshots of the song (an export of several regions).
+    std::vector<std::unique_ptr<EngineSnapshot>> suspendForOfflineRenders(int count);
     void resumeAfterOfflineRender(const QString& message);
     void showTransportMessage(const QString& message) { setTransportMessage(message); }
     QVariantList recordingTracks() const;

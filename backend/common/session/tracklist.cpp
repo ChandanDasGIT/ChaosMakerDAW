@@ -792,6 +792,7 @@ std::vector<TrackList::ClipInfo> TrackList::clips() const
             auto& info = result[result.size() - track.audioClips.size() + i];
             info.takeCount = cliptakes::count(track.audioClips[i]);
             info.activeTake = cliptakes::active(track.audioClips[i]);
+            info.linked = m_project.isLinked(track.audioClips[i].id);
         }
         for (std::size_t i = 0; i < spans.size(); ++i) {
             auto& info = result[rows[i]];
@@ -932,6 +933,31 @@ bool TrackList::trimClipStartAtBeat(int trackId, int clipId, double startBeat) {
     return false;
 }
 
+bool TrackList::canDuplicateLinked(int trackId, int clipId) const
+{
+    const auto* clip = findClip(trackId, clipId);
+    return !editsLocked() && clip && isPatternClip(*clip);
+}
+
+int TrackList::duplicateLinked(int trackId, int clipId)
+{
+    if (!canDuplicateLinked(trackId, clipId)) return -1;
+    const auto* clip = findClip(trackId, clipId);
+    return m_project.duplicateLinked(trackId, clipId, clip->start + clip->length);
+}
+
+bool TrackList::canUnlink(int trackId, int clipId) const
+{
+    return !editsLocked() && findClip(trackId, clipId) && m_project.isLinked(clipId);
+}
+
+TrackList::Change TrackList::unlinkClip(int trackId, int clipId)
+{
+    if (!canUnlink(trackId, clipId)) return {};
+    const bool ok = m_project.unlinkClip(trackId, clipId);
+    return {ok, ok};
+}
+
 int TrackList::splitClipAtBeat(int trackId, int clipId, double beat) {
     const double sample=m_project.tempo().exactSampleAt(beat);
     if (!m_recordingTracks.empty() || !std::isfinite(sample) || sample<0 || sample>=double(INT64_MAX/4)) return -1;
@@ -1037,6 +1063,7 @@ bool TrackList::mergeSelectedClips(const std::vector<int>& ids) {
         if (std::find(ids.begin(),ids.end(),clip.id)!=ids.end()) { clips.push_back(clip); trackId=track->id; }
     std::sort(clips.begin(),clips.end(),[](const auto& a,const auto& b){return a.start<b.start;});
     auto merged=clips.front(); merged.length=clips.back().start+clips.back().length-merged.start; merged.fadeOut=clips.back().fadeOut;
+    if (clips.size()>1 && std::any_of(clips.begin()+1,clips.end(),[](const AudioClip& c){return !c.notes.empty();})) merged.link=0;   // other notes now
     // Re-base the other clips' origin-relative notes onto the first clip's origin.
     const auto originBeats=[&](const AudioClip& c){ return m_project.tempo().beatAt(c.start)-offsetBeats(c); };
     for (std::size_t i=1;i<clips.size();++i) {
@@ -1299,6 +1326,7 @@ std::vector<int> TrackList::duplicateClips(const std::vector<int>& ids, double b
         if (!startSample || !endSample || *endSample <= *startSample) continue;
 
         AudioClip clip = f.clip;
+        clip.link = 0;                     // a duplicate is its own clip
         clip.start = *startSample;
         clip.length = *endSample - *startSample;
         toAdd.emplace_back(f.trackId, std::move(clip));
@@ -1454,6 +1482,40 @@ bool TrackList::redo() {
     m_project.redo();
     if (removal) selectNeighbourOfRemoved(removal->trackId, static_cast<int>(removal->index));
     return true;
+}
+
+std::optional<int> TrackList::addMarker(double beat)
+{
+    auto list = m_project.markers();
+    const auto id = markers::addMarker(list, beat);
+    if (!id || !m_project.editMarkers(std::move(list), "Add marker")) return std::nullopt;
+    return id;
+}
+
+std::optional<int> TrackList::addRegion(double startBeat, double endBeat)
+{
+    auto list = m_project.markers();
+    const auto id = markers::addRegion(list, startBeat, endBeat);
+    if (!id || !m_project.editMarkers(std::move(list), "Add region")) return std::nullopt;
+    return id;
+}
+
+bool TrackList::moveMark(int id, double beat)
+{
+    auto list = m_project.markers();
+    return markers::move(list, id, beat) && m_project.editMarkers(std::move(list), "Move marker");
+}
+
+bool TrackList::renameMark(int id, std::string_view name)
+{
+    auto list = m_project.markers();
+    return markers::rename(list, id, name) && m_project.editMarkers(std::move(list), "Rename marker");
+}
+
+bool TrackList::removeMark(int id)
+{
+    auto list = m_project.markers();
+    return markers::remove(list, id) && m_project.editMarkers(std::move(list), "Remove marker");
 }
 
 bool TrackList::setTempo(double bpm, int numerator, int denominator)

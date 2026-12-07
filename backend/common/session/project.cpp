@@ -806,9 +806,67 @@ bool Project::setClipNotes(int trackId, int clipId, std::vector<MidiNote> notes)
     if (it == track->audioClips.end()) return false;
     for (auto& n : notes) n.selected = false; // selection is editor state, not document state
     if (it->notes == notes) return true;
+    const int link = it->link;
+    if (link == 0) {
+        auto before = track->audioClips;
+        it->notes = std::move(notes);
+        rememberClipEdit(trackId, std::move(before), "Edit notes");
+        return true;
+    }
+    ClipEdit edit;
+    edit.label = "Edit notes";
+    for (auto& t : m_tracks) {
+        if (std::none_of(t->audioClips.begin(), t->audioClips.end(), [&](const AudioClip& c) { return c.link == link; })) continue;
+        auto before = t->audioClips;
+        for (auto& c : t->audioClips) if (c.link == link) c.notes = notes;
+        edit.tracks.push_back({t->id, std::move(before), t->audioClips});
+    }
+    pushHistory(std::move(edit));
+    return true;
+}
+
+bool Project::isLinked(int clipId) const
+{
+    int link = 0;
+    for (const auto& t : m_tracks)
+        for (const auto& c : t->audioClips) if (c.id == clipId) link = c.link;
+    if (link == 0) return false;
+    int count = 0;
+    for (const auto& t : m_tracks)
+        for (const auto& c : t->audioClips) count += c.link == link;
+    return count > 1;
+}
+
+int Project::duplicateLinked(int trackId, int clipId, std::int64_t start)
+{
+    auto* track = findTrack(trackId);
+    if (!track || start < 0) return -1;
+    auto it = std::find_if(track->audioClips.begin(), track->audioClips.end(), [&](const AudioClip& c) { return c.id == clipId; });
+    if (it == track->audioClips.end() || start > INT64_MAX / 4 - it->length) return -1;
     auto before = track->audioClips;
-    it->notes = std::move(notes);
-    rememberClipEdit(trackId, std::move(before), "Edit notes");
+    if (it->link == 0) {                                   // a new link: one no clip has
+        int next = 1;
+        for (const auto& t : m_tracks) for (const auto& c : t->audioClips) next = std::max(next, c.link + 1);
+        it->link = next;
+    }
+    AudioClip copy = *it;
+    copy.id = takeClipId();
+    copy.start = start;
+    copy.takes = {};
+    track->audioClips.push_back(std::move(copy));
+    rememberClipEdit(trackId, std::move(before), "Duplicate linked");
+    return track->audioClips.back().id;
+}
+
+bool Project::unlinkClip(int trackId, int clipId)
+{
+    auto* track = findTrack(trackId);
+    if (!track) return false;
+    auto it = std::find_if(track->audioClips.begin(), track->audioClips.end(), [&](const AudioClip& c) { return c.id == clipId; });
+    if (it == track->audioClips.end() || it->link == 0) return false;
+    auto before = track->audioClips;
+    it->link = 0;
+    rememberClipEdit(trackId, std::move(before), "Unlink clip");
     return true;
 }
 
@@ -1007,10 +1065,22 @@ void Project::restoreClips(int trackId, std::vector<AudioClip> clips)
     track->audioClips = std::move(clips);
 }
 
+bool Project::editMarkers(markers::List after, const char* label)
+{
+    if (after == m_markers) return false;
+    ClipEdit edit;
+    edit.label = label;
+    edit.markerEdit.emplace(m_markers, after);
+    m_markers = std::move(after);
+    pushHistory(std::move(edit));
+    return true;
+}
+
 int Project::undo()
 {
     if (!canUndo()) return -1;
     auto& edit = m_history[--m_historyPosition];
+    if (edit.markerEdit) { m_markers = edit.markerEdit->first; return 0; }
     if (!edit.addedTrackIds.empty()) {   // an import: the tracks go, kept for redo
         edit.addedTracks.clear();
         for (int id : edit.addedTrackIds) {
@@ -1042,6 +1112,7 @@ int Project::redo()
 {
     if (!canRedo()) return -1;
     auto& edit = m_history[m_historyPosition++];
+    if (edit.markerEdit) { m_markers = edit.markerEdit->second; return 0; }
     if (!edit.addedTrackIds.empty()) {   // the import again: back at their rows, in reverse
         for (auto it = edit.addedTracks.rbegin(); it != edit.addedTracks.rend(); ++it) {
             const auto index = std::min(it->first, m_tracks.size());

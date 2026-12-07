@@ -252,6 +252,17 @@ Item {
         enabled: root.activeFocus && editor.canSplitSelection
         onActivated: root.trackModel.splitClipAtBeat(root.selectedTrackId, root.selectedClipId, root.transport.positionBeats)
     }
+    // Markers and regions: Shift+M at the playhead, Shift+R over the time selection.
+    Shortcut {
+        sequence: Shortcuts.keys["timeline.addMarker"]
+        enabled: root.activeFocus && !!root.trackModel
+        onActivated: root.trackModel.addMarker(root.transport.positionBeats)
+    }
+    Shortcut {
+        sequence: Shortcuts.keys["timeline.addRegion"]
+        enabled: root.activeFocus && !!root.trackModel && root.hasTimeSelection
+        onActivated: root.trackModel.addRegion(root.rangeStartBeat, root.rangeEndBeat)
+    }
     ThemedMenu {
         id: clipContextMenu
         parent: root
@@ -306,6 +317,25 @@ Item {
             text: "Duplicate"
             enabled: editor.canDuplicate
             onTriggered: editor.duplicateSelectedClips()
+        }
+        // Linked pattern clips: a copy that shares the clip's notes, and back to its own notes.
+        ThemedMenuItem {
+            objectName: "duplicateLinkedAction"
+            text: "Duplicate linked"
+            visible: !!root.trackModel && clipContextMenu.visible
+                     && root.trackModel.canDuplicateLinked(clipContextMenu.targetTrackId, clipContextMenu.targetClipId)
+            enabled: visible
+            implicitHeight: visible ? 30 : 0
+            onTriggered: root.trackModel.duplicateLinked(clipContextMenu.targetTrackId, clipContextMenu.targetClipId)
+        }
+        ThemedMenuItem {
+            objectName: "unlinkClipAction"
+            text: "Unlink"
+            visible: !!root.trackModel && clipContextMenu.visible
+                     && root.trackModel.canUnlink(clipContextMenu.targetTrackId, clipContextMenu.targetClipId)
+            enabled: visible
+            implicitHeight: visible ? 30 : 0
+            onTriggered: root.trackModel.unlinkClip(clipContextMenu.targetTrackId, clipContextMenu.targetClipId)
         }
         ThemedMenuItem {
             id: splitClipAction
@@ -428,6 +458,7 @@ Item {
     // Right-click on the ruler: a tempo / meter change from the bar under the pointer (restMap G12).
     function openRulerMenu(x, y) {
         rulerMenu.bar = root.trackModel ? root.trackModel.tempoChangeBarAt(x / root.beatWidth) : 2
+        rulerMenu.beat = x / root.beatWidth
         const point = scroll.contentItem.mapToItem(root, x, y)
         rulerMenu.popup(point.x, point.y)
     }
@@ -438,12 +469,60 @@ Item {
         popupType: Popup.Item
         width: 230
         property int bar: 2
+        property real beat: 0
         ThemedMenuItem {
             objectName: "addTempoChangeAction"
             text: "Tempo / meter change at bar " + rulerMenu.bar + "…"
             enabled: !!root.trackModel
             onTriggered: tempoChangeDialog.openAt(rulerMenu.bar)
         }
+        ThemedMenuItem {
+            objectName: "addMarkerAction"
+            text: "Add marker here"
+            enabled: !!root.trackModel
+            onTriggered: root.trackModel.addMarker(rulerMenu.beat)
+        }
+        ThemedMenuItem {
+            objectName: "addRegionAction"
+            text: "Add region from time selection"
+            enabled: !!root.trackModel && root.hasTimeSelection
+            onTriggered: root.trackModel.addRegion(root.rangeStartBeat, root.rangeEndBeat)
+        }
+    }
+    // A marker's or region's right-click menu.
+    ThemedMenu {
+        id: markMenu
+        objectName: "markMenu"
+        parent: root
+        popupType: Popup.Item
+        width: 160
+        property int markId: -1
+        property string markName: ""
+        ThemedMenuItem {
+            objectName: "renameMarkAction"
+            text: "Rename…"
+            onTriggered: markNameDialog.askFor(markMenu.markId, markMenu.markName)
+        }
+        ThemedMenuItem {
+            objectName: "removeMarkAction"
+            text: "Delete"
+            onTriggered: root.trackModel.removeMark(markMenu.markId)
+        }
+    }
+    function openMarkMenu(id, name, item, x, y) {
+        markMenu.markId = id
+        markMenu.markName = name
+        const point = item.mapToItem(root, x, y)
+        markMenu.popup(point.x, point.y)
+    }
+    NameDialog {
+        id: markNameDialog
+        namePrefix: "mark"
+        renameTitle: "Rename"
+        placeholder: "Name"
+        property int markId: -1
+        rename: (original, name) => root.trackModel.renameMark(markId, name)
+        function askFor(id, name) { markId = id; ask("rename", name) }
     }
     TempoChangeDialog {
         id: tempoChangeDialog
@@ -724,6 +803,7 @@ Item {
                 required property int takeCount
                 required property int activeTake
                 required property bool hiddenInFolder
+                required property bool linked   // shares its notes with other clips
                 visible: !hiddenInFolder
                 // Fade handle drags (restMap G8): the dragged length in beats, -1 when not dragging.
                 property real dragFadeIn: -1
@@ -754,7 +834,7 @@ Item {
                     y: 0; height: root.clipBarHeight
                     verticalAlignment: Text.AlignVCenter
                     text: label + (clipItem.effectsPrinted ? "" : " · Dry") + (clipItem.reversed ? " · Reversed" : "")
-                          + (clipItem.polarityInverted ? " · Ø" : "")
+                          + (clipItem.polarityInverted ? " · Ø" : "") + (clipItem.linked ? " · Linked" : "")
                           + (clipItem.takeCount > 1 ? " · Take " + (clipItem.activeTake + 1) + "/" + clipItem.takeCount : ""); color: Theme.timeline.clipLabel; font.pixelSize: Theme.captionSize
                     elide: Text.ElideRight
                     width: Math.max(0, parent.width - 24 - (clipItem.hasEffects ? 28 : 0))
@@ -1102,6 +1182,104 @@ Item {
             }
             onPositionChanged: mouse => { if (pressed && (pressedButtons & Qt.LeftButton)) editor.seek(mouse.x / root.beatWidth) }
             cursorShape: Qt.PointingHandCursor
+        }
+        // Regions: a band over the ruler with its name; drag the name to move it, click it to
+        // go to its start, right-click it to rename or delete it.
+        Repeater {
+            model: root.trackModel ? root.trackModel.regions : []
+            delegate: Rectangle {
+                id: regionBand
+                required property var modelData
+                objectName: "region" + modelData.id
+                property real dragBeats: 0
+                x: (modelData.startBeat + dragBeats) * root.beatWidth
+                y: 0; z: 4
+                width: Math.max(2, (modelData.endBeat - modelData.startBeat) * root.beatWidth)
+                height: root.rulerHeight
+                color: Theme.timeline.region
+                Rectangle { width: 1; height: parent.height; color: Theme.timeline.regionLabel }
+                Text {
+                    id: regionName
+                    x: 4; y: 0
+                    text: regionBand.modelData.name
+                    color: Theme.timeline.regionLabel
+                    font.pixelSize: Theme.microSize; font.bold: true
+                    width: Math.min(implicitWidth, regionBand.width - 6)
+                    elide: Text.ElideRight
+                }
+                MouseArea {
+                    objectName: "regionHandle" + regionBand.modelData.id
+                    x: 0; y: 0; width: Math.max(regionName.width + 8, 12); height: 12
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    cursorShape: Qt.SizeHorCursor
+                    property real pressX: 0
+                    onPressed: mouse => {
+                        if (mouse.button === Qt.RightButton) { root.openMarkMenu(regionBand.modelData.id, regionBand.modelData.name, this, mouse.x, mouse.y); return }
+                        pressX = mapToItem(scroll.contentItem, mouse.x, 0).x
+                    }
+                    onPositionChanged: mouse => { if (pressed) regionBand.dragBeats = (mapToItem(scroll.contentItem, mouse.x, 0).x - pressX) / root.beatWidth }
+                    onReleased: mouse => {
+                        if (mouse.button !== Qt.LeftButton) return
+                        const moved = regionBand.dragBeats
+                        regionBand.dragBeats = 0
+                        if (root.trackModel.isMarkDrag(moved * root.beatWidth)) root.trackModel.moveMark(regionBand.modelData.id, regionBand.modelData.startBeat + moved)
+                        else editor.seek(regionBand.modelData.startBeat)
+                    }
+                    ToolTip.visible: containsMouse && !pressed
+                    ToolTip.text: regionBand.modelData.name + ". Click to go there, drag to move, right-click to rename or delete"
+                    ToolTip.delay: 450
+                    hoverEnabled: true
+                }
+            }
+        }
+        // Markers: a line through the ruler and a flag with the name; the same gestures.
+        Repeater {
+            model: root.trackModel ? root.trackModel.markers : []
+            delegate: Item {
+                id: markerFlag
+                required property var modelData
+                objectName: "marker" + modelData.id
+                property real dragBeats: 0
+                x: (modelData.beat + dragBeats) * root.beatWidth
+                y: 0; z: 5
+                width: flag.width; height: root.rulerHeight
+                Rectangle { width: 1; height: parent.height; color: Theme.timeline.marker }
+                Rectangle {
+                    id: flag
+                    y: 0; width: markerName.implicitWidth + 8; height: 12
+                    color: Theme.timeline.marker
+                    Text {
+                        id: markerName
+                        anchors.centerIn: parent
+                        text: markerFlag.modelData.name
+                        color: Theme.timeline.markerText
+                        font.pixelSize: Theme.microSize; font.bold: true
+                    }
+                }
+                MouseArea {
+                    objectName: "markerHandle" + markerFlag.modelData.id
+                    anchors.fill: flag
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    cursorShape: Qt.SizeHorCursor
+                    hoverEnabled: true
+                    property real pressX: 0
+                    onPressed: mouse => {
+                        if (mouse.button === Qt.RightButton) { root.openMarkMenu(markerFlag.modelData.id, markerFlag.modelData.name, this, mouse.x, mouse.y); return }
+                        pressX = mapToItem(scroll.contentItem, mouse.x, 0).x
+                    }
+                    onPositionChanged: mouse => { if (pressed) markerFlag.dragBeats = (mapToItem(scroll.contentItem, mouse.x, 0).x - pressX) / root.beatWidth }
+                    onReleased: mouse => {
+                        if (mouse.button !== Qt.LeftButton) return
+                        const moved = markerFlag.dragBeats
+                        markerFlag.dragBeats = 0
+                        if (root.trackModel.isMarkDrag(moved * root.beatWidth)) root.trackModel.moveMark(markerFlag.modelData.id, markerFlag.modelData.beat + moved)
+                        else editor.seek(markerFlag.modelData.beat)
+                    }
+                    ToolTip.visible: containsMouse && !pressed
+                    ToolTip.text: markerFlag.modelData.name + ". Click to go there, drag to move, right-click to rename or delete"
+                    ToolTip.delay: 450
+                }
+            }
         }
         // Tempo and meter changes on the ruler (restMap G12): click one to edit or remove it.
         Repeater {

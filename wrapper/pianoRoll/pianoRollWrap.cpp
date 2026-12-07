@@ -250,6 +250,13 @@ bool PianoRollWrap::setNoteVelocities(const QVariantList& noteIds, const QVarian
     return ok;
 }
 
+bool PianoRollWrap::replaceNotes(std::vector<MidiNote> notes) {
+    m_pattern.setNotes(std::move(notes));
+    const bool ok = commit();
+    emit notesChanged();
+    return ok;
+}
+
 bool PianoRollWrap::deleteSelected() {
     if (!m_pattern.deleteSelected()) return false;
     const bool ok = commit();

@@ -1,6 +1,7 @@
 #include <QtTest>
 #include <QStyleHints>
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxspec.h"
+#include "wrapper/pianoRoll/stepGridWrap.h"
 #include "wrapper/common/engine/engineController.h"
 #include "wrapper/topBar/appSettings/appSettingsWrap.h"
 #include "wrapper/common/shortcutsWrap.h"
@@ -3635,6 +3636,42 @@ private slots:
         QVERIFY(!visualItem(window->contentItem(),"clipPolarityAction")->isEnabled());
         QTest::keyClick(window,Qt::Key_Escape);
     }
+    void clip_menu_duplicates_a_pattern_clip_linked_and_unlinks_it() {
+        TrackListModelWrap tracks; tracks.setSampleRate(48000);
+        const int harmonium=tracks.addInstrumentTrackOfType("Harmonium");
+        const int pattern=tracks.addClipAtBeat(harmonium,0,2);
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] { timeline->setVisible(false); timeline->setProperty("trackModel",QVariant()); });
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true); QTest::qWait(30);
+        const auto menuOn=[&](int id) {
+            auto* block=visualItem(timeline,"clipBlock"+QString::number(id)); QVERIFY(block);
+            click(block);
+            QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,block->mapToScene(QPointF(30,30)).toPoint());
+            QTRY_VERIFY(visualItem(window->contentItem(),"clipReverseAction")->isVisible());
+            QTest::qWait(300);   // let the menu finish opening
+        };
+        const auto label=[&](int id) {
+            auto* block=visualItem(timeline,"clipBlock"+QString::number(id));
+            if(block) for(auto* child:block->childItems()) if(child->property("text").isValid()) return child->property("text").toString();
+            return QString();
+        };
+        menuOn(pattern);
+        QVERIFY(!visualItem(window->contentItem(),"unlinkClipAction")->isVisible());   // nothing to unlink yet
+        auto* duplicate=visualItem(window->contentItem(),"duplicateLinkedAction"); QVERIFY(duplicate); QVERIFY(duplicate->isVisible());
+        click(duplicate);
+        QTRY_COMPARE(int(tracks.project().findTrack(harmonium)->audioClips.size()),2);
+        const int copy=tracks.project().findTrack(harmonium)->audioClips[1].id;
+        QTRY_VERIFY(label(pattern).contains("Linked") && label(copy).contains("Linked"));
+        MidiNote n; n.note=64; n.startBeat=0.5; n.lengthBeats=0.5; n.velocity=90;
+        QVERIFY(tracks.setClipNotes(harmonium,copy,{n}));
+        QCOMPARE(int(tracks.clipNotes(harmonium,pattern).size()),1);
+        QTest::qWait(300);
+        menuOn(copy);
+        auto* unlink=visualItem(window->contentItem(),"unlinkClipAction"); QVERIFY(unlink); QVERIFY(unlink->isVisible());
+        click(unlink);
+        QTRY_VERIFY(!label(copy).contains("Linked"));
+        QTRY_VERIFY(!label(pattern).contains("Linked"));               // alone in its link now
+    }
     void effects_on_a_selection_split_the_clip_and_open_its_own_effects() {
         auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
         TrackListModelWrap tracks; controller->attachProject(&tracks); tracks.setSampleRate(48000);
@@ -5021,6 +5058,21 @@ private slots:
         QMetaObject::invokeMethod(dialog,"open"); QTRY_VERIFY(dialog->property("visible").toBool());
         QCOMPARE(range->property("count").toInt(),2);
         QCOMPARE(range->property("currentIndex").toInt(),1);
+        auto* regionsRow=visualItem(window->contentItem(),"exportRegions"); QVERIFY(regionsRow);
+        QVERIFY(!regionsRow->isVisible());
+        // Regions: offered after the selection, each one ticked; none ticked says so.
+        dialog->setProperty("regions",QVariantList{QVariantMap{{"id",4},{"name","Intro"}},QVariantMap{{"id",7},{"name","Chorus"}}});
+        QTRY_COMPARE(range->property("count").toInt(),3);
+        QCOMPARE(range->property("currentText").toString(),QString("Whole song"));
+        range->setProperty("currentIndex",2);
+        QTRY_VERIFY(regionsRow->isVisible());
+        auto* intro=visualItem(window->contentItem(),"exportRegion4"); QVERIFY(intro && intro->property("checked").toBool());
+        auto* chorus=visualItem(window->contentItem(),"exportRegion7"); QVERIFY(chorus && chorus->property("text").toString()=="Chorus");
+        intro->setProperty("checked",false); chorus->setProperty("checked",false);
+        click(visualItem(window->contentItem(),"exportStart"));
+        QTRY_COMPARE(visualItem(window->contentItem(),"exportMessage")->property("text").toString(),QString("Tick at least one region to export."));
+        dialog->setProperty("regions",QVariantList());
+        QTRY_VERIFY(!regionsRow->isVisible());
         dialog->setProperty("hasTimeSelection",false);
         // An empty song: Export says why nothing happened.
         auto* start=visualItem(window->contentItem(),"exportStart"); QVERIFY(start);
@@ -5368,6 +5420,76 @@ private slots:
         QCOMPARE(timeline->property("tempoGridLines").toList().size(),0);
         QCOMPARE(tracks.clips()[0].toMap()["startBeat"].toDouble(),10.0);
         timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
+    }
+    void timeline_markers_and_regions_are_added_moved_renamed_and_deleted_on_the_ruler() {
+        window->requestActivate(); QVERIFY(QTest::qWaitForWindowActive(window));
+        auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
+        TrackListModelWrap tracks; controller->attachProject(&tracks); controller->setMeter(4,4); controller->setBpm(120);
+        tracks.addAudioTrack();
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] { timeline->setVisible(false); timeline->setProperty("trackModel",QVariant()); });
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true);
+        QTest::qWait(30);
+        QCOMPARE(timeline->property("beatWidth").toDouble(),48.0);
+        const auto markerList=[&] { return tracks.markers(); };
+        // Right-click the ruler at beat 6: "Add marker here".
+        auto* ruler=visualItem(window->contentItem(),"timelineRuler"); QVERIFY(ruler);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,ruler->mapToScene(QPointF(6*48.0,30)).toPoint());
+        auto* menu=window->findChild<QObject*>("rulerMenu"); QVERIFY(menu); QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(!window->findChild<QObject*>("addRegionAction")->property("enabled").toBool());   // no time selection
+        QVERIFY(QMetaObject::invokeMethod(window->findChild<QObject*>("addMarkerAction"),"triggered"));
+        QMetaObject::invokeMethod(menu,"close");
+        QTRY_COMPARE(markerList().size(),1);
+        const int id=markerList()[0].toMap()["id"].toInt();
+        QCOMPARE(markerList()[0].toMap()["beat"].toDouble(),6.0);
+        QCOMPARE(markerList()[0].toMap()["name"].toString(),QString("Marker 1"));
+        QQuickItem* flag=nullptr;
+        QTRY_VERIFY((flag=visualItem(timeline,"marker"+QString::number(id))) && flag->isVisible());
+        QCOMPARE(flag->x(),6*48.0);
+        // Shift+M with the timeline focused: a marker at the playhead.
+        timeline->forceActiveFocus();
+        QTest::keyClick(window,Qt::Key_M,Qt::ShiftModifier);
+        QTRY_COMPARE(markerList().size(),2);
+        QCOMPARE(markerList()[0].toMap()["beat"].toDouble(),controller->positionBeats());
+        QVERIFY(tracks.removeMark(markerList()[0].toMap()["id"].toInt()));
+        // Drag the flag two beats right.
+        QTest::qWait(300);
+        auto* handle=visualItem(timeline,"markerHandle"+QString::number(id)); QVERIFY(handle);
+        const QPoint from=handle->mapToScene(QPointF(handle->width()/2,handle->height()/2)).toPoint();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+        QTest::mouseMove(window,from+QPoint(48,0),20); QTest::mouseMove(window,from+QPoint(96,0),20);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,from+QPoint(96,0));
+        QTRY_COMPARE(markerList()[0].toMap()["beat"].toDouble(),8.0);
+        QCOMPARE(tracks.project().historyLabels().back(),std::string("Move marker"));
+        // Right-click it: rename it through the name dialog.
+        handle=visualItem(timeline,"markerHandle"+QString::number(id)); QVERIFY(handle);
+        QTRY_COMPARE(handle->parentItem()->x(),8*48.0);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,handle->mapToScene(QPointF(4,4)).toPoint());
+        auto* markMenu=window->findChild<QObject*>("markMenu"); QVERIFY(markMenu); QTRY_VERIFY(markMenu->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window->findChild<QObject*>("renameMarkAction"),"triggered"));
+        QMetaObject::invokeMethod(markMenu,"close");
+        auto* dialog=window->findChild<QObject*>("markNameDialog"); QVERIFY(dialog); QTRY_VERIFY(dialog->property("opened").toBool());
+        auto* field=window->findChild<QObject*>("markNameField"); QVERIFY(field);
+        QCOMPARE(field->property("text").toString(),QString("Marker 1"));
+        field->setProperty("text","Chorus");
+        QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));
+        QTRY_COMPARE(markerList()[0].toMap()["name"].toString(),QString("Chorus"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        // A region over beats 2..6: a band on the ruler; delete it from its menu, undo brings it back.
+        const int region=tracks.addRegion(2,6); QVERIFY(region>0);
+        QQuickItem* band=nullptr;
+        QTRY_VERIFY((band=visualItem(timeline,"region"+QString::number(region))) && band->isVisible());
+        QCOMPARE(band->x(),2*48.0); QCOMPARE(band->width(),4*48.0);
+        QTest::qWait(300);
+        auto* regionHandle=visualItem(timeline,"regionHandle"+QString::number(region)); QVERIFY(regionHandle);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,regionHandle->mapToScene(QPointF(4,4)).toPoint());
+        QTRY_VERIFY(markMenu->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window->findChild<QObject*>("removeMarkAction"),"triggered"));
+        QMetaObject::invokeMethod(markMenu,"close");
+        QTRY_COMPARE(tracks.regions().size(),0);
+        QVERIFY(tracks.undo());
+        QTRY_COMPARE(tracks.regions().size(),1);
+        QTRY_VERIFY(visualItem(timeline,"region"+QString::number(region)));
     }
     void timeline_drag_selects_snaps_and_undoes_as_one_edit() {
         TrackListModelWrap tracks; const int track=tracks.addAudioTrack(); const int clip=tracks.addClipAtBeat(track,1,4);
@@ -5953,6 +6075,48 @@ private slots:
         QCOMPARE(notes->property("selectedCount").toInt(),0);
         QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier); QTest::keyClick(window,Qt::Key_Delete);
         QCOMPARE(count(),0);
+    }
+    void piano_roll_steps_view_toggles_notes_on_a_drum_clip() {
+        TrackListModelWrap tracks; const int track=tracks.addInstrumentTrackOfType("Drums");
+        const int clip=tracks.addClipAtBeat(track,0,4); QVERIFY(clip>0);
+        auto* roll=window->findChild<QQuickItem*>("testPianoRoll"); QVERIFY(roll);
+        auto* notes=roll->findChild<QObject*>("pianoRollBackend"); QVERIFY(notes);
+        const auto restore=qScopeGuard([&] {
+            roll->setProperty("stepView",false);
+            roll->setVisible(false); roll->setProperty("trackModel",QVariant::fromValue<QObject*>(nullptr));
+            roll->setProperty("trackId",-1); roll->setProperty("clipId",-1);
+        });
+        roll->setProperty("trackModel",QVariant::fromValue(&tracks));
+        roll->setProperty("trackId",track); roll->setProperty("clipId",clip);
+        roll->setVisible(true); QTest::qWait(50);
+        auto* grid=visualItem(roll,"pianoRollGrid"); QVERIFY(grid); QVERIFY(grid->isVisible());
+        auto* stepGrid=visualItem(roll,"stepGrid"); QVERIFY(stepGrid); QVERIFY(!stepGrid->isVisible());
+        click(visualItem(roll,"pianoRollViewSteps"));
+        QTRY_VERIFY(stepGrid->isVisible()); QVERIFY(!grid->isVisible());
+        auto* wrap=qobject_cast<StepGridWrap*>(stepGrid->property("grid").value<QObject*>()); QVERIFY(wrap);
+        QCOMPARE(wrap->stepCount(),16);
+        const auto rows=wrap->rows(); QVERIFY(rows.size()>2);
+        auto* row0=visualItem(stepGrid,"stepGridRow0"); QVERIFY(row0);
+        QCOMPARE(row0->childItems().at(0)->property("text").toString(),rows[0].toMap()["name"].toString());
+        // Click the third step of the first row: a 1/16 note on that key at beat 0.5.
+        auto* cells=visualItem(stepGrid,"stepGridCells"); QVERIFY(cells);
+        QTRY_VERIFY(cells->width()>100 && cells->height()>100);   // laid out
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,cells->mapToScene(QPointF(2*22+10,10)).toPoint());
+        QTRY_COMPARE(notes->property("count").toInt(),1);
+        const auto added=tracks.project().findTrack(track)->audioClips[0].notes.at(0);
+        QCOMPARE(added.note,rows[0].toMap()["note"].toInt()); QCOMPARE(added.startBeat,0.5); QCOMPARE(added.lengthBeats,0.25);
+        QTRY_VERIFY(visualItem(stepGrid,"stepGridCell_0_2"));
+        QCOMPARE(tracks.project().historyLabels().back(),std::string("Edit notes"));
+        // 1/8 steps: 8 of them, the note now in the second.
+        auto* size=visualItem(stepGrid,"stepGridSize"); QVERIFY(size);
+        QMetaObject::invokeMethod(size,"activated",Q_ARG(int,0));
+        QTRY_COMPARE(wrap->stepCount(),8);
+        QTRY_VERIFY(visualItem(stepGrid,"stepGridCell_0_1"));
+        // Click it again: the note goes.
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,cells->mapToScene(QPointF(1*22+10,10)).toPoint());
+        QTRY_COMPARE(notes->property("count").toInt(),0);
+        click(visualItem(roll,"pianoRollViewNotes"));
+        QTRY_VERIFY(grid->isVisible()); QVERIFY(!stepGrid->isVisible());
     }
     void piano_roll_undo_redo_buttons_use_the_project_history() {
         TrackListModelWrap tracks; const int track=tracks.addInstrumentTrack();

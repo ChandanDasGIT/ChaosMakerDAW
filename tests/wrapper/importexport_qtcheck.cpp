@@ -171,6 +171,31 @@ TEST(qtimportexport, the_song_exports_to_wav_and_mp3_in_the_background)
     for (const auto& c : decoded.audio->channels) for (float v : c) peak = std::max(peak, std::abs(v));
     CHECK(std::abs(peak - std::pow(10.0f, -1.0f / 20.0f)) < 0.03f);
 
+    // Regions: each ticked one to its own file next to the chosen one, "Region 1 of 2" meanwhile.
+    CHECK(tracks.addRegion(0, 1) > 0);
+    const int second = tracks.addRegion(1, 2);
+    CHECK(second > 0 && tracks.renameMark(second, "Out"));
+    CHECK((exporter.rangeNames(false, true) == QStringList{"Whole song", "Regions"}));
+    CHECK(exporter.rangeIsRegions(1, false, true) && !exporter.rangeIsRegions(0, false, true));
+    CHECK(!exporter.startRangeExport(wav, 1, false, true, 0, 0, {}, "wav24", 320, 0, false, 0));
+    CHECK(exporter.rangeMessage(1, false, true) == "Tick at least one region to export.");
+    QVariantList ids;
+    for (const auto& r : tracks.regions()) ids << r.toMap()["id"];
+    CHECK(exporter.startRangeExport(wav, 1, false, true, 0, 0, ids, "wav24", 320, 0, false, 0));
+    CHECK(exporter.exportStatus() == "Region 1 of 2");
+    CHECK(waitForExport(exporter, ok, message));
+    CHECK(ok && message == "Exported 2 regions." && exporter.exportStatus().isEmpty());
+    const auto first = audioimport::read((dir.path() + "/out - Region 1.wav").toStdString());
+    const auto last = audioimport::read((dir.path() + "/out - Out.wav").toStdString());
+    CHECK(first && first->frames == 24000 && last && last->frames == 24000);
+    peak = 0;
+    for (float v : last->channels[0]) peak = std::max(peak, std::abs(v));
+    CHECK(peak > 0.1f);                                                          // the second half of the take
+    // The whole song through the same call still writes one file.
+    CHECK(exporter.startRangeExport(QUrl::fromLocalFile(dir.path() + "/all.wav"), 0, false, true, 0, 0, ids, "wav16", 320, 0, false, 0));
+    CHECK(waitForExport(exporter, ok, message));
+    CHECK(ok && message.contains("all.wav"));
+
     // Cancel: no file is reported as written.
     CHECK(exporter.startExport(QUrl::fromLocalFile(dir.path() + "/cancel.wav"), 0, 0, "wav16", 320, 10.0, false, 0));
     exporter.cancelExport();

@@ -4,7 +4,11 @@
 #include <QPointer>
 #include <QString>
 #include <QUrl>
+#include <QStringList>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
+
+#include "exportDialog/exportdialog.h"
 
 #include <atomic>
 #include <memory>
@@ -18,6 +22,8 @@ class ExportDialogWrap : public QObject {
     QML_ELEMENT
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportChanged)
     Q_PROPERTY(double exportProgress READ exportProgress NOTIFY exportChanged)
+    // "Region 2 of 5" while several files are written; "" otherwise.
+    Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportChanged)
 
 public:
     explicit ExportDialogWrap(QObject* parent = nullptr);
@@ -25,6 +31,21 @@ public:
 
     bool exporting() const { return m_exporting; }
     double exportProgress() const { return m_exportProgress; }
+    QString exportStatus() const { return m_exportStatus; }
+
+    // The Range box: its names, the one offered first, and whether a choice is the regions
+    // (the dialog then lists them to tick).
+    Q_INVOKABLE QStringList rangeNames(bool hasSelection, bool hasRegions) const;
+    Q_INVOKABLE int defaultRange(bool hasSelection) const;
+    Q_INVOKABLE bool rangeIsRegions(int index, bool hasSelection, bool hasRegions) const;
+    // Exports the Range choice: the whole song or the selection as startExport does, or every
+    // ticked region to its own file next to `file`, one after another. False as startExport.
+    Q_INVOKABLE bool startRangeExport(const QUrl& file, int rangeIndex, bool hasSelection, bool hasRegions,
+                                      double selectionStart, double selectionEnd, const QVariantList& regionIds,
+                                      const QString& format, int mp3Kbps, double tailSeconds, bool normalise,
+                                      double normalisePeakDb);
+    // Why startRangeExport() said no.
+    Q_INVOKABLE QString rangeMessage(int rangeIndex, bool hasSelection, bool hasRegions) const;
 
     // Renders startBeat..endBeat (endBeat <= startBeat: the whole song, from its start to the end
     // of its last clip) plus tailSeconds into `file` on a worker thread; exportFinished follows.
@@ -51,9 +72,13 @@ signals:
 
 private:
     EngineController* engine() const;
+    bool startJobs(const QUrl& file, exportdialog::Range range, double startBeat, double endBeat,
+                   const std::vector<int>& regionIds, const QString& format, int mp3Kbps, double tailSeconds,
+                   bool normalise, double normalisePeakDb);
 
     QPointer<EngineController> m_engine;
     bool m_exporting = false;
     double m_exportProgress = 0.0;
+    QString m_exportStatus;
     std::shared_ptr<std::atomic<bool>> m_cancel;
 };

@@ -348,5 +348,6 @@ Window {
         hasTimeSelection: timeline.hasTimeSelection
         selectionStartBeat: timeline.rangeStartBeat
         selectionEndBeat: timeline.rangeEndBeat
+        regions: trackModel.regions
     }
 }

@@ -74,6 +74,8 @@ const std::vector<ShortcutMap::Action>& ShortcutMap::actions()
         {"timeline.nudgeRight", "Nudge clips right", "Timeline", Context::Main, "Right"},
         {"timeline.envelope", "Show / hide volume envelope", "Timeline", Context::Main, "V"},
         {"timeline.nextTake", "Next take", "Timeline", Context::Main, "Ctrl+T"},
+        {"timeline.addMarker", "Add marker at the playhead", "Timeline", Context::Main, "Shift+M"},
+        {"timeline.addRegion", "Add region from the time selection", "Timeline", Context::Main, "Shift+R"},
 
         {"view.mixer", "Show / hide mixer", "View", Context::Main, "M"},
 

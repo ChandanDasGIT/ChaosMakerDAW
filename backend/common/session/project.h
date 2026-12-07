@@ -4,6 +4,7 @@
 #include <utility>
 #include <string_view>
 #include "common/transport/tempomap.h"
+#include "common/session/markers.h"
 #include "common/midi/midinote.h"
 #include "common/trackEffectsPanel/effectchain.h"
 #include "common/trackEffectsPanel/plugins/chaosEq/chaoseqsettings.h"
@@ -51,6 +52,9 @@ struct AudioClip {
     // Pattern notes. startBeat is measured from the clip's content origin
     // (start - sourceOffset), so trims/splits keep notes fixed in time like audio.
     std::vector<MidiNote> notes;
+    // Linked pattern clips: clips with the same link (not 0) share their notes, so editing one
+    // edits them all. Each keeps its own place, length and trim.
+    int link = 0;
     // The other takes (restMap G11; session/cliptakes.h). The fields above are the active one.
     ClipTakes takes;
 };
@@ -254,7 +258,15 @@ public:
     // of an ongoing handle drag on the same clip, so the whole drag is one undo step.
     bool setClipFades(int trackId, int clipId, std::int64_t fadeIn, std::int64_t fadeOut, bool continueEdit = false);
     // Replace a clip's pattern notes (origin-relative beats) as one undoable edit.
+    // A linked clip's notes go to every clip linked to it, in the same undo step.
     bool setClipNotes(int trackId, int clipId, std::vector<MidiNote> notes);
+    // Adds a linked copy of a clip at `start` (the clip and the copy share a link from then on);
+    // the copy's id, or -1. One undo step.
+    int duplicateLinked(int trackId, int clipId, std::int64_t start);
+    // The clip keeps its notes but no longer follows the clips it was linked to. One undo step.
+    bool unlinkClip(int trackId, int clipId);
+    // Whether another clip shares the clip's link.
+    bool isLinked(int clipId) const;
     // Volume envelope (restMap G6). Adding, moving and removing points and bypass are undoable;
     // showing the lane and drawing it over the clips are view state and are not. Showing an
     // envelope with no points adds a start point (sample 0, 0 dB) with no undo step; loading a
@@ -288,6 +300,11 @@ public:
     std::optional<TrackChange> undoRestoresTrack() const;
     std::optional<TrackChange> redoRemovesTrack() const;
     void clearHistory() { m_history.clear(); m_historyPosition = 0; }
+    // Markers and regions. editMarkers makes `after` the list as one undo step (false when it is
+    // the same); setMarkers replaces it with no step (loading a file).
+    const markers::List& markers() const noexcept { return m_markers; }
+    bool editMarkers(markers::List after, const char* label);
+    void setMarkers(markers::List list) { m_markers = std::move(list); }
     // The undo history's step names, oldest first (restMap G16). historyMark() of them are
     // done; the ones after it are undone. At most 100 steps are kept.
     std::vector<std::string> historyLabels() const;
@@ -340,6 +357,7 @@ private:
         std::vector<int> addedTrackIds;
         std::vector<std::pair<std::size_t, Track>> addedTracks;
         const char* label = "Edit";   // the step's name in the undo history (G16)
+        std::optional<std::pair<markers::List, markers::List>> markerEdit;   // before, after
     };
     void pushHistory(ClipEdit edit);
     std::size_t indexOfTrack(int id) const;
@@ -351,6 +369,7 @@ private:
     std::uint64_t m_stepCount = 0;
     std::vector<std::unique_ptr<Track>> m_tracks;
     Track m_master;
+    markers::List m_markers;
     TempoMap m_tempo;
     float m_masterVolume = 1.0f;
     bool m_masterMuted = false;

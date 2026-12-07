@@ -1001,18 +1001,26 @@ void EngineController::refreshProject() {
 }
 std::unique_ptr<EngineSnapshot> EngineController::suspendForOfflineRender()
 {
+    auto snapshots = suspendForOfflineRenders(1);
+    return std::move(snapshots.front());
+}
+
+std::vector<std::unique_ptr<EngineSnapshot>> EngineController::suspendForOfflineRenders(int count)
+{
     postTransport(int(EngineCommand::Type::Stop));
     syncTrackEffects();
-    auto snapshot = SnapshotBuilder::buildPlaybackSnapshot(
-        m_project->project(),
-        [this](const std::string& poolId) { return m_project->audioFor(poolId); },
-        [this](int id) -> const SnapshotBuilder::TrackEffects* {
-            auto it = m_trackEffects.find(id);
-            return it != m_trackEffects.end() ? &it->second : nullptr;
-        },
-        /*multiMonitor=*/true);
+    std::vector<std::unique_ptr<EngineSnapshot>> snapshots;
+    for (int i = 0; i < std::max(count, 1); ++i)
+        snapshots.push_back(SnapshotBuilder::buildPlaybackSnapshot(
+            m_project->project(),
+            [this](const std::string& poolId) { return m_project->audioFor(poolId); },
+            [this](int id) -> const SnapshotBuilder::TrackEffects* {
+                auto it = m_trackEffects.find(id);
+                return it != m_trackEffects.end() ? &it->second : nullptr;
+            },
+            /*multiMonitor=*/true));
     m_engine->suspend();
-    return snapshot;
+    return snapshots;
 }
 
 void EngineController::resumeAfterOfflineRender(const QString& message)

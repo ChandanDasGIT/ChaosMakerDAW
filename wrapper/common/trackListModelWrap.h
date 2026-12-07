@@ -289,6 +289,11 @@ public:
     Q_INVOKABLE int addClipAtBeat(int trackId, double startBeat, double lengthBeats);
     Q_INVOKABLE bool trimClipStartAtBeat(int trackId, int clipId, double startBeat);
     Q_INVOKABLE int splitClipAtBeat(int trackId, int clipId, double beat);
+    // Linked pattern clips: a copy right after the clip that shares its notes, and unlinking.
+    Q_INVOKABLE bool canDuplicateLinked(int trackId, int clipId) const { return m_state.canDuplicateLinked(trackId, clipId); }
+    Q_INVOKABLE int duplicateLinked(int trackId, int clipId);
+    Q_INVOKABLE bool canUnlink(int trackId, int clipId) const { return m_state.canUnlink(trackId, clipId); }
+    Q_INVOKABLE bool unlinkClip(int trackId, int clipId);
     Q_INVOKABLE bool editClips(const QVariantList& ids, const QString& operation, double deltaBeats = 0, int laneDelta = 0);
     Q_INVOKABLE bool canMergeClips(int trackId, int first, int second) const;
     // Clip tools (restMap G14) on clip ids, one undo step: "reverse", "invertPolarity",
@@ -338,6 +343,18 @@ public:
     // denominator} each, in bar order. A change on a bar that has one replaces it.
     Q_PROPERTY(QVariantList tempoChanges READ tempoChanges NOTIFY tempoChangesChanged)
     QVariantList tempoChanges() const;
+    // Markers [{id, beat, name}] and regions [{id, startBeat, endBeat, name}], in time order.
+    Q_PROPERTY(QVariantList markers READ markers NOTIFY markersChanged)
+    Q_PROPERTY(QVariantList regions READ regions NOTIFY markersChanged)
+    QVariantList markers() const;
+    QVariantList regions() const;
+    // Each one undo step; the new mark's id, or -1 / false when refused.
+    Q_INVOKABLE int addMarker(double beat);
+    Q_INVOKABLE int addRegion(double startBeat, double endBeat);
+    Q_INVOKABLE bool moveMark(int id, double beat);
+    Q_INVOKABLE bool renameMark(int id, const QString& name);
+    Q_INVOKABLE bool removeMark(int id);
+    Q_INVOKABLE bool isMarkDrag(double movedPixels) const { return markers::isDrag(movedPixels); }
     Q_INVOKABLE bool setTempoChange(int bar, double bpm, int numerator, int denominator);
     Q_INVOKABLE bool removeTempoChange(int bar);
     // The bar (1-based) a change made at `beat` starts on, and {bar, bpm, numerator, denominator,
@@ -414,6 +431,7 @@ signals:
     void countChanged();
     void contentEndBeatsChanged();
     void tempoChangesChanged();
+    void markersChanged();
     void clipsChanged();
     void cleanMonitorChanged(bool enabled);
     void cleanMonitorInputChanged();

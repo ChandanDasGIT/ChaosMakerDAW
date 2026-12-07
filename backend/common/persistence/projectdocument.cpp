@@ -4,6 +4,7 @@
 #include "common/persistence/effectstatejson.h"
 #include "common/persistence/trackfoldersjson.h"
 #include "common/persistence/sidechainjson.h"
+#include "common/persistence/markersjson.h"
 #include "instruments/drums/acoustic/drumkitjson.h"
 #include "instruments/drums/electronic/electrodrumsjson.h"
 #include "instruments/piano/pianojson.h"
@@ -110,6 +111,7 @@ std::string ProjectDocument::serialize(const Project& project,
                                          {"length", n.lengthBeats}, {"velocity", n.velocity}});
                 }
                 clipObj["notes"] = std::move(notesJson);
+                if (clip.link != 0) clipObj["link"] = clip.link;   // shares its notes with the clips of the same link
             }
             clipsJson.push_back(clipObj);
         }
@@ -185,6 +187,7 @@ std::string ProjectDocument::serialize(const Project& project,
     projectJson["masterMuted"] = project.masterMuted();
     projectJson["master"] = effectstatejson::toJson(project.master());   // restMap G9
     projectJson["tracks"] = tracksJson;
+    projectJson["markers"] = markersjson::toJson(project.markers());
 
     doc["project"] = projectJson;
 
@@ -585,6 +588,10 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
                 return false;
             }
 
+            if (c.contains("link")) {   // optional: linked pattern clips
+                if (!c["link"].is_number_integer() || c["link"].get<int>() < 0) { error = "Invalid clip."; return false; }
+                clip.link = c["link"].get<int>();
+            }
             if (c.contains("notes")) { // optional; older projects have none
                 const auto& notesJson = c["notes"];
                 if (!notesJson.is_array()) {
@@ -689,6 +696,11 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
 
     if (!trackfoldersjson::read(tracksJson, candidate, error)) return false;
     sidechainjson::read(tracksJson, candidate);
+    if (projectJson.contains("markers")) {   // optional: older files have none
+        markers::List marks;
+        if (!markersjson::fromJson(projectJson["markers"], marks, error)) return false;
+        candidate.setMarkers(std::move(marks));
+    }
     candidate.clearHistory();
 
     std::vector<std::string> effects;

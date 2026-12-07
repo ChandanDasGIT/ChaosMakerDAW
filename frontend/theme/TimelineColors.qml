@@ -6,6 +6,10 @@ QtObject {
     readonly property color ruler:              "#272727"
     readonly property color rulerBarLine:       "#555555"
     readonly property color rulerLabel:         "#d0d0d0"   // bar numbers
+    readonly property color marker:             "#e0a040"   // marker flags and lines
+    readonly property color markerText:         "#1b1b1b"
+    readonly property color region:             "#335a9fd6" // a region's band over the ruler
+    readonly property color regionLabel:        "#5a9fd6"
     readonly property color gridBar:            "#4a4a4a"
     readonly property color gridBeat:           "#303030"
 

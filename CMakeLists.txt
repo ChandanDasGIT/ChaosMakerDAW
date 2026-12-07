@@ -251,6 +251,7 @@ if(DAW_BUILD_APP)
                       frontend/instruments/guitar/electric/LevelMeter.qml
                       frontend/pianoRoll/PianoRollView.qml frontend/pianoRoll/PianoKeys.qml
                       frontend/pianoRoll/PianoRollComboBox.qml frontend/pianoRoll/VelocityLane.qml
+                      frontend/pianoRoll/StepGrid.qml
                       tests/ui/TransportHarness.qml Main.qml
             SOURCES ${WRAPPER_SOURCES})
         target_include_directories(transporttests PRIVATE "${CMAKE_CURRENT_LIST_DIR}" ${WRAPPER_DIRS})

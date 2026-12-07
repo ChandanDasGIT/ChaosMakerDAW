@@ -39,6 +39,7 @@ public:
         double fadeInBeats = 0.0, fadeOutBeats = 0.0;
         int takeCount = 1, activeTake = 0;   // restMap G11
         bool hidden = false;                 // its track is in a collapsed folder
+        bool linked = false;                 // shares its notes with other clips
     };
     struct ClipboardClip {
         std::string poolId;
@@ -255,6 +256,13 @@ public:
     int addPatternClipAtBeat(int trackId, double start, double length, std::vector<MidiNote> notes);
     bool trimClipStartAtBeat(int trackId, int clipId, double start);
     int splitClipAtBeat(int trackId, int clipId, double beat);
+    // Linked pattern clips: a pattern clip can get a linked copy, right after it, whose notes
+    // stay the same as its own (an edit to one edits all); unlinking makes a clip independent.
+    // Ordinary copies, pastes and duplicates are never linked.
+    bool canDuplicateLinked(int trackId, int clipId) const;
+    int duplicateLinked(int trackId, int clipId);
+    bool canUnlink(int trackId, int clipId) const;
+    Change unlinkClip(int trackId, int clipId);
     Change editClips(const std::vector<int>& ids, const std::string& operation, double delta = 0, int lanes = 0);
     bool canMergeClips(int trackId, int first, int second) const;
     bool canMergeSelectedClips(const std::vector<int>& ids) const;
@@ -357,6 +365,13 @@ public:
     std::optional<Project::TrackChange> undoRestoresTrack() const { return canUndo() ? m_project.undoRestoresTrack() : std::nullopt; }
     std::optional<Project::TrackChange> redoRemovesTrack() const { return canRedo() ? m_project.redoRemovesTrack() : std::nullopt; }
     bool setTempo(double bpm, int numerator, int denominator);
+    // Markers and regions (backend markers), one undo step each. A mark is either; a region
+    // moves by its start and keeps its length. Refused edits change nothing.
+    std::optional<int> addMarker(double beat);
+    std::optional<int> addRegion(double startBeat, double endBeat);
+    bool moveMark(int id, double beat);
+    bool renameMark(int id, std::string_view name);
+    bool removeMark(int id);
     // Tempo and meter changes (restMap G12), each from the start of a bar (1-based in the UI,
     // bar >= 1 counted from 0 here). Like the BPM, not undoable; clips stay where they are in
     // time and pattern notes follow the beats. A change on a bar that has one replaces it.

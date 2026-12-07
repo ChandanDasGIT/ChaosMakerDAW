@@ -47,7 +47,7 @@ QVariantMap clipMap(const TrackList::ClipInfo& clip)
         {"hasEffects", clip.fx.hasEffects()},
         {"fadeInBeats", clip.fadeInBeats}, {"fadeOutBeats", clip.fadeOutBeats},
         {"takeCount", clip.takeCount}, {"activeTake", clip.activeTake},   // restMap G11
-        {"hiddenInFolder", clip.hidden}};
+        {"hiddenInFolder", clip.hidden}, {"linked", clip.linked}};
 }
 QVariantList choices(const std::vector<TrackList::TrackChoice>& entries)
 {
@@ -75,6 +75,8 @@ TrackListModelWrap::TrackListModelWrap(QObject* parent)
 {
     connect(this, &QAbstractItemModel::dataChanged, this, &TrackListModelWrap::projectChanged);
     connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::tempoChangesChanged);   // a project opened
+    connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::markersChanged);
+    connect(this, &TrackListModelWrap::historyChanged, this, &TrackListModelWrap::markersChanged);   // edits, undo, redo
     connect(this, &TrackListModelWrap::countChanged, this, &TrackListModelWrap::projectChanged);
     connect(this, &TrackListModelWrap::clipsChanged, this, &TrackListModelWrap::projectChanged);
     connect(this, &TrackListModelWrap::clipsChanged, this, &TrackListModelWrap::historyChanged);
@@ -1083,6 +1085,20 @@ bool TrackListModelWrap::trimClipStartAtBeat(int id, int clip, double start)
     if (!m_state.trimClipStartAtBeat(id, clip, start)) return false;
     notifyClipEdit(id); return true;
 }
+int TrackListModelWrap::duplicateLinked(int trackId, int clipId)
+{
+    const int result = m_state.duplicateLinked(trackId, clipId);
+    if (result >= 0) notifyClipEdit(trackId);
+    return result;
+}
+
+bool TrackListModelWrap::unlinkClip(int trackId, int clipId)
+{
+    const auto change = m_state.unlinkClip(trackId, clipId);
+    if (change.changed) notifyClipEdit(trackId);
+    return change.accepted;
+}
+
 int TrackListModelWrap::splitClipAtBeat(int id, int clip, double beat)
 {
     const int result = m_state.splitClipAtBeat(id, clip, beat);
@@ -1418,6 +1434,57 @@ bool TrackListModelWrap::removeTempoChange(int bar)
     if (!m_state.removeTempoChange(bar - 1)) return false;
     tempoEdited();
     return true;
+}
+
+QVariantList TrackListModelWrap::markers() const
+{
+    QVariantList out;
+    for (const auto& m : m_project.markers().markers)
+        out.append(QVariantMap{{"id", m.id}, {"beat", m.beat}, {"name", QString::fromStdString(m.name)}});
+    return out;
+}
+
+QVariantList TrackListModelWrap::regions() const
+{
+    QVariantList out;
+    for (const auto& r : m_project.markers().regions)
+        out.append(QVariantMap{{"id", r.id}, {"startBeat", r.startBeat}, {"endBeat", r.endBeat}, {"name", QString::fromStdString(r.name)}});
+    return out;
+}
+
+int TrackListModelWrap::addMarker(double beat)
+{
+    const auto id = m_state.addMarker(beat);
+    if (id) { emit historyChanged(); emit projectChanged(); }
+    return id.value_or(-1);
+}
+
+int TrackListModelWrap::addRegion(double startBeat, double endBeat)
+{
+    const auto id = m_state.addRegion(startBeat, endBeat);
+    if (id) { emit historyChanged(); emit projectChanged(); }
+    return id.value_or(-1);
+}
+
+bool TrackListModelWrap::moveMark(int id, double beat)
+{
+    const bool ok = m_state.moveMark(id, beat);
+    if (ok) { emit historyChanged(); emit projectChanged(); }
+    return ok;
+}
+
+bool TrackListModelWrap::renameMark(int id, const QString& name)
+{
+    const bool ok = m_state.renameMark(id, name.toStdString());
+    if (ok) { emit historyChanged(); emit projectChanged(); }
+    return ok;
+}
+
+bool TrackListModelWrap::removeMark(int id)
+{
+    const bool ok = m_state.removeMark(id);
+    if (ok) { emit historyChanged(); emit projectChanged(); }
+    return ok;
 }
 
 // Clips stay in time, so their beats move; pattern notes follow the beats.

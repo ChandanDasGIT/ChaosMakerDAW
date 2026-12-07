@@ -27,6 +27,7 @@ Item {
     property alias snapDivision: pianoRollBackend.gridDivision
     property alias snapStyle: pianoRollBackend.gridStyle
     property string colorMode: "Track" // "Track" (the clip's track colour) or "Velocity"
+    property bool stepView: false     // the step grid instead of the notes
 
     // Transport used by the footer buttons and the playhead (replaceable in tests, like Timeline).
     property var transport: EngineController
@@ -416,12 +417,32 @@ Item {
                     ToolTip.visible: redoHover.containsMouse; ToolTip.text: "Redo" + (Shortcuts.texts["edit.redo"] ? " (" + Shortcuts.texts["edit.redo"] + ")" : "")
                 }
 
+                Rectangle { width: 1; height: 18; color: Theme.pianoRoll.separator }
+
+                // Notes | Steps: the piano roll or the step grid, on the same clip.
+                Repeater {
+                    model: [{ name: "Notes", steps: false }, { name: "Steps", steps: true }]
+                    delegate: Rectangle {
+                        id: viewChip
+                        required property var modelData
+                        objectName: "pianoRollView" + modelData.name
+                        readonly property bool active: root.stepView === modelData.steps
+                        width: 46; height: 22; radius: 2
+                        color: active ? Theme.pianoRoll.toolButtonActive : viewHover.containsMouse ? Theme.pianoRoll.toolButtonHover : Theme.pianoRoll.toolButton
+                        border.color: active ? Theme.accent : Theme.pianoRoll.buttonBorder
+                        Text { anchors.centerIn: parent; text: viewChip.modelData.name; color: Theme.pianoRoll.text; font.pixelSize: Theme.smallSize }
+                        Accessible.role: Accessible.Button; Accessible.name: modelData.name
+                        MouseArea { id: viewHover; anchors.fill: parent; hoverEnabled: true; onClicked: root.stepView = viewChip.modelData.steps }
+                    }
+                }
+
                 Item { Layout.fillWidth: true }
             }
         }
 
         // 3. Top Info Readouts & Time Ruler
         RowLayout {
+            visible: !root.stepView
             Layout.fillWidth: true
             Layout.preferredHeight: 34
             Layout.minimumHeight: 34
@@ -539,6 +560,7 @@ Item {
         // 4. Main Note Grid & Piano Keys Area
         Item {
             id: gridContainer
+            visible: !root.stepView
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: root.minimumGridHeight
@@ -1129,7 +1151,7 @@ Item {
             // Shrink the lane (never the grid) when the panel is short, e.g. when docked.
             Layout.preferredHeight: Math.max(0, Math.min(velocityLane.laneHeight,
                                                           root.height - root.chromeHeight - root.minimumGridHeight))
-            visible: Layout.preferredHeight >= 20
+            visible: !root.stepView && Layout.preferredHeight >= 20
             headerWidth: 90
             beatWidth: root.pixelsPerBeat
             beatUnit: root.beatUnit
@@ -1140,6 +1162,15 @@ Item {
             colorSource: root
             gridSource: pianoRollBackend
             onVelocitiesEdited: (ids, velocities) => pianoRollBackend.setNoteVelocities(ids, velocities)
+        }
+
+        StepGrid {
+            objectName: "stepGrid"
+            visible: root.stepView
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            pianoRoll: pianoRollBackend
+            fillColour: velocity => root.noteFillColor(velocity)
         }
 
         // 6. Bottom Footer Control Bar

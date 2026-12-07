@@ -162,6 +162,8 @@ public:
     Q_INVOKABLE bool quantize(double stepBeats);
     Q_INVOKABLE void clear();
     Q_INVOKABLE void reload();
+    // All the notes at once (the step view's clicks), as one edit.
+    bool replaceNotes(std::vector<MidiNote> notes);
 
 signals:
     void notesChanged();

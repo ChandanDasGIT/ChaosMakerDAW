@@ -59,6 +59,7 @@ bool activate(AudioClip& clip, int index, const RatioOf& ratioOf)
     clip.poolId = std::move(next.poolId);
     clip.reversed = next.reversed;
     clip.notes = std::move(next.notes);
+    clip.link = 0;   // other notes now: it no longer follows its linked clips
     clip.sourceOffset = newOffset;
     next = ClipTake{};
     // Re-base every lead on the new active origin (its real one, after rounding).

@@ -13,6 +13,11 @@ Popup {
     property bool hasTimeSelection: false
     property real selectionStartBeat: 0
     property real selectionEndBeat: 0
+    // The project's regions ({id, name, ...}); with any, "Regions" is offered and each ticked
+    // one becomes its own file.
+    property var regions: []
+    readonly property bool hasRegions: regions.length > 0
+    readonly property bool regionsChosen: exporter.rangeIsRegions(rangeBox.currentIndex, hasTimeSelection, hasRegions)
 
     readonly property var formats: [
         { key: "wav16", label: "WAV 16-bit (dithered)", ext: "wav" },
@@ -38,24 +43,31 @@ Popup {
     onAboutToShow: {
         message = ""
         if (file.toString().length === 0) file = exporter.defaultFile(EngineController.projectFile, format.ext)
-        rangeBox.currentIndex = hasTimeSelection ? 1 : 0
+        rangeBox.currentIndex = exporter.defaultRange(hasTimeSelection)
     }
     onFormatChanged: if (file.toString().length > 0) file = exporter.withExtension(file, format.ext)
 
+    function tickedRegions() {
+        const ids = []
+        for (let i = 0; i < regionTicks.count; ++i) {
+            const tick = regionTicks.itemAt(i)
+            if (tick && tick.checked) ids.push(tick.regionId)
+        }
+        return ids
+    }
+
     function startExport() {
         message = ""
-        const selection = rangeBox.currentIndex === 1 && hasTimeSelection
-        const started = exporter.startExport(file,
-                                             selection ? selectionStartBeat : 0,
-                                             selection ? selectionEndBeat : 0,
-                                             format.key,
-                                             mp3Rates[bitrateBox.currentIndex],
-                                             tailSlider.value,
-                                             normaliseBox.currentIndex > 0,
-                                             normaliseBox.currentIndex === 1 ? 0 : -1)
+        const started = exporter.startRangeExport(file, rangeBox.currentIndex, hasTimeSelection, hasRegions,
+                                                  selectionStartBeat, selectionEndBeat, tickedRegions(),
+                                                  format.key,
+                                                  mp3Rates[bitrateBox.currentIndex],
+                                                  tailSlider.value,
+                                                  normaliseBox.currentIndex > 0,
+                                                  normaliseBox.currentIndex === 1 ? 0 : -1)
         if (!started) {
             lastOk = false
-            message = exporter.cannotStartMessage(selection)
+            message = exporter.rangeMessage(rangeBox.currentIndex, hasTimeSelection, hasRegions)
         }
     }
 
@@ -102,7 +114,26 @@ Popup {
                 id: rangeBox
                 objectName: "exportRange"
                 Layout.fillWidth: true
-                model: root.hasTimeSelection ? ["Whole song", "Time selection"] : ["Whole song"]
+                model: exporter.rangeNames(root.hasTimeSelection, root.hasRegions)
+            }
+
+            Item { visible: root.regionsChosen; Layout.preferredWidth: 1; Layout.preferredHeight: 1 }
+            Flow {
+                objectName: "exportRegions"
+                Layout.fillWidth: true
+                visible: root.regionsChosen
+                spacing: 10
+                Repeater {
+                    id: regionTicks
+                    model: root.regions
+                    delegate: ThemedCheckBox {
+                        required property var modelData
+                        readonly property int regionId: modelData.id
+                        objectName: "exportRegion" + modelData.id
+                        text: modelData.name
+                        checked: true
+                    }
+                }
             }
 
             Text { text: "Format"; color: Theme.textMuted; font.pixelSize: Theme.smallSize }
@@ -166,6 +197,14 @@ Popup {
                     onClicked: fileDialog.open()
                 }
             }
+        }
+
+        Text {
+            objectName: "exportStatus"
+            visible: exporter.exporting && text.length > 0
+            text: exporter.exportStatus
+            color: Theme.textMuted
+            font.pixelSize: Theme.smallSize
         }
 
         ProgressBar {

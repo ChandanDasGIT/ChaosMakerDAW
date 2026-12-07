@@ -267,6 +267,11 @@ int main(int argc, char* argv[])
                               Q_ARG(QVariant, QString("Drums")), Q_ARG(QVariant, 16.0));
     QTest::qWait(600);
     shots.take("05-song-drum-roll");
+    if (click("pianoRollViewSteps")) {
+        QTest::qWait(400);
+        shots.take("05b-song-drum-steps");
+        click("pianoRollViewNotes");
+    }
     QMetaObject::invokeMethod(shots.main, "toggleMixer");
 
     // Menus.
@@ -288,6 +293,17 @@ int main(int argc, char* argv[])
     shots.main->setProperty("mixerVisible", false);
     QTest::qWait(300);
     shots.take("14-song-timeline-only");
+    {
+        const int chorus = tracks->addMarker(4);
+        tracks->renameMark(chorus, "Intro");
+        const int verse = tracks->addRegion(8, 32);
+        tracks->renameMark(verse, "Verse");
+        QTest::qWait(200);
+        shots.take("14b-song-markers-regions");
+        tracks->removeMark(chorus);
+        tracks->removeMark(verse);
+        QTest::qWait(100);
+    }
     const std::pair<int, const char*> pages[] = { {demo.guitar, "20-fx-guitar"}, {demo.vocal, "21-fx-vocal"}, {demo.drums, "22-fx-drums"},
                                                   {demo.bass, "23-fx-bass"}, {demo.piano, "24-fx-piano"}, {demo.synth, "25-fx-synth"} };
     for (const auto& [track, name] : pages) {
