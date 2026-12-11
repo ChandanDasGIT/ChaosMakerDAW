@@ -14,7 +14,19 @@ std::string bufferTooltip(int frames, int requestedFrames, double hz);
 // "0 xruns", "1 xrun", "12 xruns".
 std::string xruns(std::uint64_t count);
 std::string xrunTooltip(std::uint64_t count);
-// The message on one line: the transport message when there is one, else "Engine <version>  ·
-// <status>"; line breaks (with the space around them) become " · ".
-std::string message(std::string_view transportMessage, std::string_view version, std::string_view status);
+// The text on one line: line breaks (with the space around them) become " · ".
+std::string oneLine(std::string_view text);
+
+// The message the line shows: the newest of the device status and the app's messages.
+class StatusLine {
+public:
+    // A device status replaces the line only when it changed.
+    void status(std::string_view text);
+    // An app message ("Project saved") always replaces it, even when it repeats; "" is ignored.
+    void notice(std::string_view text);
+    std::string text() const { return oneLine(m_shown); }
+
+private:
+    std::string m_status, m_shown;
+};
 }

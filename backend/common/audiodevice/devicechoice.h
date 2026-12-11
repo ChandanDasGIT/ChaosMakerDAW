@@ -36,6 +36,8 @@ struct Status {
     bool monitor = false, inputConnected = false, outputConnected = false;
     std::string error, input, output;
 };
+// A JACK port's device: "Scarlett Solo:capture_MONO" -> "Scarlett Solo".
+std::string deviceName(std::string_view port);
 std::string audioStatus(const Status& status);
 
 std::string audioUnavailable(std::string_view error);
@@ -48,6 +50,8 @@ std::string trackInputFailed(std::string_view error);
 inline constexpr std::string_view NoInputPorts = "JACK is running, but no input ports were found.";
 inline constexpr std::string_view NoOutputDevices = "No system output devices found.";
 inline constexpr std::string_view PactlMissing = "pactl is unavailable; system output devices cannot be listed.";
+inline constexpr std::string_view PactlMissingForChange = "pactl is unavailable; cannot change the system output device.";
+inline constexpr std::string_view NotStarted = "Audio not started.";
 inline constexpr std::string_view NoPlaybackPorts = "System output changed, but no matching JACK playback ports were found.";
 
 } // namespace devicechoice

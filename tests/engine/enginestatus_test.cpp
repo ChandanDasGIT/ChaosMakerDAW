@@ -1,6 +1,7 @@
 #include "testkit.h"
 #include "common/engine/enginestatus.h"
 #include "statusstrip.h"
+#include "common/audiodevice/devicechoice.h"
 #include "topBar/deviceline.h"
 #include "common/engine/audioengine.h"
 #include <limits>
@@ -27,6 +28,45 @@ TEST(enginestatus, sample_rate_buffer_and_xrun_readouts)
     CHECK(statusstrip::xruns(12) == "12 xruns");
     CHECK(statusstrip::xrunTooltip(0) == "Audio dropouts (xruns): none");
     CHECK(statusstrip::xrunTooltip(3).find("click to reset") != std::string::npos);
+}
+
+TEST(enginestatus, status_line_shows_the_newest_message_on_one_line)
+{
+    statusstrip::StatusLine line;
+    CHECK(line.text().empty());
+    line.status("Connected \xc2\xb7 A \xe2\x86\x92 B");
+    CHECK(line.text() == "Connected \xc2\xb7 A \xe2\x86\x92 B");
+    line.notice("Project saved");
+    CHECK(line.text() == "Project saved");
+    // The same device status again does not hide the newer message.
+    line.status("Connected \xc2\xb7 A \xe2\x86\x92 B");
+    CHECK(line.text() == "Project saved");
+    line.notice("");
+    CHECK(line.text() == "Project saved");
+    // A changed device status (an error) replaces it.
+    line.status("Could not change the output device \xc2\xb7 that device is no longer connected.");
+    CHECK(line.text() == "Could not change the output device \xc2\xb7 that device is no longer connected.");
+    // A repeated message comes back over a newer status.
+    line.notice("Project saved");
+    CHECK(line.text() == "Project saved");
+    line.notice("JACK error:\n  port gone\nretry");
+    CHECK(line.text() == "JACK error: \xc2\xb7 port gone \xc2\xb7 retry");
+}
+
+TEST(enginestatus, device_status_names_devices_not_ports)
+{
+    const std::string in = "Scarlett Solo (3rd Gen.) Input 2 Inst/Line:capture_MONO";
+    const std::string out = "Scarlett Solo (3rd Gen.) Headphones / Line 1-2:playback_FL";
+    const std::string route = "Scarlett Solo (3rd Gen.) Input 2 Inst/Line \xe2\x86\x92 Scarlett Solo (3rd Gen.) Headphones / Line 1-2";
+    CHECK(devicechoice::deviceName(in) == "Scarlett Solo (3rd Gen.) Input 2 Inst/Line");
+    CHECK(devicechoice::deviceName("Midi-Bridge:Midi Through: Port-0") == "Midi-Bridge");
+    CHECK(devicechoice::deviceName("system") == "system");
+    CHECK(devicechoice::audioStatus({false, true, true, "", in, out}) == "Connected \xc2\xb7 " + route);
+    CHECK(devicechoice::audioStatus({true, true, true, "", in, out}) == "Monitoring \xc2\xb7 " + route);
+    CHECK(devicechoice::audioStatus({true, false, true, "", in, out}) == "Monitor armed \xc2\xb7 select a connected input and output.");
+    CHECK(devicechoice::audioStatus({false, false, false, "", "", ""}) == "Choose an input on a track and an output in Preferences.");
+    CHECK(devicechoice::audioStatus({false, true, true, "JACK could not connect the left output port.", in, out})
+          == "JACK could not connect the left output port.");
 }
 
 TEST(enginestatus, device_summary_reads_like_the_top_bar_line)

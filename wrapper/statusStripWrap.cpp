@@ -10,18 +10,23 @@
 StatusStripWrap::StatusStripWrap(QObject* parent) : QObject(parent)
 {
     if (auto* engine = EngineController::instance()) {
+        m_line.status(engine->status().toStdString());
+        m_line.notice(engine->transportMessage().toStdString());
         connect(engine, &EngineController::audioInfoChanged, this, &StatusStripWrap::changed);
-        connect(engine, &EngineController::transportMessageChanged, this, &StatusStripWrap::changed);
-        connect(engine, &EngineController::statusChanged, this, &StatusStripWrap::changed);
+        connect(engine, &EngineController::transportMessageChanged, this, [this, engine] {
+            m_line.notice(engine->transportMessage().toStdString());
+            emit changed();
+        });
+        connect(engine, &EngineController::statusChanged, this, [this, engine] {
+            m_line.status(engine->status().toStdString());
+            emit changed();
+        });
     }
 }
 
 QString StatusStripWrap::message() const
 {
-    const auto* e = EngineController::instance();
-    if (!e) return {};
-    return QString::fromStdString(statusstrip::message(e->transportMessage().toStdString(),
-                                                       e->version().toStdString(), e->status().toStdString()));
+    return QString::fromStdString(m_line.text());
 }
 
 QString StatusStripWrap::sampleRateText() const

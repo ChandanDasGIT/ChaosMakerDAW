@@ -872,6 +872,15 @@ private slots:
         QCOMPARE(rate->property("text").toString(),wrap->property("sampleRateText").toString());
         QCOMPARE(buffer->property("text").toString(),wrap->property("bufferText").toString());
         QVERIFY(!controller->status().contains("JACK block"));    // no longer repeated in the message
+        QVERIFY(!message->property("text").toString().startsWith("Engine "));
+        // App messages show as they come (the newest-wins order is checked in the backend tests).
+        const QString first=QStringLiteral("Status line check one"), second=QStringLiteral("Status line check two");
+        controller->showTransportMessage(first);
+        QTRY_COMPARE(message->property("text").toString(),first);
+        controller->showTransportMessage(second);
+        QTRY_COMPARE(message->property("text").toString(),second);
+        controller->showTransportMessage("Line one\n  line two");
+        QTRY_COMPARE(message->property("text").toString(),QString("Line one \u00b7 line two"));
         QCOMPARE(xruns->property("text").toString(),QString("0 xruns"));
         const QColor calm=xruns->property("color").value<QColor>();
         // Dropouts reported by the device show up (polled) and turn the readout orange.

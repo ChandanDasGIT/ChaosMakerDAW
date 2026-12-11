@@ -74,6 +74,7 @@ EngineController::EngineController(QObject* parent)
 EngineController::EngineController(std::unique_ptr<AudioDevice> device, bool discoverSystemDevices, QObject* parent)
     : AudioEngineWrap(std::move(device), parent)
 {
+    m_status = qtext(devicechoice::NotStarted);
     if (m_engine && m_engine->start(128)) {
         m_audioReady = true;
         for (const std::string& port : m_engine->inputNames())
@@ -459,7 +460,7 @@ bool EngineController::setOutputDevice(int index)
     });
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError) {
         if (process->error() == QProcess::FailedToStart) {
-            m_connectionError = QStringLiteral("pactl is unavailable; cannot change the system output device.");
+            m_connectionError = qtext(devicechoice::PactlMissingForChange);
             setStatus(m_connectionError);
             process->deleteLater();
         }
@@ -830,7 +831,7 @@ double EngineController::reportedRoundTripMs() const {
     return m_audioReady && rate > 0 ? m_engine->latency().roundTripFrames * 1000.0 / rate : 0.0;
 }
 void EngineController::setTransportMessage(const QString& message) {
-    if (m_transportMessage == message) return;
+    // Sent even when it repeats: the status strip shows it again over a newer device status.
     m_transportMessage = message; emit transportMessageChanged();
 }
 void EngineController::attachProject(TrackListModelWrap* model) {

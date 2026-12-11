@@ -4,6 +4,8 @@
 #include <QString>
 #include <QtQml/qqmlregistration.h>
 
+#include "statusstrip.h"
+
 // The status line for QML: its message, sample rate, buffer and xrun readouts, from the engine
 // as last polled (backend statusstrip); a click on the xruns starts counting again.
 class StatusStripWrap : public QObject {
@@ -32,4 +34,7 @@ public:
 
 signals:
     void changed();
+
+private:
+    statusstrip::StatusLine m_line;
 };

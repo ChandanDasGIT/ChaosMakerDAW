@@ -36,19 +36,28 @@ std::string statusstrip::xrunTooltip(std::uint64_t count)
     return "Audio dropouts (xruns) since start or the last reset \xc2\xb7 click to reset";
 }
 
-std::string statusstrip::message(std::string_view transportMessage, std::string_view version, std::string_view status)
+std::string statusstrip::oneLine(std::string_view text)
 {
-    const std::string text = !transportMessage.empty()
-        ? std::string(transportMessage)
-        : "Engine " + std::string(version) + "  \xc2\xb7  " + std::string(status);
     std::string line;
     for (std::size_t i = 0; i < text.size();) {
         if (!std::isspace(static_cast<unsigned char>(text[i]))) { line += text[i++]; continue; }
         std::size_t end = i;
         bool newline = false;
         while (end < text.size() && std::isspace(static_cast<unsigned char>(text[end]))) newline |= text[end++] == '\n';
-        line += newline ? std::string(" \xc2\xb7 ") : text.substr(i, end - i);
+        line += newline ? std::string(" \xc2\xb7 ") : std::string(text.substr(i, end - i));
         i = end;
     }
     return line;
+}
+
+void statusstrip::StatusLine::status(std::string_view text)
+{
+    if (text == m_status) return;
+    m_status = text;
+    m_shown = text;
+}
+
+void statusstrip::StatusLine::notice(std::string_view text)
+{
+    if (!text.empty()) m_shown = text;
 }

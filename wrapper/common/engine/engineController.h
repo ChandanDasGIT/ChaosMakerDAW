@@ -317,7 +317,7 @@ private:
     double m_masterVolume = 1.0;
     bool m_masterMuted = false;
     QString m_transportMessage;
-    QString m_status = QStringLiteral("not started");
+    QString m_status;
     // Last values sent to QML by refreshAudioInfo().
     double m_infoRate = 0.0;
     int m_infoFrames = 0;

@@ -123,13 +123,19 @@ PortPair outputPorts(std::string_view description, const std::vector<std::string
     return pair;
 }
 
+std::string deviceName(std::string_view port)
+{
+    return std::string(port.substr(0, port.find(':')));
+}
+
 std::string audioStatus(const Status& s)
 {
     if (!s.error.empty()) return s.error;
-    if (s.monitor && s.inputConnected && s.outputConnected) return "Clean monitor · " + s.input + " → " + s.output;
+    const std::string route = deviceName(s.input) + " → " + deviceName(s.output);
+    if (s.monitor && s.inputConnected && s.outputConnected) return "Monitoring · " + route;
     if (s.monitor) return "Monitor armed · select a connected input and output.";
-    if (s.inputConnected && s.outputConnected) return "Audio I/O connected · " + s.input + " → " + s.output;
-    return "JACK is running · choose an input and output port.";
+    if (s.inputConnected && s.outputConnected) return "Connected · " + route;
+    return "Choose an input on a track and an output in Preferences.";
 }
 
 std::string audioUnavailable(std::string_view error) { return "Audio unavailable · " + std::string(error); }
