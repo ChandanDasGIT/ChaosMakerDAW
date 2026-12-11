@@ -99,6 +99,8 @@ QString runTarballInstaller(const QString& file, const QString& folder)
     return {};
 }
 
+QString updateFolder() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/update"); }
+
 // Installs the checked download the way this copy was installed; "" when done, else what went
 // wrong. Runs on a worker thread.
 QString installFile(appupdate::Kind kind, const QString& file, const QString& folder)
@@ -115,11 +117,18 @@ QString installFile(appupdate::Kind kind, const QString& file, const QString& fo
 
 UpdateDialogWrap::UpdateDialogWrap(QObject* parent)
     : QObject(parent), m_kind(detectKind()),
-      m_folder(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/update")),
+      m_folder(updateFolder()),
       m_running(QStringLiteral(DAW_VERSION))
 {
     for (auto signal : {&UpdateDialogWrap::stateChanged, &UpdateDialogWrap::progressChanged, &UpdateDialogWrap::checkStateChanged})
         connect(this, signal, this, &UpdateDialogWrap::viewChanged);
+}
+
+QString UpdateDialogWrap::installPackage(const QString& file)
+{
+    const QString folder = updateFolder();
+    QDir().mkpath(folder);   // (where a tarball is unpacked; a download would have made it)
+    return installFile(detectKind(), file, folder);
 }
 
 UpdateDialogWrap::~UpdateDialogWrap()

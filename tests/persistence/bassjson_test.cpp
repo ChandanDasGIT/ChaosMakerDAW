@@ -155,7 +155,7 @@ TEST(bassjson, a_bass_chain_carries_its_sound_to_another_bass_only)
 
 TEST(bassjson, a_preset_format_that_is_not_text_is_refused_without_an_exception)
 {
-    for (const nlohmann::json format : {nlohmann::json(1), nlohmann::json(nullptr), nlohmann::json::array()}) {
+    for (const auto& format : {nlohmann::json(1), nlohmann::json(nullptr), nlohmann::json::array()}) {
         bass::Preset preset;
         std::string error;
         bool refused = false;

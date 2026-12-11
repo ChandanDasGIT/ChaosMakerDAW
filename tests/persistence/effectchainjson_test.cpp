@@ -188,7 +188,7 @@ TEST(effectchainjson, a_mixing_plugin_travels_with_its_settings)
 
 TEST(effectchainjson, a_format_that_is_not_text_is_refused_without_an_exception)
 {
-    for (const json format : {json(1), json(nullptr), json::array(), json::object(), json(true)}) {
+    for (const auto& format : {json(1), json(nullptr), json::array(), json::object(), json(true)}) {
         chainjson::ChainFile chain;
         std::string error;
         bool refused = false;

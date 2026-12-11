@@ -1,4 +1,5 @@
 #include <QCoreApplication>
+#include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -6,8 +7,27 @@
 #include "appRestartWrap.h"
 #include "updateDialogWrap.h"
 
+#include <cstdio> // (--install-update's messages)
+#include <cstring>
+
 int main(int argc, char *argv[])
 {
+    // For the release's update test (.github/workflows/release.yml): installs a downloaded
+    // package as the in-app updater does, without a window, then quits. (Started like the app,
+    // so the launcher's environment is the real one.)
+    if (argc == 3 && std::strcmp(argv[1], "--install-update") == 0) {
+        QCoreApplication app(argc, argv);
+        QCoreApplication::setOrganizationName("ChaosMaker");
+        QCoreApplication::setApplicationName("ChaosMaker");
+        const QString error = UpdateDialogWrap::installPackage(QFile::decodeName(argv[2]));
+        if (!error.isEmpty()) {
+            std::fprintf(stderr, "%s\n", qPrintable(error));
+            return 1;
+        }
+        std::printf("Installed.\n");
+        return 0;
+    }
+
     QGuiApplication app(argc, argv);
     QCoreApplication::setOrganizationName("ChaosMaker");
     QCoreApplication::setApplicationName("ChaosMaker");

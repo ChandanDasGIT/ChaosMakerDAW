@@ -42,6 +42,9 @@ class UpdateDialogWrap : public QObject {
 
 public:
     explicit UpdateDialogWrap(QObject* parent = nullptr);
+    // The release's update test (main.cpp's --install-update): installs a package file the way
+    // this copy was installed, as the in-app update does. "" when done, else what went wrong.
+    static QString installPackage(const QString& file);
     ~UpdateDialogWrap() override;
 
     // At startup (main): what an earlier update left, then GitHub, unless turned off.

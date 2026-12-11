@@ -1,8 +1,9 @@
 # Builds the Linux packages (AppImage and tarball) on Ubuntu 24.04, so they run on systems as new
-# as that, checks that both start, and publishes them as a GitHub release.
-#   A version tag (v0.1, ...): build, check, publish (the tag must match project(... VERSION ...)).
+# as that, checks that both start and that both update themselves (Ubuntu 24.04 and Fedora), and
+# publishes them as a GitHub release.
+#   A version tag (v1.0, ...): build, check, publish (the tag must match project(... VERSION ...)).
 #   By hand (Actions > Release > Run workflow): build and check only; the packages are kept as
-#   the run's artifact for a week.
+#   the run's artifact.
 name: Release
 
 on:
@@ -11,22 +12,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  linux:
+  linux-packages:
+    name: Linux packages
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-
-      - name: The tag matches the version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version=$(sed -n 's/^project(ChaosMaker VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-          if [ "v$version" != "${GITHUB_REF_NAME%%-*}" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match version $version in CMakeLists.txt" >&2
-            exit 1
-          fi
 
       - name: Build tools and libraries
         run: |
@@ -80,8 +73,7 @@ jobs:
           check tarball "$HOME/.local/bin/ChaosMaker"
           check appimage packages/ChaosMaker-*-x86_64.AppImage
 
-      - name: Keep the packages (run by hand)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - name: Upload the packages
         uses: actions/upload-artifact@v6
         with:
           name: chaosmaker-linux
@@ -90,13 +82,72 @@ jobs:
             packages/*.tar.xz
             packages/get-sample-kits.sh
             packages/SHA256SUMS.txt
-          retention-days: 7
 
+  # The packages update themselves, through their own launchers (as a user's copy does), on the
+  # oldest system they run on and a current one (packaging/linux/test-update.sh). No release if
+  # this fails.
+  update-test:
+    name: Update test (${{ matrix.name }})
+    needs: linux-packages
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            image: ubuntu:24.04
+            setup: |
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xz-utils libgl1 \
+                libjack-jackd2-0 libglx0 libopengl0 libegl1 libx11-6 libx11-xcb1 libdrm2 libfontconfig1 \
+                libfreetype6 libharfbuzz0b libfribidi0 libxcb1 libxcb-dri3-0 libice6 libsm6 libwayland-client0 \
+                libxkbcommon0 libdbus-1-3
+          - name: Fedora
+            image: fedora:latest
+            setup: |
+              dnf -y install xz tar findutils diffutils pipewire-jack-audio-connection-kit-libs libglvnd-glx \
+                libglvnd-opengl libglvnd-egl libX11 libX11-xcb libdrm fontconfig freetype harfbuzz fribidi \
+                libxcb libICE libSM libwayland-client libxkbcommon dbus-libs
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: chaosmaker-linux
+          path: packages
+      - name: The system's usual libraries (a desktop has them)
+        run: ${{ matrix.setup }}
+      - name: Install, then update itself
+        run: bash packaging/linux/test-update.sh packages
+
+  # Once everything above passed, the packages become a release. A tag with a dash (v1.0-test1)
+  # makes a pre-release.
+  publish:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-packages, update-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the release
+    steps:
+      - uses: actions/checkout@v5
+      - name: The tag matches the version
+        run: |
+          version=$(sed -n 's/^project(ChaosMaker VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "v$version" != "${GITHUB_REF_NAME%%-*}" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in CMakeLists.txt"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v7
+        with:
+          name: chaosmaker-linux
+          path: packages
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -la packages
           prerelease=""
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" $prerelease --latest --title "Chaos Maker ${GITHUB_REF_NAME#v}" \
