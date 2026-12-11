@@ -81,3 +81,19 @@ TEST(mp3reader, the_import_reads_mp3_and_damaged_files_say_why)
     catch (const std::exception& e) { message = e.what(); }
     CHECK(message.find("words.mp3") != std::string::npos);
 }
+
+TEST(mp3reader, a_frame_cut_short_before_the_vbri_position_is_refused_without_reading_past_the_end)
+{
+    // A mono MPEG-2 frame has 9 bytes of side info, so a file can end before byte 40 (where a
+    // VBRI tag would be) and still pass the Xing check. Exactly 30 bytes, so a sanitizer build
+    // catches any read past them.
+    const auto bytes = bytesOf(Data / "sine1k-mono-22k-mpeg2.mp3");
+    std::size_t start = 0;
+    while (start + 1 < bytes.size() && !(bytes[start] == 0xFF && (bytes[start + 1] & 0xE0) == 0xE0)) ++start;
+    CHECK(start + 30 <= bytes.size());
+    const std::vector<std::uint8_t> shortFrame(bytes.begin() + std::ptrdiff_t(start), bytes.begin() + std::ptrdiff_t(start + 30));
+    std::string message;
+    try { audiofile::decodeMp3(shortFrame, "short.mp3"); }
+    catch (const std::exception& e) { message = e.what(); }
+    CHECK(message.find("short.mp3") != std::string::npos);
+}

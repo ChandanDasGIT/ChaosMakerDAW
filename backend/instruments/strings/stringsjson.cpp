@@ -1,4 +1,5 @@
 #include "instruments/strings/stringsjson.h"
+#include "common/persistence/jsonnumber.h"
 
 #include <cmath>
 
@@ -58,7 +59,7 @@ bool fromJson(const json& j, strings::Settings& settings, std::string& error)
         return false;
     if (j.contains("bendRange")) {                         // older files: the default
         if (!j["bendRange"].is_number_integer()) return false;
-        const int range = j["bendRange"].get<int>();
+        const int range = persistence::jsonnumber::get<int>(j["bendRange"]).value_or(-1);
         if (range < 0 || range > strings::MaxBendSemitones) return false;
         r.bendSemitones = range;
     }

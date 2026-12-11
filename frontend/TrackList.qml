@@ -516,12 +516,12 @@ Rectangle {
                                 tint: trackCard.hasColour ? trackCard.trackColour : "transparent"
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 12
-                                from: 0; to: 2; value: trackCard.volume
+                                from: root.trackModel.minVolume; to: root.trackModel.maxVolume; value: trackCard.volume
                                 onMoved: root.trackModel.setVolume(trackCard.trackId, value)
                                 TapHandler {
                                     acceptedButtons: Qt.LeftButton
                                     // Apply after the slider handles the mouse release.
-                                    onDoubleTapped: Qt.callLater(() => root.trackModel.setVolume(trackCard.trackId, 1.0))
+                                    onDoubleTapped: Qt.callLater(() => root.trackModel.setVolume(trackCard.trackId, root.trackModel.defaultVolume))
                                 }
                                 ToolTip.visible: hovered
                                 ToolTip.text: "Track volume / monitor gain " + Math.round(value * 100) + "%; double-click for 0 dB"

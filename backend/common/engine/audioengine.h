@@ -137,6 +137,7 @@ private:
     static constexpr double RingOutSeconds = 2.0;
     std::int64_t m_ringOut = 0;                             // frames of ring-out left after the end
     bool m_endNoteOffs = false;                             // the next block sends the end's note-offs
+    const TempoMap m_noTempo;                               // before the first snapshot; a static would be built on the audio thread
     float m_metronomeVolume = 0.5f;
     RtQueue<EngineCommand, 512> m_commands;
     RtQueue<MidiEvent, 256> m_keyboardMidi;

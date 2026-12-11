@@ -101,6 +101,9 @@ public:
     Q_INVOKABLE QString partName(int key) const;
     Q_INVOKABLE void play(int key, int velocity);
     Q_INVOKABLE void stop(int key);
+    // A click on the picture (drumkit::pictureHit): plays it and gives the key that sounds.
+    Q_INVOKABLE int strike(int key, int rimKey, double distance);
+    Q_INVOKABLE void strikePad(int key);                     // a small pad: drumkit::PadVelocity
 
     QString kitStatus() const { return m_status; }
     bool kitMissing() const { return m_missing; }

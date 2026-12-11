@@ -123,7 +123,7 @@ std::optional<songrender::Options> renderOptions(const Project& project, double 
     render.sampleRate = rate;
     render.start = tempo.sampleAt(startBeat);
     render.length = tempo.sampleAt(endBeat) - render.start;
-    render.tail = std::llround(std::clamp(std::isfinite(tailSeconds) ? tailSeconds : 0.0, 0.0, 10.0) * rate);
+    render.tail = std::llround(std::clamp(std::isfinite(tailSeconds) ? tailSeconds : MinTailSeconds, MinTailSeconds, MaxTailSeconds) * rate);
     render.bpm = bpm;
     render.masterVolume = project.masterVolume();
     render.masterMuted = project.masterMuted();

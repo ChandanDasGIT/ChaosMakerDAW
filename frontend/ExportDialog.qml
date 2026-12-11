@@ -166,8 +166,8 @@ Popup {
                     id: tailSlider
                     objectName: "exportTail"
                     Layout.fillWidth: true
-                    from: 0; to: 10; stepSize: 0.5
-                    value: 2
+                    from: exporter.minTailSeconds; to: exporter.maxTailSeconds; stepSize: exporter.tailStepSeconds
+                    value: exporter.defaultTailSeconds
                 }
                 Text {
                     text: tailSlider.value.toFixed(1) + " s"

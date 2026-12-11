@@ -1,4 +1,5 @@
 #include "common/persistence/markersjson.h"
+#include "common/persistence/jsonnumber.h"
 
 namespace persistence::markersjson {
 
@@ -32,8 +33,9 @@ bool fromJson(const nlohmann::json& j, markers::List& list, std::string& error)
     if (!items("markers").is_array() || !items("regions").is_array()) return fail();
     for (const auto& [key, number] : {std::pair{"markerNumber", &read.markerNumber}, {"regionNumber", &read.regionNumber}})
         if (j.contains(key)) {
-            if (!j[key].is_number_integer() || j[key].get<int>() < 1) return fail();
-            *number = std::max(*number, j[key].get<int>());
+            const auto value = j[key].is_number_integer() ? jsonnumber::get<int>(j[key]) : std::nullopt;
+            if (!value || *value < 1) return fail();
+            *number = std::max(*number, *value);
         }
     list = std::move(read);
     error.clear();

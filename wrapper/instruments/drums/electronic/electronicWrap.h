@@ -91,6 +91,8 @@ public:
     Q_INVOKABLE QString padDrum(int key) const;                 // the drum id on `key`, or ""
     Q_INVOKABLE void play(int key, int velocity);
     Q_INVOKABLE void stop(int key);
+    // A click on a pad, `distance` from its centre (electrodrums::padVelocity).
+    Q_INVOKABLE void strike(int key, double distance);
 
     double minTune() const { return electrodrums::MinTune; }
     double maxTune() const { return electrodrums::MaxTune; }

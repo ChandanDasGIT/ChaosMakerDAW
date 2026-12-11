@@ -1,4 +1,5 @@
 #include "effectchainjson.h"
+#include "common/persistence/jsonnumber.h"
 
 #include "common/trackEffectsPanel/plugins/chaosEq/chaoseqjson.h"
 #include "instruments/chords/chordsjson.h"
@@ -47,9 +48,9 @@ json toJson(const ChainFile& chain)
 bool fromJson(const json& j, ChainFile& chain, std::string& error)
 {
     error = "Not an FX chain file.";
-    if (!j.is_object() || j.value("format", std::string()) != "ChaosMakerChain") return false;
+    if (!j.is_object() || !j.contains("format") || j["format"] != "ChaosMakerChain") return false;
     if (!j.contains("version") || !j["version"].is_number_integer()) return false;
-    if (j["version"].get<int>() != 1) { error = "This FX chain was saved by a newer version."; return false; }
+    if (jsonnumber::get<int>(j["version"]) != 1) { error = "This FX chain was saved by a newer version."; return false; }
     if (!j.contains("effects") || !j["effects"].is_array()) return false;
     if (j["effects"].size() > MaxEffects) { error = "The FX chain has too many effects."; return false; }
 

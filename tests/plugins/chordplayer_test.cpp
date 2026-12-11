@@ -923,3 +923,25 @@ TEST(chordplayer, a_pedal_held_down_is_never_lifted_by_autoplay)
     plain.run(plain.beatSample(5.0));
     CHECK(!plain.pedal.empty() && plain.pedal.back().second == 0);
 }
+
+TEST(chordplayer, pattern_steps_sort_like_a_stable_sort_by_beat)
+{
+    unsigned seed = 777;
+    const auto next = [&seed] { seed = seed * 1103515245u + 12345u; return (seed >> 16) & 0x7fff; };
+    for (int round = 0; round < 100; ++round) {
+        Pattern pattern;
+        pattern.count = round == 0 ? MaxSteps : int(next() % 40);
+        for (int i = 0; i < pattern.count; ++i) {
+            pattern.steps[std::size_t(i)].beat = double(next() % 8) * 0.5;   // many equal beats
+            pattern.steps[std::size_t(i)].velocity = i;                     // tells them apart
+        }
+        std::vector<PatternStep> expected(pattern.steps.begin(), pattern.steps.begin() + pattern.count);
+        std::stable_sort(expected.begin(), expected.end(), [](const PatternStep& a, const PatternStep& b) { return a.beat < b.beat; });
+        sortSteps(pattern);
+        bool same = true;
+        for (int i = 0; i < pattern.count; ++i)
+            same = same && pattern.steps[std::size_t(i)].beat == expected[std::size_t(i)].beat
+                && pattern.steps[std::size_t(i)].velocity == expected[std::size_t(i)].velocity;
+        CHECK(same);
+    }
+}

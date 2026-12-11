@@ -1,4 +1,5 @@
 #include "harmoniumjson.h"
+#include "common/persistence/jsonnumber.h"
 
 #include <cmath>
 
@@ -81,18 +82,18 @@ bool fromJson(const json& j, harmonium::Settings& settings, std::string& error)
 
     if (j.contains("transpose")) {
         if (!j["transpose"].is_number_integer()) return false;
-        const int t = j["transpose"].get<int>();
-        if (t < -harmonium::MaxTranspose || t > harmonium::MaxTranspose) return false;
-        r.transpose = t;
+        const auto t = persistence::jsonnumber::get<int>(j["transpose"]);
+        if (!t || *t < -harmonium::MaxTranspose || *t > harmonium::MaxTranspose) return false;
+        r.transpose = *t;
     }
     if (j.contains("drones")) {
         const auto& d = j["drones"];
         if (!d.is_array() || d.size() != std::size_t(harmonium::DroneCount)) return false;
         for (std::size_t i = 0; i < d.size(); ++i) {
             if (!d[i].is_number_integer()) return false;
-            const int key = d[i].get<int>();
-            if (key != harmonium::NoDrone && (key < 0 || key > 127)) return false;
-            r.drones[i] = key;
+            const auto key = persistence::jsonnumber::get<int>(d[i]);
+            if (!key || (*key != harmonium::NoDrone && (*key < 0 || *key > 127))) return false;
+            r.drones[i] = *key;
         }
     }
     settings = r;

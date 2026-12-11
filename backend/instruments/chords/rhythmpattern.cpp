@@ -564,8 +564,18 @@ void buildPattern(int mode, int variation, int numerator, int denominator, Part 
             }
         }
     }
-    std::stable_sort(out.steps.begin(), out.steps.begin() + out.count,
-                     [](const PatternStep& a, const PatternStep& b) { return a.beat < b.beat; });
+    sortSteps(out);
+}
+
+void sortSteps(Pattern& pattern) noexcept
+{
+    for (int i = 1; i < pattern.count; ++i) {
+        const PatternStep step = pattern.steps[std::size_t(i)];
+        int j = i;
+        for (; j > 0 && step.beat < pattern.steps[std::size_t(j - 1)].beat; --j)
+            pattern.steps[std::size_t(j)] = pattern.steps[std::size_t(j - 1)];
+        pattern.steps[std::size_t(j)] = step;
+    }
 }
 
 std::string_view autoplayName(int mode) noexcept

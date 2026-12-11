@@ -1,4 +1,5 @@
 #include "pianojson.h"
+#include "common/persistence/jsonnumber.h"
 
 #include <cmath>
 
@@ -37,9 +38,9 @@ bool fromJson(const json& j, piano::Settings& settings, std::string& error)
         return false;
     if (j.contains("transpose")) {
         if (!j["transpose"].is_number_integer()) return false;
-        const auto t = j["transpose"].get<long long>();
-        if (t < -piano::MaxTranspose || t > piano::MaxTranspose) return false;
-        r.transpose = int(t);
+        const auto t = persistence::jsonnumber::get<int>(j["transpose"]);
+        if (!t || *t < -piano::MaxTranspose || *t > piano::MaxTranspose) return false;
+        r.transpose = *t;
     }
     settings = r;
     error.clear();

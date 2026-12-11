@@ -237,3 +237,15 @@ TEST(drumgroove, a_groove_goes_onto_a_track_as_one_clip_in_one_undo_step)
     bad[0].velocity = 300;
     CHECK(tracks.addPatternClipAtBeat(drums, 0, 4, bad) == -1);
 }
+
+TEST(drumgroove, a_groove_format_that_is_not_text_is_refused_without_an_exception)
+{
+    for (const nlohmann::json format : {nlohmann::json(1), nlohmann::json(nullptr), nlohmann::json::array()}) {
+        drumgroove::Groove groove;
+        std::string error;
+        bool refused = false;
+        try { refused = !persistence::drumgroovejson::fromJson(nlohmann::json{{"format", format}, {"version", 1}}, groove, error); }
+        catch (...) {}
+        CHECK(refused && !error.empty());
+    }
+}

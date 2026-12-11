@@ -1,4 +1,5 @@
 #include "chaoseqjson.h"
+#include "common/persistence/jsonnumber.h"
 
 #include <cmath>
 
@@ -59,7 +60,7 @@ bool fromJson(const nlohmann::json& json, chaoseq::Settings& settings, std::stri
 
     for (const auto& item : json["bands"]) {
         if (!item.is_object() || !item.contains("slot") || !item["slot"].is_number_integer()) return false;
-        const int slot = item["slot"].get<int>();
+        const int slot = persistence::jsonnumber::get<int>(item["slot"]).value_or(-1);
         if (slot < 0 || slot >= chaoseq::MaxBands) return false;
         auto& band = result.bands[static_cast<std::size_t>(slot)];
         if (band.inUse) return false;   // the same slot twice
@@ -71,8 +72,8 @@ bool fromJson(const nlohmann::json& json, chaoseq::Settings& settings, std::stri
         if (!item.contains("placement") || !item["placement"].is_string()
             || !chaoseq::placementFromName(item["placement"].get<std::string>(), band.placement))
             return false;
-        if (!item.contains("slope") || !item["slope"].is_number_integer()
-            || !chaoseq::slopeFromDbPerOctave(item["slope"].get<int>(), band.filter.slope))
+        const auto slope = item.contains("slope") && item["slope"].is_number_integer() ? persistence::jsonnumber::get<int>(item["slope"]) : std::nullopt;
+        if (!slope || !chaoseq::slopeFromDbPerOctave(*slope, band.filter.slope))
             return false;
         if (!number(item, "frequency", eqband::MinFrequencyHz, eqband::MaxFrequencyHz, band.filter.frequencyHz)
             || !number(item, "gain", eqband::MinGainDb, eqband::MaxGainDb, band.filter.gainDb)

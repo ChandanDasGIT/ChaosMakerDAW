@@ -344,3 +344,12 @@ TEST(electrodrums, hits_are_counted_for_the_picture)
     CHECK(kit.hits(63).count == 1 && kit.hits(63).velocity == 127);
     CHECK(kit.hits(59).count == 0);                                    // no drum there
 }
+
+TEST(electrodrums, a_click_on_a_pad_is_softer_further_from_its_centre)
+{
+    // The numbers the machine picture's own code gave before the rule moved here.
+    CHECK(electrodrums::padVelocity(0.0) == 127);
+    CHECK(electrodrums::padVelocity(0.5) == 95);
+    CHECK(electrodrums::padVelocity(1.0) == 64);
+    CHECK(electrodrums::padVelocity(1.4) == 64);   // a corner of the pad: as its edge
+}

@@ -204,5 +204,12 @@ TEST(qtdrumkit, the_picture_plays_parts_and_sees_every_hit)
     keyboard->play(4);
     tick(80);
     CHECK(hits.size() == 2);
+
+    played.clear();                                              // the picture's clicks: the backend's rule
+    CHECK(page.strike(38, 40, 0.5) == 38);                       // the head, half way out
+    CHECK(page.strike(38, 40, 0.9) == 40);                       // the rim
+    page.strikePad(44);
+    CHECK(played == (QList<QPair<int, int>>{{38, 92}, {40, 100}, {44, 100}}));
+    for (int key : {38, 40, 44}) page.stop(key);
     controller.shutdownSession();
 }

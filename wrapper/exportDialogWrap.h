@@ -24,6 +24,11 @@ class ExportDialogWrap : public QObject {
     Q_PROPERTY(double exportProgress READ exportProgress NOTIFY exportChanged)
     // "Region 2 of 5" while several files are written; "" otherwise.
     Q_PROPERTY(QString exportStatus READ exportStatus NOTIFY exportChanged)
+    // The Tail slider (exportdialog::*TailSeconds).
+    Q_PROPERTY(double minTailSeconds READ minTailSeconds CONSTANT)
+    Q_PROPERTY(double maxTailSeconds READ maxTailSeconds CONSTANT)
+    Q_PROPERTY(double tailStepSeconds READ tailStepSeconds CONSTANT)
+    Q_PROPERTY(double defaultTailSeconds READ defaultTailSeconds CONSTANT)
 
 public:
     explicit ExportDialogWrap(QObject* parent = nullptr);
@@ -32,6 +37,10 @@ public:
     bool exporting() const { return m_exporting; }
     double exportProgress() const { return m_exportProgress; }
     QString exportStatus() const { return m_exportStatus; }
+    double minTailSeconds() const noexcept { return exportdialog::MinTailSeconds; }
+    double maxTailSeconds() const noexcept { return exportdialog::MaxTailSeconds; }
+    double tailStepSeconds() const noexcept { return exportdialog::TailStepSeconds; }
+    double defaultTailSeconds() const noexcept { return exportdialog::DefaultTailSeconds; }
 
     // The Format box: {key, label, ext} for each choice, and the file chooser's filter for one.
     Q_INVOKABLE QVariantList formats() const;

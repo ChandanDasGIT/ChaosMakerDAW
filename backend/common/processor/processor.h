@@ -3,6 +3,7 @@
 #include "common/midi/midievent.h"
 #include "common/processor/parameter.h"
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -63,3 +64,22 @@ protected:
 private:
     std::vector<std::unique_ptr<Parameter>> m_parameters;
 };
+
+// How the engine runs a processor. One sample that is not a number (or is infinite) would stay
+// in a filter's or a reverb's memory and keep its output bad until it is reset: such samples
+// become silence and the processor starts over (its tail is cut, an instrument's voices stop).
+// Audio thread.
+inline void processSafely(Processor& processor, ProcessContext& context) noexcept
+{
+    processor.process(context);
+    bool bad = false;
+    for (int c = 0; c < context.audio.channelCount; ++c) {
+        float* samples = context.audio.channel(c);
+        for (int i = 0; i < context.audio.frames; ++i) {
+            const bool finite = std::isfinite(samples[i]);
+            bad |= !finite;
+            samples[i] = finite ? samples[i] : 0.0f;
+        }
+    }
+    if (bad) processor.reset();
+}

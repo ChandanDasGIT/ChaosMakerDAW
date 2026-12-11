@@ -139,10 +139,7 @@ Item {
             onPressed: mouse => {
                 const d = distance(mouse.x, mouse.y)
                 if (d > 1.0 || !root.bridge) { mouse.accepted = false; return }
-                const onRim = piece.rimKey >= 0 && d > 0.78
-                piece.sounding = onRim ? piece.rimKey : piece.key
-                const velocity = onRim ? 100 : Math.round(127 * (1.0 - 0.55 * d))
-                root.bridge.play(piece.sounding, Math.max(20, Math.min(127, velocity)))
+                piece.sounding = root.bridge.strike(piece.key, piece.rimKey, d)
             }
             onReleased: { if (piece.sounding >= 0 && root.bridge) root.bridge.stop(piece.sounding); piece.sounding = -1 }
             onCanceled: { if (piece.sounding >= 0 && root.bridge) root.bridge.stop(piece.sounding); piece.sounding = -1 }
@@ -179,7 +176,7 @@ Item {
             id: padMouse
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onPressed: if (root.bridge) root.bridge.play(pad.key, 100)
+            onPressed: if (root.bridge) root.bridge.strikePad(pad.key)
             onReleased: if (root.bridge) root.bridge.stop(pad.key)
             onCanceled: if (root.bridge) root.bridge.stop(pad.key)
         }

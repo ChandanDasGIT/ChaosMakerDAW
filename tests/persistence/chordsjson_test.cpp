@@ -67,10 +67,10 @@ TEST(chordsjson, settings_round_trip_and_bad_ones_are_refused)
 
 TEST(chordsjson, a_chords_track_has_its_strips_then_the_piano_and_saves_both)
 {
-    // The picker lists Chords beside Vocal and Instrument (not inside the instrument list).
+    // The picker lists Chords beside Vocal, Instrument and Folder (not inside the instrument list).
     std::vector<std::string> kinds;
     for (const auto& c : TrackList::trackChoices()) kinds.push_back(c.id);
-    CHECK((kinds == std::vector<std::string>{"Vocal", "Instrument", "Chords"}));
+    CHECK((kinds == std::vector<std::string>{"Vocal", "Instrument", "Chords", "Folder"}));
     for (const auto& c : TrackList::instrumentChoices()) CHECK(c.id != "Chords");
 
     TrackList tracks;
@@ -116,7 +116,7 @@ TEST(chordsjson, the_instrument_guitar_autoplay_and_click_loudness_round_trip)
     CHECK(persistence::chordsjson::fromJson(json::object(), loaded, error));
     CHECK(loaded.instrument == chords::InstrumentPiano && loaded.guitarAutoplay == 1 && !loaded.fixedClickVelocity);
     for (const auto& [key, value] : {std::pair<const char*, json>{"instrument", "banjo"}, {"instrument", 1},
-                                     {"guitarAutoplay", 7}, {"guitarVariation", 4}, {"clickVelocity", true}, {"clickVelocity", "loud"}}) {
+                                     {"guitarAutoplay", 8}, {"guitarVariation", 4}, {"clickVelocity", true}, {"clickVelocity", "loud"}}) {
         json bad = j;
         bad[key] = value;
         CHECK(!persistence::chordsjson::fromJson(bad, loaded, error) && !error.empty());

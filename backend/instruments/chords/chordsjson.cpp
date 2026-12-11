@@ -1,4 +1,5 @@
 #include "chordsjson.h"
+#include "common/persistence/jsonnumber.h"
 
 namespace persistence::chordsjson {
 
@@ -34,12 +35,12 @@ bool fromJson(const json& j, chords::Settings& settings, std::string& error)
     }
     if (j.contains("autoplay")) {
         if (!j["autoplay"].is_number_integer()) return false;
-        r.autoplay = j["autoplay"].get<int>();
+        r.autoplay = persistence::jsonnumber::get<int>(j["autoplay"]).value_or(-1);
         if (r.autoplay < 0 || r.autoplay >= chords::AutoplayModes) return false;
     }
     if (j.contains("variation")) {                        // older projects: the style's first one
         if (!j["variation"].is_number_integer()) return false;
-        r.variation = j["variation"].get<int>();
+        r.variation = persistence::jsonnumber::get<int>(j["variation"]).value_or(-1);
         if (r.variation < 0 || r.variation >= chords::Variations) return false;
     }
     if (j.contains("dynamics")) {                         // older projects have neither: the defaults
@@ -54,7 +55,7 @@ bool fromJson(const json& j, chords::Settings& settings, std::string& error)
     }
     if (j.contains("key")) {
         if (!j["key"].is_number_integer()) return false;
-        r.key.tonic = j["key"].get<int>();
+        r.key.tonic = persistence::jsonnumber::get<int>(j["key"]).value_or(-1);
         if (r.key.tonic < 0 || r.key.tonic > 11) return false;
     }
     if (j.contains("minor")) {
@@ -70,12 +71,12 @@ bool fromJson(const json& j, chords::Settings& settings, std::string& error)
     }
     if (j.contains("guitarAutoplay")) {
         if (!j["guitarAutoplay"].is_number_integer()) return false;
-        r.guitarAutoplay = j["guitarAutoplay"].get<int>();
+        r.guitarAutoplay = persistence::jsonnumber::get<int>(j["guitarAutoplay"]).value_or(-1);
         if (r.guitarAutoplay < 0 || r.guitarAutoplay >= chords::GuitarModes) return false;
     }
     if (j.contains("guitarVariation")) {
         if (!j["guitarVariation"].is_number_integer()) return false;
-        r.guitarVariation = j["guitarVariation"].get<int>();
+        r.guitarVariation = persistence::jsonnumber::get<int>(j["guitarVariation"]).value_or(-1);
         if (r.guitarVariation < 0 || r.guitarVariation >= chords::Variations) return false;
     }
     if (j.contains("clickVelocity")) {

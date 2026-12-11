@@ -47,4 +47,8 @@ bool drumFromId(std::string_view id, Drum& drum) noexcept;
 // A drum's name for the page: "Kick", "Hi-hat open" ...
 std::string_view drumTitle(Drum drum) noexcept;
 
+// A click on a pad of the machine picture, `distance` from its centre (0) to its edge (1 and
+// beyond): softer further out.
+int padVelocity(double distance) noexcept;
+
 } // namespace electrodrums

@@ -10,6 +10,7 @@
 #include <QSet>
 #include "common/engine/enginesnapshot.h"
 #include "trackList/tracklayout.h"
+#include "common/mixerpanel.h"
 #include <QtQml/qqmlregistration.h>
 #include <functional>
 
@@ -44,6 +45,10 @@ class TrackListModelWrap : public QAbstractListModel {
     // preference (plan 6.6). Not set: dry only for plain Audio tracks.
     Q_PROPERTY(bool newTrackRecordDry READ newTrackRecordDry WRITE setNewTrackRecordDry NOTIFY newTrackRecordDryChanged)
     Q_PROPERTY(double masterVolume READ masterVolume WRITE setMasterVolume NOTIFY masterVolumeChanged)
+    // A track's volume slider: its range and the double-click value.
+    Q_PROPERTY(double minVolume READ minVolume CONSTANT)
+    Q_PROPERTY(double maxVolume READ maxVolume CONSTANT)
+    Q_PROPERTY(double defaultVolume READ defaultVolume CONSTANT)
     Q_PROPERTY(bool masterMuted READ masterMuted WRITE setMasterMuted NOTIFY masterMutedChanged)
     // The master track (restMap G9): its id works with the effect calls (addTrackEffect,
     // setEqBand, the mixing plugins...); its effects and EQ bands in the same form as the
@@ -124,6 +129,9 @@ public:
     TrackList& domain() { return m_state; }
     const TrackList& domain() const { return m_state; }
     QVariantList trackChoices() const;
+    double minVolume() const noexcept { return mixer::minVolumeGain; }
+    double maxVolume() const noexcept { return mixer::maxVolumeGain; }
+    double defaultVolume() const noexcept { return mixer::defaultVolumeGain; }
     QVariantList instrumentChoices() const;
     // The kinds inside an instrument group choice (hasChildren), e.g. Drums: Acoustic, Electronic.
     Q_INVOKABLE QVariantList variantChoices(const QString& group) const;

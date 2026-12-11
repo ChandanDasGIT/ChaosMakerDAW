@@ -162,3 +162,15 @@ TEST(synthjson, a_synth_chain_carries_its_sound_to_another_synth_only)
     CHECK(!chainjson::planImport(*tracks.project().findTrack(other), broken, plan, error));
     CHECK(!error.empty());
 }
+
+TEST(synthjson, a_preset_format_that_is_not_text_is_refused_without_an_exception)
+{
+    for (const nlohmann::json format : {nlohmann::json(1), nlohmann::json(nullptr), nlohmann::json::array()}) {
+        synth::Preset preset;
+        std::string error;
+        bool refused = false;
+        try { refused = !persistence::synthjson::presetFromJson(nlohmann::json{{"format", format}, {"version", 1}}, preset, error); }
+        catch (...) {}
+        CHECK(refused && !error.empty());
+    }
+}

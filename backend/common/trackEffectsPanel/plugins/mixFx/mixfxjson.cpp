@@ -1,4 +1,5 @@
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxjson.h"
+#include "common/persistence/jsonnumber.h"
 
 using json = nlohmann::json;
 
@@ -28,16 +29,18 @@ bool fromJson(std::string_view type, const json& j, mixfx::Settings& settings, s
         const auto& values = j["values"];
         if (!values.is_object()) return fail("Mixing effect values must be an object.");
         for (const auto& [id, v] : values.items()) {
-            if (!v.is_number()) return fail("Mixing effect values must be numbers.");
-            read.values[id] = v.get<float>();
+            const auto number = persistence::jsonnumber::get<float>(v);
+            if (!number) return fail("Mixing effect values must be numbers.");
+            read.values[id] = *number;
         }
     }
     if (j.contains("profile")) {   // noise reduction (restMap G13); optional
         const auto& profile = j["profile"];
         if (!profile.is_array()) return fail("A noise profile must be a list of numbers.");
         for (const auto& v : profile) {
-            if (!v.is_number()) return fail("A noise profile must be a list of numbers.");
-            read.profile.push_back(v.get<float>());
+            const auto number = persistence::jsonnumber::get<float>(v);
+            if (!number) return fail("A noise profile must be a list of numbers.");
+            read.profile.push_back(*number);
         }
     }
     settings = mixfx::sanitize(type, read);

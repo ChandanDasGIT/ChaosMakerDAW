@@ -211,5 +211,10 @@ TEST(qtelectrodrums, the_picture_plays_pads_and_sees_every_hit)
     keyboard->play(4);
     tick(80);
     CHECK(hits.size() == 2);
+
+    played.clear();                                              // a click half way out on a pad
+    page.strike(63, 0.5);
+    CHECK(played == (QList<QPair<int, int>>{{63, 95}}));
+    page.stop(63);
     controller.shutdownSession();
 }

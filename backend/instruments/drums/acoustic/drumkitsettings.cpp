@@ -5,6 +5,13 @@
 
 namespace drumkit {
 
+PictureHit pictureHit(int key, int rimKey, double distance) noexcept
+{
+    const double d = std::isfinite(distance) ? std::clamp(distance, 0.0, 1.0) : 0.0;
+    if (rimKey >= 0 && d > 0.78) return {rimKey, PadVelocity};
+    return {key, std::clamp(int(std::lround(127.0 * (1.0 - 0.55 * d))), 20, 127)};
+}
+
 namespace {
 
 double clampOr(double value, double low, double high, double fallback) noexcept

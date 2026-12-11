@@ -2,6 +2,7 @@
 #include "common/engine/audioengine.h"
 #include "common/processor/processor.h"
 #include "instruments/common/testsynth.h"
+#include "common/trackEffectsPanel/plugins/mixFx/mixfxfactory.h"
 
 #include <cmath>
 #include <vector>
@@ -918,4 +919,55 @@ TEST(audioengine_midi, clip_fades_follow_an_equal_power_curve_with_and_without_c
             for (int i = 1; i < 256; ++i) CHECK(left[i] >= left[i - 1]);           // only rises
             engine.stop();
         }
+}
+
+TEST(audioengine_midi, one_bad_sample_does_not_silence_the_effects_after_it)
+{
+    // Puts one NaN into the third block, as a broken plugin or a bad input might.
+    struct OneBadSample final : Processor {
+        std::string typeId() const override { return "test.bad"; }
+        void prepare(double, int) override {}
+        void reset() noexcept override {}
+        void process(ProcessContext& context) noexcept override {
+            if (++blocks == 3) context.audio.channel(0)[10] = std::nanf("");
+        }
+        int blocks = 0;
+    };
+    AudioEngine engine{nullptr};
+    engine.deviceChanged(48000.0, 128);
+    auto synth = std::make_shared<TestSynth>();
+    auto bad = std::make_shared<OneBadSample>();
+    auto reverb = mixfx::create(mixfx::Reverb);
+    for (Processor* p : {static_cast<Processor*>(synth.get()), static_cast<Processor*>(bad.get()), static_cast<Processor*>(reverb.get())})
+        p->prepare(48000.0, 128);
+    auto snapshot = std::make_unique<EngineSnapshot>();
+    snapshot->playbackEnd = 48000;
+    snapshot->tempo.set(120.0, 4, 4, 48000.0);
+    TrackRender track;
+    track.trackId = 1;
+    track.chain = {synth.get(), bad.get(), reverb.get()};
+    track.notes = {NoteRender{0, 48000, 69, 100}};
+    track.noteOffs = track.notes;
+    snapshot->tracks.push_back(track);
+    snapshot->keepProcessors = {synth, bad, reverb};
+    engine.publishPlayback(std::move(snapshot));
+    CHECK(engine.post({EngineCommand::Type::Play}));
+
+    float left[128]{}, right[128]{};
+    float* out[]{left, right};
+    AudioIO io{{nullptr, 0, 0}, {out, 2, 128}, nullptr, 128};
+    // The engine turns bad output samples into silence, so a reverb stuck on NaN shows as
+    // samples of exactly 0 while the tone plays.
+    int silentLate = 0;
+    double lateLevel = 0.0;
+    for (int block = 0; block < 40; ++block) {
+        engine.renderBlock(io);
+        for (int i = 0; block >= 10 && i < 128; ++i) {
+            silentLate += left[i] == 0.0f;
+            lateLevel = std::max(lateLevel, double(std::abs(left[i])));
+        }
+    }
+    CHECK(silentLate == 0);
+    CHECK(lateLevel > 0.01);
+    engine.stop();
 }

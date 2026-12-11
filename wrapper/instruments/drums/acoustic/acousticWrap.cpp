@@ -64,6 +64,18 @@ void AcousticWrap::play(int key, int velocity)
     emit played(key, velocity);
 }
 
+int AcousticWrap::strike(int key, int rimKey, double distance)
+{
+    const auto hit = drumkit::pictureHit(key, rimKey, distance);
+    play(hit.key, hit.velocity);
+    return hit.key;
+}
+
+void AcousticWrap::strikePad(int key)
+{
+    play(key, drumkit::PadVelocity);
+}
+
 void AcousticWrap::stop(int key)
 {
     if (m_engine && valid()) m_engine->sendLiveNoteOff(m_trackId, key);

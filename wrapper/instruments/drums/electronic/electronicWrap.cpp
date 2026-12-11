@@ -224,6 +224,11 @@ void ElectronicWrap::play(int key, int velocity)
     emit played(key, velocity);
 }
 
+void ElectronicWrap::strike(int key, double distance)
+{
+    play(key, electrodrums::padVelocity(distance));
+}
+
 void ElectronicWrap::stop(int key)
 {
     if (m_engine && valid()) m_engine->sendLiveNoteOff(m_trackId, key);

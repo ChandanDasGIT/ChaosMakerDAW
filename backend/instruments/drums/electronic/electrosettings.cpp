@@ -5,6 +5,12 @@
 
 namespace electrodrums {
 
+int padVelocity(double distance) noexcept
+{
+    const double d = std::isfinite(distance) ? std::clamp(distance, 0.0, 1.0) : 0.0;
+    return std::max(20, int(std::lround(127.0 * (1.0 - 0.5 * d))));
+}
+
 namespace {
 
 double clampOr(double value, double low, double high, double fallback) noexcept

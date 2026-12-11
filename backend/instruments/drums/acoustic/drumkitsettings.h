@@ -50,4 +50,14 @@ std::map<int, double> controllers(const Settings& settings);
 std::string_view roomName(Room room) noexcept;
 bool roomFromName(std::string_view name, Room& room) noexcept;
 
+// A click on the kit picture. On a drum: `distance` from its centre (0) to its edge (1). Its
+// outer part sounds the rim (rimKey; -1 for a drum without one) at a fixed velocity; the head
+// is softer further out. A small pad (hi-hat pedal, side stick) always plays PadVelocity.
+struct PictureHit {
+    int key = 0;
+    int velocity = 0;
+};
+constexpr int PadVelocity = 100;
+PictureHit pictureHit(int key, int rimKey, double distance) noexcept;
+
 } // namespace drumkit

@@ -1,4 +1,5 @@
 #include "synthjson.h"
+#include "common/persistence/jsonnumber.h"
 
 #include <cmath>
 
@@ -23,9 +24,9 @@ bool integer(const json& object, const char* key, int min, int max, int& out)
 {
     if (!object.contains(key)) return true;
     if (!object[key].is_number_integer()) return false;
-    const auto value = object[key].get<long long>();
-    if (value < min || value > max) return false;
-    out = int(value);
+    const auto value = persistence::jsonnumber::get<int>(object[key]);
+    if (!value || *value < min || *value > max) return false;
+    out = *value;
     return true;
 }
 
@@ -169,8 +170,8 @@ json presetToJson(const Preset& preset)
 bool presetFromJson(const json& j, Preset& preset, std::string& error)
 {
     error = "This is not a synth preset file.";
-    if (!j.is_object() || j.value("format", std::string()) != "ChaosMakerSynthPreset") return false;
-    if (!j.contains("version") || !j["version"].is_number_integer() || j["version"].get<int>() != 1) {
+    if (!j.is_object() || !j.contains("format") || j["format"] != "ChaosMakerSynthPreset") return false;
+    if (!j.contains("version") || !j["version"].is_number_integer() || persistence::jsonnumber::get<int>(j["version"]) != 1) {
         error = "This synth preset was made by a newer version.";
         return false;
     }

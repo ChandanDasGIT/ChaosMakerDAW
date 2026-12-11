@@ -717,3 +717,38 @@ TEST(projectdocument, take_lanes_are_saved_only_when_shown)
     for (const auto& track : text["project"]["tracks"]) saved += track.contains("takeLanes");
     CHECK(saved == 1);
 }
+
+TEST(projectdocument, wrong_types_and_numbers_that_do_not_fit_are_refused_without_a_crash)
+{
+    const auto document = [](const std::string& projectFields, const std::string& trackFields) {
+        return R"({"format":"ChaosMakerProject","version":2,"project":{"version":1,"bpm":120.0,
+            "sampleRate":48000.0,"numerator":4,"denominator":4)" + projectFields + R"(,"tracks":[{"name":"Keys",
+            "type":"Piano","volume":1.0,"eq":[0,0,0,0,0,0,0,0,0,0],"clips":[])" + trackFields + R"(}]},
+            "trackEffects":[""]})";
+    };
+    ProjectFileContent loaded;
+    std::string error;
+    CHECK(ProjectDocument::deserialize(document("", ""), loaded, error, 48000.0));
+    CHECK(ProjectDocument::deserialize(document("", R"(,"piano":{"transpose":-3})"), loaded, error, 48000.0));
+
+    // The value of the wrong type used to throw out of the reader and abort the app.
+    error.clear();
+    CHECK(!ProjectDocument::deserialize(document("", R"(,"instrument":1)"), loaded, error, 48000.0));
+    CHECK(error == "Invalid project file; current project kept.");
+    CHECK(!ProjectDocument::deserialize(document("", R"(,"name":5)"), loaded, error, 48000.0));
+
+    // Too big for their type: 4e71 is undefined to convert, 2^32 + 4 used to be read as 4 and
+    // 2^64 - 3 as -3.
+    for (const auto& [project, track] : {std::pair<std::string, std::string>{R"(,"denominator":4e71)", ""},
+                                         {R"(,"numerator":4294967300)", ""},
+                                         {R"(,"masterVolume":1e300)", ""},
+                                         {"", R"(,"volume":1e300)"},
+                                         {"", R"(,"pan":1e300)"},
+                                         {"", R"(,"piano":{"transpose":18446744073709551613})"},
+                                         {"", R"(,"chords":{"key":4294967300})"}}) {
+        CHECK(!ProjectDocument::deserialize(document(project, track), loaded, error, 48000.0));
+    }
+    CHECK(!ProjectDocument::deserialize(sessionWithClip(R"(,"link":4294967297)"), loaded, error, 48000.0));
+    CHECK(!ProjectDocument::deserialize(sessionWithClip(
+        R"(,"notes":[{"pitch":4294967360,"start":0,"length":1,"velocity":100}])"), loaded, error, 48000.0));
+}

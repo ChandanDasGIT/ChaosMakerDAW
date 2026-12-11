@@ -1915,8 +1915,9 @@ private slots:
         auto* knob=part(volume,"sliderKnob"); auto* fill=part(volume,"sliderFill"); QVERIFY(knob); QVERIFY(fill);
         QCOMPARE(qvariant_cast<QQuickItem*>(volume->property("handle"))->implicitHeight(),13.0);
         QTest::mouseMove(window,QPoint(1,1));
-        QTRY_COMPARE(knob->width(),10.0); QCOMPARE(knob->height(),10.0);
-        QCOMPARE(knob->property("radius").toDouble(),5.0);                    // a circle
+        // (width and height animate separately when an earlier test left the mouse over a fader)
+        QTRY_COMPARE(knob->width(),10.0); QTRY_COMPARE(knob->height(),10.0);
+        QTRY_COMPARE(knob->property("radius").toDouble(),5.0);                // a circle
         QTRY_COMPARE(fill->property("color").value<QColor>(),green);           // the track's colour
         QCOMPARE(QQmlProperty::read(knob,"border.color").value<QColor>(),green); // the handle's ring too
         QVERIFY(fill->property("radius").toDouble()>0);                        // a rounded track
@@ -5153,6 +5154,10 @@ private slots:
         QCOMPARE(format->property("currentIndex").toInt(),0);          // WAV 16-bit
         QVERIFY(!bitrate->isVisible());
         QVERIFY(label->property("text").toString().endsWith(".wav"));
+        // The Tail slider: 0 .. 10 s in half seconds, 2 s at first.
+        auto* tail=visualItem(window->contentItem(),"exportTail"); QVERIFY(tail);
+        QCOMPARE(tail->property("from").toDouble(),0.0); QCOMPARE(tail->property("to").toDouble(),10.0);
+        QCOMPARE(tail->property("stepSize").toDouble(),0.5); QCOMPARE(tail->property("value").toDouble(),2.0);
         // MP3: the bitrate shows (320 by default) and the file is renamed.
         format->setProperty("currentIndex",3);
         QTRY_VERIFY(bitrate->isVisible());
@@ -5980,6 +5985,7 @@ private slots:
         list->setProperty("trackModel",QVariant::fromValue(&tracks)); list->setVisible(true);
         QTest::qWait(30);
         auto* fader=visualItem(list,"trackVolume"+QString::number(first)); QVERIFY(fader);
+        QCOMPARE(fader->property("from").toDouble(),0.0); QCOMPARE(fader->property("to").toDouble(),2.0);
         const QPoint resetPoint=fader->mapToScene(QPointF(fader->width()*0.2,fader->height()/2)).toPoint();
         QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,resetPoint,10);
         QTRY_COMPARE(tracks.project().findTrack(first)->volume,1.0f);

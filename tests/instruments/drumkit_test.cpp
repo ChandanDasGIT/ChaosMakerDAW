@@ -1,6 +1,7 @@
 #include "testkit.h"
 #include "instruments/drums/acoustic/drumkit.h"
 #include "instruments/drums/acoustic/drumkitlibrary.h"
+#include "instruments/drums/acoustic/drumkitsettings.h"
 #include "instruments/common/instrumentfactory.h"
 #include "instruments/common/sampler/sampler.h"
 
@@ -341,4 +342,18 @@ TEST(drumkit, samples_no_track_plays_are_dropped_from_the_cache)
     }
     library->trim();                                              // no Drums track left
     CHECK(library->cachedSamples() == 0);
+}
+
+TEST(drumkit, a_click_on_the_picture_plays_what_the_picture_used_to_work_out)
+{
+    // The numbers the kit picture's own code gave before the rule moved here.
+    const auto head = [](double d) { return drumkit::pictureHit(38, 40, d); };
+    CHECK(head(0.0).key == 38 && head(0.0).velocity == 127);
+    CHECK(head(0.5).key == 38 && head(0.5).velocity == 92);
+    CHECK(head(0.78).key == 38 && head(0.78).velocity == 73);           // still the head
+    CHECK(head(0.79).key == 40 && head(0.79).velocity == 100);          // the rim
+    const auto noRim = drumkit::pictureHit(36, -1, 0.95);
+    CHECK(noRim.key == 36 && noRim.velocity == 61);
+    CHECK(drumkit::pictureHit(36, -1, 1.0).velocity == 57);
+    CHECK(drumkit::PadVelocity == 100);
 }

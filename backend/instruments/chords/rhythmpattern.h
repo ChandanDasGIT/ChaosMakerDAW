@@ -82,6 +82,10 @@ struct Pattern {
     double lengthBeats() const noexcept { return barBeats * bars; }
 };
 
+// The steps in beat order, equal beats kept in the order they were added. In place, as patterns
+// are rebuilt on the audio thread.
+void sortSteps(Pattern& pattern) noexcept;
+
 // Two bars of autoplay `mode` (1 .. 4) under numerator/denominator, for the strip's chord area
 // or bass area (the bass area keeps the left hand's notes only). Mode 0 (or any other) gives an
 // empty pattern.

@@ -1,4 +1,5 @@
 #include "guitarsuitepreset.h"
+#include "common/persistence/jsonnumber.h"
 
 #include "instruments/guitar/electric/pedalregistry.h"
 #include "instruments/guitar/electric/pedals/cabinet.h"
@@ -103,9 +104,7 @@ std::optional<GuitarSuitePresetData> GuitarSuitePreset::parse(
 
         if (item.contains("parameters") && item["parameters"].is_object()) {
             for (auto it = item["parameters"].begin(); it != item["parameters"].end(); ++it) {
-                if (it.value().is_number()) {
-                    pedal.parameters[it.key()] = it.value().get<float>();
-                }
+                if (const auto number = persistence::jsonnumber::get<float>(it.value())) pedal.parameters[it.key()] = *number;
             }
         }
 

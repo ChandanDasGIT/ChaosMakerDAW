@@ -372,12 +372,12 @@ void AudioEngine::processInput(const AudioIO& io) noexcept
             context.audio = AudioView{channels, 2, count};
             context.sampleRate = m_sampleRate;
             context.bpm = bpm;
-            if (snapshot && snapshot->inputStage) snapshot->inputStage->process(context);
-            else m_monitorEq.process(context);
+            if (snapshot && snapshot->inputStage) processSafely(*snapshot->inputStage, context);
+            else processSafely(m_monitorEq, context);
             m_preFxMeter.capture(context.audio);
             if (snapshot) {
                 for (Processor* processor : snapshot->masterChain)
-                    if (processor) processor->process(context);
+                    if (processor) processSafely(*processor, context);
             }
             // Print only the instrument FX, before monitor gain and playback mixing.
             if (recordFx && m_recorder && !m_recorder->capture(context.audio)) {
@@ -579,7 +579,7 @@ void processChain(const TrackRender& track, const EngineSnapshot& snapshot, Proc
             key = {channels, 2, context.audio.frames};
             context.key = &key;
         }
-        if (track.chain[p]) track.chain[p]->process(context);
+        if (track.chain[p]) processSafely(*track.chain[p], context);
     }
     context.key = nullptr;
 }
@@ -667,7 +667,7 @@ void AudioEngine::applyMasterEffects(const AudioIO& io, const EngineSnapshot& sn
     context.timeSigDenominator = snapshot.tempo.denominator();
     sectionInto(context, snapshot.tempo);
     context.playing = m_playing;
-    for (auto* processor : snapshot.masterEffects) if (processor) processor->process(context);
+    for (auto* processor : snapshot.masterEffects) if (processor) processSafely(*processor, context);
 }
 
 void AudioEngine::mixClipWithEffects(const ClipRender& clip, int count, bool reset, float* const into[2]) noexcept
@@ -698,7 +698,7 @@ void AudioEngine::mixClipWithEffects(const ClipRender& clip, int count, bool res
     context.samplePosition = m_position;
     context.bpm = m_tempoBpm.load(std::memory_order_relaxed);
     context.playing = m_playing;
-    for (auto* processor : clip.chain) if (processor) processor->process(context);
+    for (auto* processor : clip.chain) if (processor) processSafely(*processor, context);
     for (int c = 0; c < 2; ++c)
         for (int i = first; i < last; ++i) into[c][i] += buffer[c][i];
 }
@@ -842,8 +842,7 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
             if (m_ringOut > 0) m_ringOut = std::max<std::int64_t>(0, m_ringOut - count);
         }
         if (snapshot) applyMasterEffects(io, *snapshot, offset, count);
-        static const TempoMap noTempo;
-        mixMetronome(io,offset,count,snapshot ? snapshot->tempo : noTempo);
+        mixMetronome(io,offset,count,snapshot ? snapshot->tempo : m_noTempo);
         if (m_playing) m_position=std::min<std::int64_t>(INT64_MAX/2,m_position+count);
         offset+=count;
         if (bounded && m_playing && m_position==snapshot->playbackEnd) endPlayback();
@@ -927,7 +926,7 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
                 for(auto* processor:track.monitorChain)if(processor)processor->analyseInput(analysis);
                 if(track.meters)track.meters->raw.capture({raw,1,count});
                 for(std::size_t i=0;i<track.monitorChain.size();++i) {
-                    if(track.monitorChain[i])track.monitorChain[i]->process(context);
+                    if(track.monitorChain[i])processSafely(*track.monitorChain[i],context);
                     if(i==0 && track.meters)track.meters->preFx.capture(context.audio);
                 }
                 if(recording && m_countInTarget<0 && recording->recorder) {

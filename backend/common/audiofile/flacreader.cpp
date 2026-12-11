@@ -107,6 +107,11 @@ struct StreamInfo {
     std::array<std::uint8_t, 16> md5{};
 };
 
+// Sums and products of a damaged file can overflow: done modulo 2^64 they are defined, and a
+// valid file never comes near that, so its samples are the same.
+std::int64_t wrapped(std::uint64_t v) noexcept { return std::int64_t(v); }
+std::uint64_t u(std::int64_t v) noexcept { return std::uint64_t(v); }
+
 // Residual of one subframe into out[order..blockSize).
 void residual(BitReader& in, int blockSize, int order, std::int64_t* out, const std::string& path)
 {
@@ -157,10 +162,10 @@ void subframe(BitReader& in, int blockSize, int bps, std::int64_t* out, const st
         residual(in, blockSize, order, out, path);
         for (int i = order; i < blockSize; ++i) {
             switch (order) {
-            case 1: out[i] += out[i - 1]; break;
-            case 2: out[i] += 2 * out[i - 1] - out[i - 2]; break;
-            case 3: out[i] += 3 * out[i - 1] - 3 * out[i - 2] + out[i - 3]; break;
-            case 4: out[i] += 4 * out[i - 1] - 6 * out[i - 2] + 4 * out[i - 3] - out[i - 4]; break;
+            case 1: out[i] = wrapped(u(out[i]) + u(out[i - 1])); break;
+            case 2: out[i] = wrapped(u(out[i]) + 2 * u(out[i - 1]) - u(out[i - 2])); break;
+            case 3: out[i] = wrapped(u(out[i]) + 3 * u(out[i - 1]) - 3 * u(out[i - 2]) + u(out[i - 3])); break;
+            case 4: out[i] = wrapped(u(out[i]) + 4 * u(out[i - 1]) - 6 * u(out[i - 2]) + 4 * u(out[i - 3]) - u(out[i - 4])); break;
             default: break;
             }
         }
@@ -176,9 +181,9 @@ void subframe(BitReader& in, int blockSize, int bps, std::int64_t* out, const st
         for (int i = 0; i < order; ++i) coef[std::size_t(i)] = in.signedBits(precision);
         residual(in, blockSize, order, out, path);
         for (int i = order; i < blockSize; ++i) {
-            std::int64_t sum = 0;
-            for (int j = 0; j < order; ++j) sum += coef[std::size_t(j)] * out[i - 1 - j];
-            out[i] += sum >> shift;
+            std::uint64_t sum = 0;
+            for (int j = 0; j < order; ++j) sum += u(coef[std::size_t(j)]) * u(out[i - 1 - j]);
+            out[i] = wrapped(u(out[i]) + u(wrapped(sum) >> shift));
         }
     } else {
         fail(path, "a subframe uses a reserved type");
@@ -246,8 +251,11 @@ FlacFile decodeFlac(std::span<const std::uint8_t> bytes, const std::string& path
 
     const int channels = info.channels;
     std::vector<std::vector<std::int32_t>> pcm{std::size_t(channels)};
-    if (info.totalSamples > 0 && info.totalSamples < std::uint64_t(MaxFlacBytes))
-        for (auto& c : pcm) c.reserve(std::size_t(info.totalSamples));
+    // The header's count is not trusted: no more than the rest of the file could hold, each frame
+    // at least 8 bytes plus one per channel, carrying at most 65536 samples.
+    const std::uint64_t mostSamples = (bytes.size() - at) / std::uint64_t(8 + channels) * 65536u;
+    if (info.totalSamples > 0)
+        for (auto& c : pcm) c.reserve(std::size_t(std::min(info.totalSamples, mostSamples)));
     std::vector<std::int64_t> work(std::size_t(std::max(info.maxBlock, 1)) * std::size_t(channels));
     const bool md5Present = std::any_of(info.md5.begin(), info.md5.end(), [](std::uint8_t b) { return b != 0; });
     Md5 md5;
@@ -312,13 +320,13 @@ FlacFile decodeFlac(std::span<const std::uint8_t> bytes, const std::string& path
         std::int64_t* a = work.data();
         std::int64_t* b = work.data() + blockSize;
         for (int i = 0; i < blockSize && channelCode >= 8; ++i) {
-            if (channelCode == 8) b[i] = a[i] - b[i];                   // left, side
-            else if (channelCode == 9) a[i] = a[i] + b[i];              // side, right
+            if (channelCode == 8) b[i] = wrapped(u(a[i]) - u(b[i]));    // left, side
+            else if (channelCode == 9) a[i] = wrapped(u(a[i]) + u(b[i])); // side, right
             else {                                                      // mid, side
-                const std::int64_t mid = (a[i] * 2) | (b[i] & 1);
+                const std::int64_t mid = wrapped(u(a[i]) << 1) | (b[i] & 1);
                 const std::int64_t s = b[i];
-                a[i] = (mid + s) >> 1;
-                b[i] = (mid - s) >> 1;
+                a[i] = wrapped(u(mid) + u(s)) >> 1;
+                b[i] = wrapped(u(mid) - u(s)) >> 1;
             }
         }
         for (int c = 0; c < channels; ++c) {

@@ -285,8 +285,7 @@ void buildGuitarPattern(int mode, int variation, int numerator, int denominator,
             }
         }
     }
-    std::stable_sort(out.steps.begin(), out.steps.begin() + out.count,
-                     [](const PatternStep& a, const PatternStep& b) { return a.beat < b.beat; });
+    sortSteps(out);
 }
 
 std::string_view guitarAutoplayName(int mode) noexcept

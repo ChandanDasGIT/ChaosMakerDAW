@@ -5,6 +5,7 @@
 #include "common/persistence/trackfoldersjson.h"
 #include "common/persistence/sidechainjson.h"
 #include "common/persistence/markersjson.h"
+#include "common/persistence/jsonnumber.h"
 #include "instruments/drums/acoustic/drumkitjson.h"
 #include "instruments/drums/electronic/electrodrumsjson.h"
 #include "instruments/piano/pianojson.h"
@@ -22,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <limits>
 
 namespace persistence {
 
@@ -226,12 +228,18 @@ std::string ProjectDocument::serialize(const Project& project,
     return doc.dump();
 }
 
-bool ProjectDocument::deserialize(std::string_view jsonStr,
-                                  ProjectFileContent& outContent,
-                                  std::string& error,
-                                  double targetSampleRate,
-                                  const std::filesystem::path& baseDirectory)
+namespace {
+
+// The whole read. A value of the wrong type makes nlohmann throw; deserialize() catches that.
+bool readDocument(std::string_view jsonStr,
+                  ProjectFileContent& outContent,
+                  std::string& error,
+                  double targetSampleRate,
+                  const std::filesystem::path& baseDirectory)
 {
+    using persistence::jsonnumber::get;
+    using persistence::jsonnumber::value;
+    constexpr float notANumber = std::numeric_limits<float>::quiet_NaN();
     json doc;
     try {
         doc = json::parse(jsonStr);
@@ -246,12 +254,12 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
     }
 
     const std::string fmt = doc.value("format", "");
-    if (fmt != projectFormat && fmt != sessionFormat) {
+    if (fmt != ProjectDocument::projectFormat && fmt != ProjectDocument::sessionFormat) {
         error = "Invalid project file; current project kept.";
         return false;
     }
 
-    const int version = doc.value("version", 0);
+    const int version = value(doc, "version", 0).value_or(0);
     if (version != 1 && version != 2) {
         error = "Invalid project file; current project kept.";
         return false;
@@ -287,12 +295,12 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
         }
     }
 
-    const double bpm = projectJson.value("bpm", -1.0);
-    const double oldRate = projectJson.value("sampleRate", -1.0);
-    const int numerator = projectJson.value("numerator", 0);
-    const int denominator = projectJson.value("denominator", 0);
+    const double bpm = value(projectJson, "bpm", -1.0).value_or(-1.0);
+    const double oldRate = value(projectJson, "sampleRate", -1.0).value_or(-1.0);
+    const int numerator = value(projectJson, "numerator", 0).value_or(0);
+    const int denominator = value(projectJson, "denominator", 0).value_or(0);
 
-    if (projectJson.value("version", 0) != 1 || bpm < 0.01 || bpm > 10000.0
+    if (value(projectJson, "version", 0) != 1 || bpm < 0.01 || bpm > 10000.0
         || oldRate < 1000.0 || oldRate > 768000.0 || numerator <= 0 || denominator <= 0) {
         error = "Invalid session document.";
         return false;
@@ -310,7 +318,9 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
                 if (!c.is_object() || !c.contains("bar") || !c["bar"].is_number_integer() || !c.contains("bpm")
                     || !c["bpm"].is_number() || !c.contains("numerator") || !c["numerator"].is_number_integer()
                     || !c.contains("denominator") || !c["denominator"].is_number_integer()) { valid = false; break; }
-                changes.push_back({c["bar"].get<int>(), c["bpm"].get<double>(), c["numerator"].get<int>(), c["denominator"].get<int>()});
+                const auto bar = get<int>(c["bar"]), num = get<int>(c["numerator"]), den = get<int>(c["denominator"]);
+                if (!bar || !num || !den) { valid = false; break; }
+                changes.push_back({*bar, c["bpm"].get<double>(), *num, *den});
             }
         }
         if (!valid || !candidate.tempo().setChanges(std::move(changes))) {
@@ -318,7 +328,12 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
             return false;
         }
     }
-    candidate.setMasterVolume(projectJson.value("masterVolume", 1.0f));
+    const auto masterVolume = value(projectJson, "masterVolume", 1.0f);
+    if (!masterVolume) {
+        error = "Invalid session document.";
+        return false;
+    }
+    candidate.setMasterVolume(*masterVolume);
     candidate.setMasterMuted(projectJson.value("masterMuted", false));
     // The master track's effects (restMap G9); projects saved before have none.
     if (projectJson.contains("master")) {
@@ -354,27 +369,27 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
 
         track.solo = item.value("solo", false);
         track.muted = item.value("muted", false);
-        track.volume = item.value("volume", -1.0f);
+        track.volume = value(item, "volume", -1.0f).value_or(-1.0f);
         // Optional: projects saved before pan existed load centred.
         if (item.contains("pan") && !item["pan"].is_number()) {
             error = "Invalid track controls.";
             return false;
         }
-        track.pan = item.value("pan", 0.0f);
+        track.pan = value(item, "pan", 0.0f).value_or(notANumber);
         // Optional too: older projects keep the default mixer strip width.
         if (item.contains("stripWidth") && !item["stripWidth"].is_number()) {
             error = "Invalid track controls.";
             return false;
         }
-        track.stripWidth = item.value("stripWidth", Track{}.stripWidth);
+        track.stripWidth = value(item, "stripWidth", Track{}.stripWidth).value_or(notANumber);
         // Optional (restMap U9): older projects keep the default timeline heights.
         for (const char* key : {"rowHeight", "envelopeHeight"})
             if (item.contains(key) && !item[key].is_number()) {
                 error = "Invalid track controls.";
                 return false;
             }
-        track.rowHeight = item.value("rowHeight", Track{}.rowHeight);
-        track.envelopeHeight = item.value("envelopeHeight", Track{}.envelopeHeight);
+        track.rowHeight = value(item, "rowHeight", Track{}.rowHeight).value_or(notANumber);
+        track.envelopeHeight = value(item, "envelopeHeight", Track{}.envelopeHeight).value_or(notANumber);
         if (item.contains("takeLanes") && !item["takeLanes"].is_boolean()) {
             error = "Invalid track controls.";
             return false;
@@ -604,7 +619,7 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
                 if (c.contains(flag) && !c[flag].is_boolean()) { error = "Invalid clip."; return false; }
             clip.reversed = c.value("reversed", false);
             clip.polarityInverted = c.value("polarityInverted", false);
-            clip.gainDb = c.value("gainDb", 0.0f);
+            clip.gainDb = value(c, "gainDb", 0.0f).value_or(notANumber);
 
             if (!std::isfinite(clip.gainDb) || clip.gainDb < -120.0f || clip.gainDb > 24.0f) {
                 error = "Invalid clip gain.";
@@ -612,8 +627,9 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
             }
 
             if (c.contains("link")) {   // optional: linked pattern clips
-                if (!c["link"].is_number_integer() || c["link"].get<int>() < 0) { error = "Invalid clip."; return false; }
-                clip.link = c["link"].get<int>();
+                const auto link = c["link"].is_number_integer() ? get<int>(c["link"]) : std::nullopt;
+                if (!link || *link < 0) { error = "Invalid clip."; return false; }
+                clip.link = *link;
             }
             if (c.contains("notes")) { // optional; older projects have none
                 const auto& notesJson = c["notes"];
@@ -633,10 +649,10 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
                     }
                     MidiNote n;
                     n.id = nextNoteId++;
-                    n.note = nj["pitch"].get<int>();
+                    n.note = get<int>(nj["pitch"]).value_or(-1);
                     n.startBeat = nj["start"].get<double>() + offset;
                     n.lengthBeats = nj["length"].get<double>();
-                    n.velocity = nj["velocity"].get<int>();
+                    n.velocity = get<int>(nj["velocity"]).value_or(-1);
                     if (n.note < 0 || n.note > 127 || n.velocity < 0 || n.velocity > 127
                         || !std::isfinite(n.startBeat) || !std::isfinite(n.lengthBeats) || n.lengthBeats <= 0) {
                         error = "Invalid clip notes.";
@@ -652,7 +668,7 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
                 const auto& takesJson = c["takes"];
                 const bool shaped = takesJson.is_object() && takesJson.contains("active") && takesJson["active"].is_number_integer()
                     && takesJson.contains("list") && takesJson["list"].is_array() && takesJson["list"].size() >= 2;
-                const int active = shaped ? takesJson["active"].get<int>() : -1;
+                const int active = shaped ? get<int>(takesJson["active"]).value_or(-1) : -1;
                 if (!shaped || active < 0 || active >= int(takesJson["list"].size()) || !takesJson["list"][std::size_t(active)].is_null()) {
                     error = "Invalid clip takes.";
                     return false;
@@ -687,10 +703,10 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
                             }
                             MidiNote n;
                             n.id = noteId++;
-                            n.note = nj["pitch"].get<int>();
+                            n.note = get<int>(nj["pitch"]).value_or(-1);
                             n.startBeat = nj["start"].get<double>();
                             n.lengthBeats = nj["length"].get<double>();
-                            n.velocity = nj["velocity"].get<int>();
+                            n.velocity = get<int>(nj["velocity"]).value_or(-1);
                             if (n.note < 0 || n.note > 127 || n.velocity < 0 || n.velocity > 127
                                 || !std::isfinite(n.startBeat) || !std::isfinite(n.lengthBeats) || n.lengthBeats <= 0) {
                                 error = "Invalid clip takes.";
@@ -775,6 +791,22 @@ bool ProjectDocument::deserialize(std::string_view jsonStr,
     }
 
     return true;
+}
+
+} // namespace
+
+bool ProjectDocument::deserialize(std::string_view jsonStr,
+                                  ProjectFileContent& outContent,
+                                  std::string& error,
+                                  double targetSampleRate,
+                                  const std::filesystem::path& baseDirectory)
+{
+    try {
+        return readDocument(jsonStr, outContent, error, targetSampleRate, baseDirectory);
+    } catch (const json::exception&) {
+        error = "Invalid project file; current project kept.";
+        return false;
+    }
 }
 
 bool ProjectDocument::saveToFile(const std::filesystem::path& filePath,

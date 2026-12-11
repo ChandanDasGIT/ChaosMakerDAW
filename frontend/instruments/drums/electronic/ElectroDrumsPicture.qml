@@ -280,9 +280,8 @@ Item {
                     onPressed: mouse => {
                         if (!root.bridge) return
                         const dx = (mouse.x - width / 2) / (width / 2), dy = (mouse.y - height / 2) / (height / 2)
-                        const d = Math.min(1, Math.sqrt(dx * dx + dy * dy))
                         pad.sounding = pad.key
-                        root.bridge.play(pad.key, Math.max(20, Math.round(127 * (1.0 - 0.5 * d))))
+                        root.bridge.strike(pad.key, Math.sqrt(dx * dx + dy * dy))
                         lcd.line2 = root.bridge.padName(pad.key)
                         root.drumChosen(pad.drum)
                     }

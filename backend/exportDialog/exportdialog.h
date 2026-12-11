@@ -37,7 +37,13 @@ std::string cannotStartMessage(bool nothingToExport);
 
 // Where the song's audio ends, in beats.
 double songEndBeats(const Project& project);
-// What to render: the time selection, or (none) the whole song, plus a tail of 0..10 s.
+// The Tail slider: MinTailSeconds .. MaxTailSeconds in TailStepSeconds steps, DefaultTailSeconds at first.
+inline constexpr double MinTailSeconds = 0.0;
+inline constexpr double MaxTailSeconds = 10.0;
+inline constexpr double TailStepSeconds = 0.5;
+inline constexpr double DefaultTailSeconds = 2.0;
+// What to render: the time selection, or (none) the whole song, plus a tail of
+// MinTailSeconds .. MaxTailSeconds.
 // Nothing when there is nothing to render.
 std::optional<songrender::Options> renderOptions(const Project& project, double startBeat, double endBeat,
                                                  double tailSeconds, double bpm);

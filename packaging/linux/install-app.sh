@@ -5,6 +5,11 @@
 # Run it from the unpacked folder: ./install-app.sh. Running it again updates the app; until the
 # new copy is complete, the old one stays as it was. Remove it with ./uninstall-app.sh (your
 # settings and projects stay).
+#
+# Run from the source project instead (packaging/linux/install-app.sh), it only adds the app built
+# there to your app launcher as "Chaos Maker (dev build)", next to an installed Chaos Maker without
+# replacing it. It starts build-release/appChaosMaker or build/appChaosMaker, whichever was built
+# last; run it again if you move the project or switch builds.
 set -euo pipefail
 
 id=io.github.chandandasgit.ChaosMaker
@@ -16,6 +21,37 @@ apps="$data/applications"
 icons="$data/icons/hicolor/scalable/apps"
 kits=1
 [ "${1:-}" = "--no-kits" ] && kits=0
+
+project="$(cd "$here/../.." && pwd)"
+if [ -f "$project/CMakeLists.txt" ] && [ -f "$project/packaging/linux/install-app.sh" ]; then
+    id="$id.Dev"
+    binary="$project/build/appChaosMaker"
+    release="$project/build-release/appChaosMaker"
+    if [ -x "$release" ] && { [ ! -x "$binary" ] || [ "$release" -nt "$binary" ]; }; then
+        binary="$release"
+    fi
+    if [ ! -x "$binary" ]; then
+        echo "Build the app first: $binary is missing." >&2
+        exit 1
+    fi
+    # Desktop files quote arguments with "…"; inside them \, ", ` and $ are escaped.
+    quoted="\"$(printf '%s' "$binary" | sed -e 's/[\\"`$]/\\&/g')\""
+    # (escaped for sed's replacement text: \ & and the | delimiter)
+    sedEscape() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
+    mkdir -p "$apps" "$icons"
+    install -m 644 "$project/resources/icons/icon.svg" "$icons/$id.svg"
+    sed -e "s|^Name=.*|Name=Chaos Maker (dev build)|" \
+        -e "s|^Icon=.*|Icon=$id|" \
+        -e "s|^Exec=.*|Exec=$(sedEscape "$quoted")|" -e "/^Exec=/a TryExec=$(sedEscape "$binary")" \
+        "$project/packaging/linux/io.github.chandandasgit.ChaosMaker.desktop" > "$apps/$id.desktop"
+    chmod 644 "$apps/$id.desktop"
+    # (no icon cache: the user's icon folder has no theme index, so launchers read it directly)
+    command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" || true
+    echo "Installed:"
+    echo "  $apps/$id.desktop"
+    echo "  $icons/$id.svg"
+    exit 0
+fi
 
 if [ ! -x "$here/app/AppRun" ]; then
     echo "Run this from the unpacked ChaosMaker folder (app/AppRun is missing)." >&2

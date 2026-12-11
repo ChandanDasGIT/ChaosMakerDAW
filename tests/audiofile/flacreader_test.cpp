@@ -147,6 +147,15 @@ TEST(flacreader, damage_is_reported_not_played)
     CHECK(errorOf([&] { readFlac((Data / "missing.flac").string()); }).find("cannot be opened") != std::string::npos);
 }
 
+TEST(flacreader, a_header_claiming_far_too_many_samples_is_reported_clearly)
+{
+    // The header's sample count used to be reserved as it was: 2^36 - 1 samples asked for gigabytes.
+    auto bytes = bytesOf(Data / "s16_left_side.flac");
+    bytes[4 + 4 + 13] |= 0x0F;                             // the count's top 4 bits, then 4 bytes
+    for (int i = 14; i < 18; ++i) bytes[std::size_t(4 + 4 + i)] = 0xFF;
+    CHECK(errorOf([&] { decodeFlac(bytes, "huge.flac"); }).find("its header says 68719476735") != std::string::npos);
+}
+
 TEST(flacreader, a_leading_id3_tag_is_skipped)
 {
     auto bytes = bytesOf(Data / "s24_mono.flac");

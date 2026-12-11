@@ -659,7 +659,7 @@ Mp3File decodeMp3(std::span<const std::uint8_t> bytes, const std::string& path)
                 result.encoderPadding = ((int(bytes[lame + 22]) & 0x0F) << 8) | bytes[lame + 23];
             }
             pos += std::size_t(first.frameBytes);   // not audio
-        } else if (tag + 4 <= end && std::memcmp(bytes.data() + pos + 4 + 32, "VBRI", 4) == 0) {
+        } else if (pos + 4 + 32 + 4 <= end && std::memcmp(bytes.data() + pos + 4 + 32, "VBRI", 4) == 0) {
             pos += std::size_t(first.frameBytes);
         }
     }
