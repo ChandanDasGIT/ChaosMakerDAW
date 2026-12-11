@@ -152,7 +152,7 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" $prerelease --latest --title "Chaos Maker ${GITHUB_REF_NAME#v}" \
             --notes "Linux packages for x86_64 (64-bit, with AVX2). Needs JACK or PipeWire's JACK support.
-          - AppImage: make it executable and run it; then press Download sample kits on the Drum kit, Piano, acoustic guitar or Strings page (or run get-sample-kits.sh once) for the drum kit, piano, acoustic guitars and strings.
+          - AppImage: make it executable and run it. For the sample kits (the drum kit, piano, acoustic guitars and strings, a 900 MB download), either press Download sample kits on the Drum kit, Piano, acoustic guitar or Strings page, or download get-sample-kits.sh from this page and run it once in a terminal, in the folder you saved it to: bash get-sample-kits.sh
           - Tarball: unpack it and run ./install-app.sh (it installs the sample kits too).
           SHA256SUMS.txt holds the checksums." \
             packages/*.AppImage packages/*.tar.xz packages/get-sample-kits.sh packages/SHA256SUMS.txt
