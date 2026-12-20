@@ -21,6 +21,7 @@ ColumnLayout {
 
     spacing: 3
     Text {
+        visible: root.label.length > 0
         text: root.label
         color: Theme.textMuted
         font.pixelSize: Theme.microSize

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "common/core/valueformat.h"
-#include "mixerPanel/stereoLevelMeter/levelscale.h"
+#include "common/stereoLevelMeter/levelscale.h"
 #include "common/dsp/peakmeter.h"
 #include <string>
 

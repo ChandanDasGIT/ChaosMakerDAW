@@ -136,7 +136,7 @@ endforeach()
 if(DAW_BUILD_APP)
     add_executable(wrappertests
         tests/backendtests.cpp tests/wrapper/presets_qtcheck.cpp tests/wrapper/recording_qtcheck.cpp tests/wrapper/clipediting_qtcheck.cpp
-        tests/wrapper/audioengine_qtcheck.cpp tests/wrapper/pianoroll_qtcheck.cpp tests/wrapper/harmonium_qtcheck.cpp tests/wrapper/drumkit_qtcheck.cpp tests/wrapper/electrodrums_qtcheck.cpp tests/wrapper/piano_qtcheck.cpp tests/wrapper/virtualkeyboard_qtcheck.cpp tests/wrapper/drumgroove_qtcheck.cpp tests/wrapper/effectchain_qtcheck.cpp tests/wrapper/chords_qtcheck.cpp tests/wrapper/volumeenvelope_qtcheck.cpp tests/wrapper/mixeffect_qtcheck.cpp tests/wrapper/importexport_qtcheck.cpp tests/wrapper/fileswrapper_qtcheck.cpp tests/wrapper/shortcuts_qtcheck.cpp tests/wrapper/denoise_qtcheck.cpp tests/wrapper/pitchmonitor_qtcheck.cpp tests/wrapper/synth_qtcheck.cpp tests/wrapper/bass_qtcheck.cpp tests/wrapper/drumanalyzer_qtcheck.cpp tests/wrapper/chordanalyzer_qtcheck.cpp tests/wrapper/samplekits_qtcheck.cpp tests/wrapper/acousticguitar_qtcheck.cpp tests/wrapper/strings_qtcheck.cpp tests/wrapper/appupdate_qtcheck.cpp
+        tests/wrapper/audioengine_qtcheck.cpp tests/wrapper/pianoroll_qtcheck.cpp tests/wrapper/harmonium_qtcheck.cpp tests/wrapper/drumkit_qtcheck.cpp tests/wrapper/electrodrums_qtcheck.cpp tests/wrapper/piano_qtcheck.cpp tests/wrapper/virtualkeyboard_qtcheck.cpp tests/wrapper/drumgroove_qtcheck.cpp tests/wrapper/effectchain_qtcheck.cpp tests/wrapper/chords_qtcheck.cpp tests/wrapper/volumeenvelope_qtcheck.cpp tests/wrapper/mixeffect_qtcheck.cpp tests/wrapper/importexport_qtcheck.cpp tests/wrapper/fileswrapper_qtcheck.cpp tests/wrapper/shortcuts_qtcheck.cpp tests/wrapper/denoise_qtcheck.cpp tests/wrapper/pitchmonitor_qtcheck.cpp tests/wrapper/synth_qtcheck.cpp tests/wrapper/bass_qtcheck.cpp tests/wrapper/drumanalyzer_qtcheck.cpp tests/wrapper/chordanalyzer_qtcheck.cpp tests/wrapper/samplekits_qtcheck.cpp tests/wrapper/acousticguitar_qtcheck.cpp tests/wrapper/strings_qtcheck.cpp tests/wrapper/appupdate_qtcheck.cpp tests/wrapper/trackreorder_qtcheck.cpp
         wrapper/common/filePickerWrap.cpp wrapper/common/filePickerWrap.h
         wrapper/common/trackEffectsPanel/plugins/denoiseWrap.cpp wrapper/common/trackEffectsPanel/plugins/denoiseWrap.h
         wrapper/common/trackEffectsPanel/plugins/pitchMonitorWrap.cpp wrapper/common/trackEffectsPanel/plugins/pitchMonitorWrap.h
@@ -247,7 +247,8 @@ if(DAW_BUILD_APP)
                       frontend/instruments/chords/ChordShapeDiagram.qml
                       frontend/TrackList.qml frontend/timeline/Timeline.qml frontend/timeline/VolumeEnvelopeLane.qml frontend/timeline/TempoChangeDialog.qml frontend/common/trackEffectsPanel/plugins/MixEffectEditor.qml
                       frontend/mixerPanel/MixerPanel.qml
-                      frontend/mixerPanel/StereoLevelMeter.qml
+                      frontend/common/StereoLevelMeter.qml
+                      frontend/common/InstrumentPicker.qml
                       frontend/instruments/guitar/electric/LevelMeter.qml
                       frontend/pianoRoll/PianoRollView.qml frontend/pianoRoll/PianoKeys.qml
                       frontend/pianoRoll/PianoRollComboBox.qml frontend/pianoRoll/VelocityLane.qml

@@ -228,9 +228,21 @@ public:
     bool setTrackBass(int id, const bass::Settings& settings);
     // An Acoustic or Nylon Guitar track's, a Chords track's chosen guitar's (false on the piano).
     bool setTrackAcousticGuitar(int id, const acousticguitar::Settings& settings);
-    // A Chords track's guitar `instrument` (chords::InstrumentSteel / Nylon), chosen or not.
+    // A Chords track's guitar `instrument` (chords::InstrumentSteel / Nylon), chosen or not; any
+    // instrument track keeps them (it may have been a Chords track, or become one).
     bool setTrackChordsGuitar(int id, int instrument, const acousticguitar::Settings& settings);
     bool setTrackStrings(int id, const strings::Settings& settings);
+    // An instrument track plays another instrument: its type becomes `type` and the old type's
+    // fixed pages give way to the new type's (where the first old one was); added effects,
+    // clips and every other setting stay. Each instrument keeps its own settings, so changing
+    // back brings them back. `name`, when not empty, becomes the track's name. One undo step.
+    // False for a track that is not an instrument track or a type that is not an instrument.
+    bool setTrackInstrument(int id, const std::string& type, const std::string& name = {});
+    // Whether the next undo / redo changes a track's instrument: that track's id.
+    std::optional<int> undoChangesInstrument() const;
+    std::optional<int> redoChangesInstrument() const;
+    // Loading a file: an Acoustic or Nylon Guitar's own settings, whatever the track plays now.
+    bool storeTrackAcousticGuitar(int id, const acousticguitar::Settings& settings);
     // Insert effects. Not undoable by design (the user removes an effect by hand); undoing a
     // track removal still brings the track back with its effects.
     int addTrackEffect(int trackId, const std::string& type); // new effect id, or -1
@@ -360,6 +372,9 @@ private:
         std::vector<std::pair<std::size_t, Track>> addedTracks;
         const char* label = "Edit";   // the step's name in the undo history (G16)
         std::optional<std::pair<markers::List, markers::List>> markerEdit;   // before, after
+        struct InstrumentSide { std::string type, name; std::vector<TrackEffectSlot> effects; };
+        struct InstrumentEdit { int trackId = 0; InstrumentSide before, after; };
+        std::optional<InstrumentEdit> instrumentEdit;   // Change instrument
     };
     void pushHistory(ClipEdit edit);
     std::size_t indexOfTrack(int id) const;

@@ -12,11 +12,12 @@ TEST(shortcutmap, every_action_has_a_unique_id_and_its_default_is_free_in_its_co
         CHECK(!action.name.empty() && !action.group.empty());
         const auto key = ShortcutMap::normalise(action.defaultKey);
         CHECK(key && *key == action.defaultKey);                    // defaults are already normal
-        CHECK(keys.insert({int(action.context), *key}).second);     // no clash out of the box
+        if (!key->empty()) CHECK(keys.insert({int(action.context), *key}).second);   // no clash out of the box
     }
     // The keys the user asked for (restMap G16).
     ShortcutMap map;
     CHECK(map.key("transport.goToStart") == "W");
+    CHECK(map.key("transport.snap").empty());                      // assignable, no key by default
     CHECK(map.key("transport.playPause") == "Space");
     CHECK(map.key("nope").empty() && ShortcutMap::find("nope") == nullptr);
 }

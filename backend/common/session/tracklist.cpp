@@ -220,6 +220,7 @@ void TrackList::replaceDocument(Project project, AudioMap audio, MediaPaths path
 {
     m_project = std::move(project); m_audio = std::move(audio); m_mediaPaths = std::move(paths);
     m_recordingTracks.clear();
+    m_drag = {};
     m_nextAudioNumber = m_nextVocalNumber = m_nextInstrumentNumber = count() + 1;
     m_nextClipNumber = static_cast<int>(clips().size()) + 1;
     m_instrumentNumbers.clear();
@@ -336,6 +337,42 @@ TrackList::Change TrackList::applyMove(const TrackMove& move)
     if (!m_project.moveTracks(move.from, move.count, move.to, move.folderId)) return {};
     return {true, m_project.nesting() != before};
 }
+bool TrackList::beginTrackDrag(int id, double pressY, const TrackLayout& layout)
+{
+    const int row = indexOfTrack(id);
+    if (row < 0 || !std::isfinite(pressY)) return false;
+    m_drag = {id, pressY - layout.rowTop(row), pressY, row};
+    return true;
+}
+bool TrackList::dragTrackTo(double y, const TrackLayout& layout)
+{
+    if (m_drag.trackId < 0 || !std::isfinite(y) || count() == 0) return false;
+    m_drag.pointer = y;
+    m_drag.row = std::clamp(layout.rowAt(y), 0, count() - 1);
+    return true;
+}
+std::vector<double> TrackList::dragOffsets(const TrackLayout& layout) const
+{
+    const int from = indexOfTrack(m_drag.trackId);
+    if (from < 0 || layout.count() != count()) return std::vector<double>(std::size_t(count()), 0.0);
+    const std::size_t blockEnd = m_project.nesting()[std::size_t(from)].blockEnd;
+    std::vector<int> order;
+    for (int row = 0; row < count(); ++row) order.push_back(row);
+    if (const auto move = trackMove(m_drag.trackId, m_drag.row)) {
+        const auto first = order.begin() + std::ptrdiff_t(move->from);
+        std::vector<int> block(first, first + std::ptrdiff_t(move->count));
+        order.erase(first, first + std::ptrdiff_t(move->count));
+        order.insert(order.begin() + std::ptrdiff_t(move->to), block.begin(), block.end());
+    }
+    return layout.dragOffsets(order, from, int(blockEnd) - from, m_drag.pointer - m_drag.grab);
+}
+std::optional<TrackList::TrackMove> TrackList::endTrackDrag()
+{
+    const auto drag = m_drag;
+    m_drag = {};
+    if (drag.trackId < 0) return {};
+    return trackMove(drag.trackId, drag.row);
+}
 bool TrackList::canMoveOutOfFolder(int id) const
 {
     const int from = indexOfTrack(id);
@@ -397,6 +434,44 @@ int TrackList::addInstrumentTrackOfType(const std::string& type)
     const int id = startTrack(m_project.addTrack(TrackKind::Instrument, name + ' ' + std::to_string(++m_instrumentNumbers[type]), type));
     if (m_selectedTrackId < 0) m_selectedTrackId = id;
     return id;
+}
+bool TrackList::canChangeInstrument(int id) const
+{
+    const auto* track = m_project.findTrack(id);
+    return track && track->kind == TrackKind::Instrument && isInstrumentType(track->type);
+}
+std::vector<TrackList::TrackChoice> TrackList::changeInstrumentChoices(int id, const std::string& group) const
+{
+    if (!canChangeInstrument(id)) return {};
+    auto choices = group.empty() ? instrumentChoices() : variantChoices(group);
+    if (group.empty())                                     // the Chords track, listed on its own in "+"
+        for (const auto& entry : instrumentcatalog::instruments())
+            if (entry.ownKind) choices.push_back({std::string(entry.id), std::string(entry.name), false});
+    const auto& type = m_project.findTrack(id)->type;
+    for (auto& choice : choices) choice.current = !choice.hasChildren && choice.id == type;
+    return choices;
+}
+std::string TrackList::instrumentPage(int id) const
+{
+    const auto* track = m_project.findTrack(id);
+    if (!track) return {};
+    const auto pages = track->fixedPages();
+    return pages.empty() ? std::string() : pages.front();
+}
+TrackList::Change TrackList::changeInstrument(int id, const std::string& type)
+{
+    if (!canChangeInstrument(id) || trackLocked(id) || !isInstrumentType(type) || m_project.findTrack(id)->type == type) return {};
+    const auto* track = m_project.findTrack(id);
+    const auto* before = instrumentcatalog::find(track->type);
+    const std::string prefix = std::string(before->name) + ' ';
+    const std::string_view number = std::string_view(track->name).substr(std::min(prefix.size(), track->name.size()));
+    const bool ownName = track->name.starts_with(prefix) && !number.empty()
+        && std::all_of(number.begin(), number.end(), [](char c) { return c >= '0' && c <= '9'; });
+    const std::string name = ownName ? std::string(instrumentcatalog::find(type)->name) + ' ' + std::to_string(m_instrumentNumbers[type] + 1)
+                                     : std::string();
+    if (!m_project.setTrackInstrument(id, type, name)) return {};
+    if (ownName) ++m_instrumentNumbers[type];
+    return {true, true};
 }
 int TrackList::indexOfTrack(int id) const
 {

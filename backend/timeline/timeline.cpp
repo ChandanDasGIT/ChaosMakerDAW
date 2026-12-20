@@ -17,6 +17,8 @@ void Timeline::setMeter(int numerator, int denominator)
 }
 void Timeline::setBpm(double bpm) { if (std::isfinite(bpm) && bpm > 0) m_bpm = bpm; }
 void Timeline::setSnapMode(int mode) { if (mode >= 0 && mode <= 6) m_snapMode = mode; }
+bool Timeline::snapOn() const { return m_snapMode != 6; }
+void Timeline::toggleSnap() { m_snapMode = snapOn() ? 6 : 1; }
 double Timeline::snapStep() const
 {
     if (m_snapMode == 6) return 0;

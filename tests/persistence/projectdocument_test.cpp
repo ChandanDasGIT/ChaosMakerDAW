@@ -752,3 +752,40 @@ TEST(projectdocument, wrong_types_and_numbers_that_do_not_fit_are_refused_withou
     CHECK(!ProjectDocument::deserialize(sessionWithClip(
         R"(,"notes":[{"pitch":4294967360,"start":0,"length":1,"velocity":100}])"), loaded, error, 48000.0));
 }
+
+TEST(projectdocument, an_instrument_track_keeps_every_instruments_settings_after_reopening)
+{
+    Project project;
+    project.tempo().set(120.0, 4, 4, 48000.0);
+    auto& t = project.addTrack(TrackKind::Instrument, "Piano 1", "Piano");
+    piano::Settings ps; ps.volumeDb = -7.0;
+    CHECK(project.setTrackPiano(t.id, ps));
+    chords::Settings cs; cs.instrument = chords::InstrumentSteel;
+    CHECK(project.setTrackChords(t.id, cs));                        // not a Chords track: its page stays
+    CHECK(t.effects.size() == 1 && t.effects[0].type == "piano");
+    acousticguitar::Settings steel; steel.release = 0.9;
+    CHECK(project.setTrackChordsGuitar(t.id, chords::InstrumentSteel, steel));
+    CHECK(project.setTrackInstrument(t.id, "Synth", "Synth 1"));
+    synth::Settings ss = t.synth; ss.mode = synth::PlayMode::Legato;
+    CHECK(project.setTrackSynth(t.id, ss));
+
+    const std::string jsonStr = ProjectDocument::serialize(project, {}, {""});
+    ProjectFileContent loaded;
+    std::string error;
+    CHECK(ProjectDocument::deserialize(jsonStr, loaded, error, 48000.0));
+    auto& again = loaded.project;
+    const int id = again.tracks()[0]->id;
+    const auto* back = again.findTrack(id);
+    CHECK(back->type == "Synth" && back->synth.mode == synth::PlayMode::Legato);
+    CHECK(back->effects.size() == 1 && back->effects[0].type == "synth");
+    CHECK(back->piano.volumeDb == -7.0);                            // kept although it plays the synth
+    CHECK(back->chords.instrument == chords::InstrumentSteel);
+    CHECK(std::abs(back->chordsGuitars[0].release - steel.release) < 1e-6);
+    CHECK(again.setTrackInstrument(id, "Piano"));
+    CHECK(again.findTrack(id)->piano.volumeDb == -7.0 && again.findTrack(id)->effects[0].type == "piano");
+
+    // An Audio track saves no instrument settings.
+    Project audio;
+    audio.addTrack(TrackKind::Audio, "Audio 1", "Audio");
+    CHECK(ProjectDocument::serialize(audio, {}, {""}).find("\"piano\"") == std::string::npos);
+}

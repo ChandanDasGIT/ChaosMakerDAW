@@ -11,10 +11,12 @@ RowLayout {
     property bool recording: root.transport ? root.transport.recording : false
     property bool repeating: root.transport ? root.transport.repeating : false
     property bool punching: root.transport ? !!root.transport.punch : false
+    property bool snapOn: false                    // the timeline's magnet, bound in by the window
     readonly property var focusedItem: Window.window ? Window.window.activeFocusItem : null
     readonly property bool editingText: focusedItem instanceof TextInput || focusedItem instanceof TextEdit
 
     signal transportAction(string action)
+    signal snapToggled()
 
     PlaybackControlsWrap {
         id: playbackBridge
@@ -44,6 +46,15 @@ RowLayout {
         enabled: root.visible && root.enabled && !root.editingText && !EngineController.projectLoading
         autoRepeat: false
         onActivated: playbackBridge.transportAction("punch")
+    }
+
+    // Snap to grid on / off (no key by default), like the magnet button below.
+    Shortcut {
+        sequence: Shortcuts.keys["transport.snap"]
+        context: Qt.WindowShortcut
+        enabled: root.visible && root.enabled && !root.editingText && !EngineController.projectLoading
+        autoRepeat: false
+        onActivated: root.snapToggled()
     }
 
     // Go to start (restMap G16; W by default), like the button below.
@@ -106,6 +117,34 @@ RowLayout {
             ToolTip.text: hintText
             ToolTip.delay: 450
         }
+    }
+
+    // The magnet: snap to grid on / off, drawn like the buttons above.
+    ToolButton {
+        id: snapButton
+        objectName: "transport_snap"
+        readonly property string hintText: "Snap to grid" + (Shortcuts.texts["transport.snap"] ? " (" + Shortcuts.texts["transport.snap"] + ")" : "")
+        Accessible.name: hintText
+        Layout.preferredWidth: 32
+        Layout.preferredHeight: 30
+        contentItem: Item {
+            MagnetIcon {
+                anchors.centerIn: parent
+                width: 14; height: 14
+                color: root.snapOn ? Theme.accent : (snapButton.hovered ? Theme.text : Theme.textMuted)
+            }
+        }
+        background: Rectangle {
+            radius: Theme.controlRadius
+            color: snapButton.down ? Theme.transport.buttonPressed
+                 : root.snapOn ? Theme.accentBg
+                 : snapButton.hovered ? Theme.transport.buttonHover : "transparent"
+            border.color: root.snapOn ? Theme.accent : "transparent"
+        }
+        onClicked: root.snapToggled()
+        ToolTip.visible: hovered
+        ToolTip.text: hintText
+        ToolTip.delay: 450
     }
 
     // The readout: the time and the musical position side by side in one dark panel.

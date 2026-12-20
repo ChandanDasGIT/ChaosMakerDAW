@@ -107,7 +107,7 @@ TEST(synthjson, project_files_save_and_load_a_synth_track)
     const auto json = persistence::ProjectDocument::serialize(project, {}, {"", ""});
     const auto parsed = nlohmann::json::parse(json);
     CHECK(parsed["project"]["tracks"][0].contains("synth"));
-    CHECK(!parsed["project"]["tracks"][1].contains("synth"));         // only Synth tracks
+    CHECK(parsed["project"]["tracks"][1].contains("synth"));          // every instrument track keeps every instrument's
 
     persistence::ProjectFileContent loaded;
     std::string error;

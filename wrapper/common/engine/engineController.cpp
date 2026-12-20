@@ -27,6 +27,7 @@
 #include "common/trackEffectsPanel/effectchain.h"
 #include "common/processor/trackinput.h"
 
+#include "trackList/trackmeter.h"
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -49,11 +50,12 @@
 namespace {
 
 // A new instrument for a track type, prepared before anything can run it.
-std::shared_ptr<Processor> preparedInstrument(const std::string& type, double rate, int frames)
+void prepareInstrument(SnapshotBuilder::TrackEffects& fx, const std::string& type, double rate, int frames)
 {
     auto instrument = createInstrument(type);
     if (instrument) instrument->prepare(rate, frames);
-    return instrument;
+    fx.instrument = std::move(instrument);
+    fx.instrumentType = type;
 }
 
 QString qtext(std::string_view v) { return QString::fromUtf8(v.data(), qsizetype(v.size())); }
@@ -131,6 +133,12 @@ EngineController::EngineController(std::unique_ptr<AudioDevice> device, bool dis
             }
             levels["leftDb"]=levels["outputLeftDb"]; levels["rightDb"]=levels["outputRightDb"];
             levels["leftClip"]=levels["outputLeftClip"]; levels["rightClip"]=levels["outputRightClip"];
+            // The track card's meter (its output, or its input while armed or monitoring).
+            if (const auto* track = m_project ? m_project->project().findTrack(id) : nullptr) {
+                const QString from = qtext(trackmeter::source(*track));
+                levels["meterLeftDb"]=levels[from+"LeftDb"]; levels["meterRightDb"]=levels[from+"RightDb"];
+                levels["meterLeftClip"]=levels[from+"LeftClip"]; levels["meterRightClip"]=levels[from+"RightClip"];
+            }
             trackLevels[key]=levels;
         }
         m_trackLevels=trackLevels;
@@ -275,7 +283,7 @@ void EngineController::bindTrackEffects(int trackId, GuitarSuiteModel* model)
     if (m_project) {
         const auto* track = m_project->project().findTrack(trackId);
         if (track && track->kind == TrackKind::Instrument && !fx.instrument)
-            fx.instrument = preparedInstrument(track->type, rate, frames);
+            prepareInstrument(fx, track->type, rate, frames);
     }
     connect(fx.model, &GuitarSuiteModel::inputTrimDbChanged, this, [this, trackId] {
         auto& fx = m_trackEffects.at(trackId);
@@ -316,7 +324,8 @@ void EngineController::syncTrackEffects()
         // Only a new instrument is prepared: an existing one may be playing on the audio thread.
         if (track->kind == TrackKind::Instrument) {
             auto& fx = m_trackEffects[track->id];
-            if (!fx.instrument) fx.instrument = preparedInstrument(track->type, rate, frames);
+            if (enginerules::needsNewInstrument(fx.instrument != nullptr, fx.instrumentType, track->type))
+                prepareInstrument(fx, track->type, rate, frames);
         }
         // Mixing plugins (restMap G7) are made when they first go on the chain.
         std::vector<std::string> types;
@@ -496,7 +505,7 @@ bool EngineController::setBufferSize(int frames)
         fx.model->configure(m_engine->sampleRate(), frames);
         if (fx.instrument && m_project) {
             if (const auto* track = m_project->project().findTrack(id))
-                fx.instrument = preparedInstrument(track->type, m_engine->sampleRate(), frames);
+                prepareInstrument(fx, track->type, m_engine->sampleRate(), frames);
         }
     }
     syncTrackEffects();

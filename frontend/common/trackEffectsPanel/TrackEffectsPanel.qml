@@ -36,6 +36,9 @@ Window {
     // What "+ Add FX" offers; re-read whenever the chain changes.
     readonly property var addableEffects: (root.effects, root.trackModel && root.trackId >= 0
                                            ? root.trackModel.addableEffects(root.trackId) : [])
+    // Only an instrument track has the Change instrument button (the backend says which).
+    readonly property bool canChangeInstrument: (root.trackType, !!root.trackModel && root.trackId >= 0
+                                                 && root.trackModel.canChangeInstrument(root.trackId))
 
     TrackEffectsPanelWrap {
         id: panelBridge
@@ -298,58 +301,86 @@ Window {
                         }
                     }
                     }
-                    PanelButton {
-                        id: addEffectButton
-                        objectName: "addEffectButton"
-                        text: Icons.plus + " Add FX"
-                        enabled: root.addableEffects.length > 0
-                        tooltip: enabled ? "Add an effect to this track" : "Every available effect is on this track"
-                        onClicked: addEffectPopup.open()
-                        Popup {
-                            id: addEffectPopup
-                            objectName: "addEffectPopup"
-                            y: addEffectButton.height + 4
-                            width: 196
-                            padding: 6
-                            background: Rectangle { color: Theme.popupBg; border.color: Theme.popupBorder; radius: Theme.panelRadius }
-                            // The list scrolls when it is taller than the room under the button
-                            // (the mixing plugins made it long).
-                            contentItem: Flickable {
-                                id: addEffectList
-                                objectName: "addEffectList"
-                                implicitWidth: 184
-                                implicitHeight: Math.min(effectColumn.implicitHeight,
-                                    Math.max(140, root.height - addEffectButton.mapToItem(null, 0, addEffectButton.height).y - 32))
-                                contentHeight: effectColumn.implicitHeight
-                                clip: true
-                                boundsBehavior: Flickable.StopAtBounds
-                                ScrollBar.vertical: ScrollBar { policy: addEffectList.contentHeight > addEffectList.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
-                              Column {
-                                id: effectColumn
-                                spacing: 2
-                                Repeater {
-                                    model: root.addableEffects
-                                    delegate: ItemDelegate {
-                                        required property var modelData
-                                        objectName: "addEffect_" + modelData.type
-                                        width: 184
-                                        implicitHeight: 44
-                                        onClicked: {
-                                            // Adding rebuilds this list (and this row), so take what we need first.
-                                            const type = modelData.type, bridge = panelBridge, model = root.trackModel
-                                            addEffectPopup.close()
-                                            if (model.addTrackEffect(root.trackId, type) > 0) bridge.selectEffect(type)
-                                        }
-                                        background: Rectangle { radius: Theme.controlRadius; color: parent.hovered ? Theme.effects.itemHover : "transparent" }
-                                        contentItem: Column {
-                                            spacing: 2
-                                            Text { text: modelData.title; color: Theme.text; font.pixelSize: Theme.bodySize; font.bold: true }
-                                            Text { text: modelData.subtitle; color: Theme.textMuted; font.pixelSize: Theme.captionSize }
+                    RowLayout {
+                        spacing: 6
+                        PanelButton {
+                            id: addEffectButton
+                            objectName: "addEffectButton"
+                            text: Icons.plus + " Add FX"
+                            enabled: root.addableEffects.length > 0
+                            tooltip: enabled ? "Add an effect to this track" : "Every available effect is on this track"
+                            onClicked: addEffectPopup.open()
+                            Popup {
+                                id: addEffectPopup
+                                objectName: "addEffectPopup"
+                                y: addEffectButton.height + 4
+                                width: 196
+                                padding: 6
+                                background: Rectangle { color: Theme.popupBg; border.color: Theme.popupBorder; radius: Theme.panelRadius }
+                                // The list scrolls when it is taller than the room under the button
+                                // (the mixing plugins made it long).
+                                contentItem: Flickable {
+                                    id: addEffectList
+                                    objectName: "addEffectList"
+                                    implicitWidth: 184
+                                    implicitHeight: Math.min(effectColumn.implicitHeight,
+                                        Math.max(140, root.height - addEffectButton.mapToItem(null, 0, addEffectButton.height).y - 32))
+                                    contentHeight: effectColumn.implicitHeight
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    ScrollBar.vertical: ScrollBar { policy: addEffectList.contentHeight > addEffectList.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                                  Column {
+                                    id: effectColumn
+                                    spacing: 2
+                                    Repeater {
+                                        model: root.addableEffects
+                                        delegate: ItemDelegate {
+                                            required property var modelData
+                                            objectName: "addEffect_" + modelData.type
+                                            width: 184
+                                            implicitHeight: 44
+                                            onClicked: {
+                                                // Adding rebuilds this list (and this row), so take what we need first.
+                                                const type = modelData.type, bridge = panelBridge, model = root.trackModel
+                                                addEffectPopup.close()
+                                                if (model.addTrackEffect(root.trackId, type) > 0) bridge.selectEffect(type)
+                                            }
+                                            background: Rectangle { radius: Theme.controlRadius; color: parent.hovered ? Theme.effects.itemHover : "transparent" }
+                                            contentItem: Column {
+                                                spacing: 2
+                                                Text { text: modelData.title; color: Theme.text; font.pixelSize: Theme.bodySize; font.bold: true }
+                                                Text { text: modelData.subtitle; color: Theme.textMuted; font.pixelSize: Theme.captionSize }
+                                            }
                                         }
                                     }
+                                  }
                                 }
-                              }
                             }
+                        }
+                        // The track's instrument is not an effect: this picks another one (as "+ > Instrument").
+                        PanelButton {
+                            id: changeInstrumentButton
+                            objectName: "changeInstrumentButton"
+                            visible: root.canChangeInstrument
+                            text: "Change instrument"
+                            tooltip: "Play this track with another instrument"
+                            onClicked: changeInstrumentPicker.open()
+                        }
+                    }
+                    InstrumentPicker {
+                        id: changeInstrumentPicker
+                        objectName: "changeInstrumentPopup"
+                        startStage: "instrument"
+                        namePrefix: "changeInstrument"
+                        choicePrefix: "changeInstrument_"
+                        trackModel: root.trackModel
+                        listFor: function(stage, group) {
+                            if (!root.trackModel) return []
+                            return root.trackModel.changeInstrumentChoices(root.trackId, stage === "variant" && group ? group.id : "")
+                        }
+                        onPicked: id => {
+                            const model = root.trackModel, bridge = panelBridge, track = root.trackId
+                            if (model && model.changeInstrument(track, id)) bridge.selectEffect(model.instrumentPage(track))
                         }
                     }
                     Item { Layout.fillHeight: true }

@@ -7,6 +7,10 @@
 namespace enginerules {
 
 double deviceRate(double reported) noexcept { return reported > 1000.0 ? reported : 48000.0; }
+bool needsNewInstrument(bool hasInstrument, std::string_view madeFor, std::string_view trackType) noexcept
+{
+    return !hasInstrument || madeFor != trackType;
+}
 int bufferFrames(int captureFrames) noexcept { return std::max(128, captureFrames); }
 int configuredFrames(int captureFrames) noexcept { return captureFrames > 0 ? captureFrames : 128; }
 

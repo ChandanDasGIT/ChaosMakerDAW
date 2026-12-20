@@ -125,7 +125,7 @@ TEST(piano, zones_follow_the_settings_and_keep_the_pedal_live)
     CHECK(res && soft && loud);
     if (!res || !soft || !loud) return;
     CHECK(res->liveCc == 64 && res->liveLo == 65);                 // only with the pedal down
-    CHECK(soft->cutoffHz == 1000.0f && loud->cutoffHz == 0.0f);
+    CHECK(soft->cutoffHz == 0.0f && loud->cutoffHz == 0.0f);         // the map's soft-layer low-pass is dropped
     CHECK(loud->releaseCc == 64 && loud->dynamicRelease && loud->sustainCc == 90 && loud->notePolyphony == 1);
     CHECK_NEAR(loud->release, 0.5 + 2.0 * 0.35, 1e-4);             // release 0.35 of 2 s
     CHECK_NEAR(loud->releaseFor(127), 0.5 + 0.7 + 15.0, 1e-3);
@@ -145,7 +145,12 @@ TEST(piano, zones_follow_the_settings_and_keep_the_pedal_live)
     if (!l2 || !s2 || !r2) return;
     CHECK(l2->loKey == 58 && l2->hiKey == 58 && l2->rootKey == 58);
     CHECK_NEAR(l2->volumeDb, piano::TrimDb - 6.0, 1e-3);
-    CHECK(l2->cutoffHz == 1000.0f && s2->cutoffHz == 1000.0f);     // brightness 0: 1 kHz, soft stays 1 kHz
+    CHECK(l2->cutoffHz == 1000.0f && s2->cutoffHz == 1000.0f);     // brightness 0: 1 kHz on every layer
+    s.brightness = 0.6;
+    const auto mid = piano::buildZones(map, s, cache);
+    const float midHz = float(piano::brightnessCutoff(0.6));
+    CHECK(zoneOf(mid, 47000)->cutoffHz == midHz && zoneOf(mid, 48000)->cutoffHz == midHz);
+    s.brightness = 0.0;
     CHECK_NEAR(l2->release, 0.5 + 2.0, 1e-3);
     CHECK_NEAR(r2->volumeDb, piano::TrimDb - 6.0 + 20.0 * std::log10(0.5), 1e-2);   // half the resonance
     s.resonance = 0.0;                                             // none: the layer is left out

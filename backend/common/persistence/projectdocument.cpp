@@ -155,21 +155,21 @@ std::string ProjectDocument::serialize(const Project& project,
             for (const auto& [type, settings] : track->mixEffects) mix[type] = mixfxjson::toJson(settings);
             trackObj["mixEffects"] = std::move(mix);
         }
-        if (track->type == "Harmonium") trackObj["harmonium"] = harmoniumjson::toJson(track->harmonium);
-        if (track->type == "Drums") trackObj["drumkit"] = drumkitjson::toJson(track->drumkit);
-        if (track->type == "Electronic Drums")
+        // An instrument track keeps every instrument's settings (Change instrument brings them
+        // back after reopening too).
+        if (track->kind == TrackKind::Instrument) {
+            trackObj["harmonium"] = harmoniumjson::toJson(track->harmonium);
+            trackObj["drumkit"] = drumkitjson::toJson(track->drumkit);
             trackObj["electrodrums"] = electrodrumsjson::toJson(track->electrodrums);
-        if (track->type == "Piano" || track->type == "Chords") trackObj["piano"] = pianojson::toJson(track->piano);
-        if (track->type == "Chords") {
+            trackObj["piano"] = pianojson::toJson(track->piano);
             trackObj["chords"] = chordsjson::toJson(track->chords);
             trackObj["chordsGuitars"] = {{"steel", acousticjson::toJson(track->chordsGuitars[0])},
                                          {"nylon", acousticjson::toJson(track->chordsGuitars[1])}};
-        }
-        if (track->type == "Synth") trackObj["synth"] = synthjson::toJson(track->synth);
-        if (track->type == "Bass Guitar") trackObj["bass"] = bassjson::toJson(track->bass);
-        if (track->type == "Acoustic Guitar" || track->type == "Nylon Guitar")
+            trackObj["synth"] = synthjson::toJson(track->synth);
+            trackObj["bass"] = bassjson::toJson(track->bass);
             trackObj["acousticGuitar"] = acousticjson::toJson(track->acousticGuitar);
-        if (track->type == "Strings") trackObj["strings"] = stringsjson::toJson(track->strings);
+            trackObj["strings"] = stringsjson::toJson(track->strings);
+        }
         json effectsList = json::array();
         for (const auto& slot : track->effects) effectsList.push_back(slot.type);
         trackObj["effects"] = std::move(effectsList);   // insert effects in chain order (plan 6.1)
@@ -479,7 +479,7 @@ bool readDocument(std::string_view jsonStr,
         if (item.contains("acousticGuitar")) {
             acousticguitar::Settings settings;
             if (!acousticjson::fromJson(item["acousticGuitar"], settings, error)) return false;
-            candidate.setTrackAcousticGuitar(track.id, settings);
+            candidate.storeTrackAcousticGuitar(track.id, settings);
         }
         // Optional: files saved before the sampled strings keep the defaults.
         if (item.contains("strings")) {

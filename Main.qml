@@ -218,6 +218,8 @@ Window {
             trackModel: window.projectTracks
             snapMode: timeline.snapMode
             onSnapModeEdited: value => timeline.snapMode = value
+            snapOn: timeline.snapOn
+            onSnapToggled: timeline.toggleSnap()
             ripple: timeline.ripple
             onRippleEdited: on => timeline.rippleEdited(on)
             Layout.fillWidth: true

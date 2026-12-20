@@ -13,6 +13,10 @@ double deviceRate(double reported) noexcept;             // 48 kHz until the dev
 int bufferFrames(int captureFrames) noexcept;            // at least 128 frames
 int configuredFrames(int captureFrames) noexcept;        // the device's, or 128 before it reports
 
+// An instrument track needs a new instrument when it has none or its type changed (Change
+// instrument); an existing one of the right type may be playing and is kept.
+bool needsNewInstrument(bool hasInstrument, std::string_view madeFor, std::string_view trackType) noexcept;
+
 // A meter's reading: the new peak in dB, or the last one falling by MeterFallDb.
 constexpr double MeterFloorDb = -120.0, MeterFallDb = 1.2;
 double meterDb(float peak, double previousDb) noexcept;

@@ -24,6 +24,7 @@ public:
     struct TrackEffects {
         std::shared_ptr<TrackMeters> meters = std::make_shared<TrackMeters>();
         std::shared_ptr<Processor> instrument;
+        std::string instrumentType;   // the track type `instrument` was made for
         std::shared_ptr<TrackInput> input;
         std::shared_ptr<TrackInput> playbackInput;
         // The track's EQ effect (monitor and playback instances); runs only when "eq" is on

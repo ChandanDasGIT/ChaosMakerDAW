@@ -68,6 +68,7 @@ const std::vector<ShortcutMap::Action>& ShortcutMap::actions()
         {"transport.goToStart", "Go to start", "Transport", Context::Main, "W"},
         {"transport.tapTempo", "Tap tempo", "Transport", Context::Main, "Shift+T"},
         {"transport.punch", "Punch on / off", "Transport", Context::Main, ""},
+        {"transport.snap", "Snap to grid on / off", "Transport", Context::Main, ""},
 
         {"timeline.split", "Split clip at the playhead", "Timeline", Context::Main, "S"},
         {"timeline.nudgeLeft", "Nudge clips left", "Timeline", Context::Main, "Left"},

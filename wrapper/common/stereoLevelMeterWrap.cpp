@@ -1,5 +1,5 @@
 #include "stereoLevelMeterWrap.h"
-#include "mixerPanel/stereoLevelMeter/levelscale.h"
+#include "common/stereoLevelMeter/levelscale.h"
 
 double StereoLevelMeterWrap::normalizedFor(double db) const noexcept
 {

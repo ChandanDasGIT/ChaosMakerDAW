@@ -64,6 +64,11 @@ public:
     int takeLaneAt(double y) const noexcept;
     double totalHeight() const noexcept { return rowTop(count()); }
     std::vector<double> rowTops() const;          // count() + 1 values; the last is the total
+    // A track drag (live reorder): how far each row is drawn from its place, in row order. The
+    // rows stand in `order` (each entry a row, top to bottom), and the dragged block's rows
+    // [from, from + n) follow the pointer with their first row's top at `pointerTop` (kept
+    // inside the list). All zeros for an order that does not fit.
+    std::vector<double> dragOffsets(const std::vector<int>& order, int from, int n, double pointerTop) const;
 
     // The row a y belongs to, its envelope lane included. Past the last row (or above the
     // first) it continues at trackHeight steps, like a plain floor(y / trackHeight).

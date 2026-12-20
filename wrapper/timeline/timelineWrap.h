@@ -12,6 +12,7 @@ class TimelineWrap : public QObject {
     QML_ELEMENT
     Q_PROPERTY(TrackListModelWrap* trackModel READ trackModel WRITE setTrackModel NOTIFY trackModelChanged)
     Q_PROPERTY(int snapMode READ snapMode WRITE setSnapMode NOTIFY stateChanged)
+    Q_PROPERTY(bool snapOn READ snapOn NOTIFY stateChanged)
     // The magnets for the playhead and the time selection (Preferences > Timeline).
     Q_PROPERTY(bool snapPlayhead READ snapPlayhead WRITE setSnapPlayhead NOTIFY stateChanged)
     Q_PROPERTY(bool snapSelection READ snapSelection WRITE setSnapSelection NOTIFY stateChanged)
@@ -65,6 +66,8 @@ public:
     void setTrackModel(TrackListModelWrap* tracks);
     int snapMode() const { return m_timeline.snapMode(); }
     void setSnapMode(int mode) { m_timeline.setSnapMode(mode); emit stateChanged(); }
+    bool snapOn() const { return m_timeline.snapOn(); }
+    Q_INVOKABLE void toggleSnap() { m_timeline.toggleSnap(); emit stateChanged(); }
     bool snapPlayhead() const { return m_timeline.snapPlayhead(); }
     void setSnapPlayhead(bool on) { if (on != snapPlayhead()) { m_timeline.setSnapPlayhead(on); emit stateChanged(); } }
     bool snapSelection() const { return m_timeline.snapSelection(); }

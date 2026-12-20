@@ -23,6 +23,8 @@ class TrackListModelWrap : public QAbstractListModel {
     Q_PROPERTY(QString eqPresetError READ eqPresetError NOTIFY eqPresetErrorChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(int selectedTrackId READ selectedTrackId WRITE selectTrack NOTIFY selectedTrackChanged)
+    // The selected track's row (-1: none); follows moves, so the views highlight the right row.
+    Q_PROPERTY(int selectedRow READ selectedRow NOTIFY selectedRowChanged)
     // Semitones the selected track's instrument moves its notes (Track::keyShift: the harmonium's
     // scale changer); the floating piano shows what sounds. 0 with no track selected.
     Q_PROPERTY(int selectedKeyShift READ selectedKeyShift NOTIFY selectedKeyShiftChanged)
@@ -61,6 +63,11 @@ class TrackListModelWrap : public QAbstractListModel {
     Q_PROPERTY(double trackRowHeight READ trackRowHeight WRITE setTrackRowHeight NOTIFY layoutChanged)
     Q_PROPERTY(double envelopeLaneHeight READ envelopeLaneHeight WRITE setEnvelopeLaneHeight NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList rowTops READ rowTops NOTIFY layoutChanged)
+    // Live track reorder: each row's drawn offset from its place (0 without a drag) and the
+    // dragged track (-1: none).
+    Q_PROPERTY(QVariantList dragOffsets READ dragOffsets NOTIFY trackDragChanged)
+    Q_PROPERTY(int draggedTrackId READ draggedTrackId NOTIFY trackDragChanged)
+    Q_PROPERTY(int draggedRow READ draggedRow NOTIFY trackDragChanged)
     Q_PROPERTY(double layoutHeight READ layoutHeight NOTIFY layoutChanged)
     // Each row's own heights (restMap U9), count values each: the track part and its envelope lane.
     Q_PROPERTY(QVariantList trackHeights READ trackHeights NOTIFY layoutChanged)
@@ -198,8 +205,17 @@ public:
     Q_INVOKABLE int addInstrumentTrackOfType(const QString& instrumentType);
     Q_INVOKABLE bool removeTrack(int trackId);
     Q_INVOKABLE bool moveTrack(int trackId, int destinationRow);
+    Q_INVOKABLE bool beginTrackDrag(int trackId, double pressY);   // y in the list
+    Q_INVOKABLE bool dragTrackTo(double y);
+    Q_INVOKABLE bool endTrackDrag();                               // makes the move
+    Q_INVOKABLE void cancelTrackDrag();                            // ends it with no move
     // Folder tracks: [{id, name}] of the folders a track can go into, and the moves.
     Q_INVOKABLE QVariantList folderTargets(int trackId) const;
+    Q_INVOKABLE bool canChangeInstrument(int trackId) const;
+    // The Change instrument picker's list: [{id, name, hasChildren, current}] (group "": the instruments).
+    Q_INVOKABLE QVariantList changeInstrumentChoices(int trackId, const QString& group) const;
+    Q_INVOKABLE bool changeInstrument(int trackId, const QString& type);
+    Q_INVOKABLE QString instrumentPage(int trackId) const;   // the FX page of its instrument
     Q_INVOKABLE bool moveIntoFolder(int trackId, int folderId);
     Q_INVOKABLE bool moveOutOfFolder(int trackId);
     Q_INVOKABLE bool setFolderCollapsed(int trackId, bool collapsed);
@@ -416,6 +432,10 @@ public:
     double envelopeLaneHeight() const { return m_layout.envelopeHeight(); }
     void setEnvelopeLaneHeight(double height);
     QVariantList rowTops() const;
+    QVariantList dragOffsets() const;
+    int draggedTrackId() const { return m_state.draggedTrackId(); }
+    int selectedRow() const { return m_state.selectedRow(); }
+    int draggedRow() const { return m_state.indexOfTrack(m_state.draggedTrackId()); }
     double layoutHeight() const { return m_layout.totalHeight(); }
     QVariantList trackHeights() const;
     QVariantList envelopeHeights() const;
@@ -467,6 +487,8 @@ signals:
     void masterVolumeChanged();
     void masterMutedChanged();
     void layoutChanged();
+    void trackDragChanged();
+    void selectedRowChanged();
     void masterChanged();
 
 private:
@@ -503,8 +525,11 @@ private:
     TrackList::AudioMap& m_audio = m_state.audio();
     TrackList::MediaPaths& m_mediaPaths = m_state.mediaPaths();
     int m_notifiedTrackId = -1;
+    int m_notifiedSelectedRow = -1;
     int m_notifiedKeyShift = 0;
     void syncKeyShift();
+    void syncSelectedRow();
+    void notifyInstrumentChanged(int trackId);
     int m_notifiedClipId = -1;
     // The history as last announced (restMap G16): undoHistoryChanged only when it differs.
     void syncUndoHistory();

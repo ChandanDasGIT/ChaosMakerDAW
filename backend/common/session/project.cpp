@@ -468,7 +468,7 @@ bool Project::setTrackAcousticGuitar(int id, const acousticguitar::Settings& set
 bool Project::setTrackChordsGuitar(int id, int instrument, const acousticguitar::Settings& settings)
 {
     auto* track = findTrack(id);
-    if (!track || track->type != "Chords" || (instrument != chords::InstrumentSteel && instrument != chords::InstrumentNylon))
+    if (!track || track->kind != TrackKind::Instrument || (instrument != chords::InstrumentSteel && instrument != chords::InstrumentNylon))
         return false;
     track->chordsGuitars[instrument == chords::InstrumentNylon ? 1 : 0] = acousticguitar::sanitize(settings);
     return true;
@@ -482,6 +482,67 @@ bool Project::setTrackStrings(int id, const strings::Settings& settings)
     return true;
 }
 
+bool Project::setTrackInstrument(int id, const std::string& type, const std::string& name)
+{
+    auto* track = findTrack(id);
+    if (!track || track->kind != TrackKind::Instrument || !instrumentcatalog::find(type)) return false;
+    if (track->type == type) return true;
+    ClipEdit edit;
+    edit.label = "Change instrument";
+    edit.instrumentEdit = ClipEdit::InstrumentEdit{id, {track->type, track->name, track->effects}, {}};
+    const auto oldPages = track->fixedPages();
+    track->type = type;
+    const auto newPages = track->fixedPages();
+    const auto oldEffects = track->effects;
+    std::vector<TrackEffectSlot> chain;
+    bool placed = false;
+    const auto placeNew = [&] {   // a page both types have keeps its slot (a GuitarSuite's pedals)
+        for (const auto& page : newPages) {
+            const auto kept = std::find_if(oldEffects.begin(), oldEffects.end(), [&](const auto& slot) { return slot.type == page; });
+            chain.push_back(kept != oldEffects.end() ? *kept : TrackEffectSlot{m_nextEffectId++, page});
+        }
+        placed = true;
+    };
+    for (auto& slot : track->effects) {
+        if (std::find(oldPages.begin(), oldPages.end(), slot.type) != oldPages.end()) {
+            if (!placed) placeNew();
+            continue;
+        }
+        chain.push_back(std::move(slot));
+    }
+    if (!placed) {   // the old type had no pages on the chain: the new ones go first
+        std::vector<TrackEffectSlot> added = std::move(chain);
+        chain.clear();
+        placeNew();
+        for (auto& slot : added) chain.push_back(std::move(slot));
+    }
+    track->effects = std::move(chain);
+    if (!name.empty()) track->name = name;
+    edit.instrumentEdit->after = {track->type, track->name, track->effects};
+    pushHistory(std::move(edit));
+    return true;
+}
+
+std::optional<int> Project::undoChangesInstrument() const
+{
+    if (!canUndo() || !m_history[m_historyPosition - 1].instrumentEdit) return {};
+    return m_history[m_historyPosition - 1].instrumentEdit->trackId;
+}
+
+std::optional<int> Project::redoChangesInstrument() const
+{
+    if (!canRedo() || !m_history[m_historyPosition].instrumentEdit) return {};
+    return m_history[m_historyPosition].instrumentEdit->trackId;
+}
+
+bool Project::storeTrackAcousticGuitar(int id, const acousticguitar::Settings& settings)
+{
+    auto* track = findTrack(id);
+    if (!track) return false;
+    track->acousticGuitar = acousticguitar::sanitize(settings);
+    return true;
+}
+
 bool Project::setTrackChords(int id, const chords::Settings& settings)
 {
     auto* track = findTrack(id);
@@ -489,7 +550,7 @@ bool Project::setTrackChords(int id, const chords::Settings& settings)
     const auto before = Track::chordsPage(track->chords.instrument);
     track->chords = chords::sanitize(settings);
     const auto after = Track::chordsPage(track->chords.instrument);
-    if (before != after)                                   // the instrument's page follows it
+    if (before != after && track->type == "Chords")        // the instrument's page follows it
         for (auto& slot : track->effects)
             if (slot.type == before) { slot = {m_nextEffectId++, after}; break; }
     return true;
@@ -1089,6 +1150,13 @@ int Project::undo()
     if (!canUndo()) return -1;
     auto& edit = m_history[--m_historyPosition];
     if (edit.markerEdit) { m_markers = edit.markerEdit->first; return 0; }
+    if (edit.instrumentEdit) {
+        if (auto* track = findTrack(edit.instrumentEdit->trackId)) {
+            const auto& side = edit.instrumentEdit->before;
+            track->type = side.type; track->name = side.name; track->effects = side.effects;
+        }
+        return edit.instrumentEdit->trackId;
+    }
     if (!edit.addedTrackIds.empty()) {   // an import: the tracks go, kept for redo
         edit.addedTracks.clear();
         for (int id : edit.addedTrackIds) {
@@ -1121,6 +1189,13 @@ int Project::redo()
     if (!canRedo()) return -1;
     auto& edit = m_history[m_historyPosition++];
     if (edit.markerEdit) { m_markers = edit.markerEdit->second; return 0; }
+    if (edit.instrumentEdit) {
+        if (auto* track = findTrack(edit.instrumentEdit->trackId)) {
+            const auto& side = edit.instrumentEdit->after;
+            track->type = side.type; track->name = side.name; track->effects = side.effects;
+        }
+        return edit.instrumentEdit->trackId;
+    }
     if (!edit.addedTrackIds.empty()) {   // the import again: back at their rows, in reverse
         for (auto it = edit.addedTracks.rbegin(); it != edit.addedTracks.rend(); ++it) {
             const auto index = std::min(it->first, m_tracks.size());

@@ -11,6 +11,7 @@ Rectangle {
     property real bpm: 120
     property int snapMode: 1
     property bool ripple: false
+    property bool snapOn: false
     property bool playing: false
     property bool recording: false
     property bool repeating: false
@@ -21,6 +22,7 @@ Rectangle {
     signal bpmEdited(real value)
     signal snapModeEdited(int value)
     signal rippleEdited(bool on)
+    signal snapToggled()
     signal transportAction(string action)
     // Tap tempo (restMap G17), asked for from Options > Tap tempo and Shift+T: tap in time;
     // a pause over 2 s starts a new count.
@@ -43,6 +45,8 @@ Rectangle {
             recording: root.recording
             repeating: root.repeating
             onTransportAction: action => root.transportAction(action)
+            snapOn: root.snapOn
+            onSnapToggled: root.snapToggled()
         }
 
         // One KEYS switch for the computer keyboard and the floating on-screen piano;

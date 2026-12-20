@@ -40,8 +40,11 @@ std::vector<SampleZone> buildZones(const sfz::Document& map, const Settings& in,
         if (zone.hiKey < 0 || zone.loKey > 127) continue;
         zone.loKey = std::max(zone.loKey, 0);
         zone.hiKey = std::min(zone.hiKey, 127);
-        if (cutoff > 0.0)
-            zone.cutoffHz = zone.cutoffHz > 0.0f ? std::min(zone.cutoffHz, float(cutoff)) : float(cutoff);
+        // The map's own 1 kHz low-pass on the softest layer makes soft notes sound like a synth:
+        // only Brightness filters the piano.
+        zone.cutoffHz = cutoff > 0.0 ? float(cutoff) : 0.0f;
+        zone.resonanceDb = 0.0f;
+        zone.highPass = false;
         zone.volumeDb += float(TrimDb + settings.volumeDb);
         zones.push_back(std::move(zone));
     }

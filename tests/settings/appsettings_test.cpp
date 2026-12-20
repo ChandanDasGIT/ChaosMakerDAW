@@ -116,7 +116,7 @@ TEST(appsettings, file_save_and_load)
 TEST(appsettings, layout_sizes_default_clamp_and_round_trip)
 {
     AppSettings settings;
-    CHECK(settings.trackListWidth() == 230.0);
+    CHECK(settings.trackListWidth() == 244.0);
     CHECK(settings.mixerHeight() == 180.0);
     CHECK(settings.pianoRollDockHeight() == 380.0);
 
@@ -144,7 +144,7 @@ TEST(appsettings, layout_sizes_default_clamp_and_round_trip)
     CHECK(loaded.trackListWidth() == AppSettings::TrackListWidthLimits.max);
 
     loaded.resetToDefaults();
-    CHECK(loaded.trackListWidth() == 230.0 && loaded.mixerHeight() == 180.0 && loaded.pianoRollDockHeight() == 380.0);
+    CHECK(loaded.trackListWidth() == 244.0 && loaded.mixerHeight() == 180.0 && loaded.pianoRollDockHeight() == 380.0);
 }
 
 TEST(appsettings, default_record_mode_is_dry_validated_and_round_trips)

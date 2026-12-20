@@ -27,6 +27,9 @@ public:
     // Where a click or drag at `beat` puts the playhead (never before 0).
     double playheadBeat(double beat) const;
     int snapMode() const { return m_snapMode; }
+    // The transport's magnet: on while the grid is anything but Off; switching it on picks Beats.
+    bool snapOn() const;
+    void toggleSnap();
     double snapStep() const;
     double beatUnit() const { return 4.0 / m_denominator; }
     double secondsPerBeat() const { return 60.0 / m_bpm; }

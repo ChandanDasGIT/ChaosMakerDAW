@@ -6,6 +6,8 @@
 #include "common/session/project.h"
 #include "common/session/takelanes.h"
 
+class TrackLayout;
+
 namespace persistence::chainjson { struct ImportPlan; }
 #include "common/core/audiodata.h"
 
@@ -65,7 +67,7 @@ public:
         double gain = 1;
         std::array<float, 10> eq{};
     };
-    struct TrackChoice { std::string id, name; bool hasChildren; };
+    struct TrackChoice { std::string id, name; bool hasChildren; bool current = false; };   // current: the track's own instrument
 
     Project& project() { return m_project; }
     const Project& project() const { return m_project; }
@@ -138,6 +140,18 @@ public:
     int addInstrumentTrack();
     int addInstrumentTrackOfType(const std::string& type);
     int addFolderTrack();
+    // Change instrument (the FX panel's button): only an instrument track has one.
+    bool canChangeInstrument(int id) const;
+    // Its picker's list, as the "+ > Instrument" one: `group` empty gives the instruments with
+    // Chords AutoPlay last, a group's id its kinds (variantChoices). The track's own instrument
+    // is marked current. Empty for a track that cannot change instrument.
+    std::vector<TrackChoice> changeInstrumentChoices(int id, const std::string& group) const;
+    // Switches the track to another instrument (Project::setTrackInstrument, one undo step). A
+    // name the track got by itself ("Piano 1") follows: the new instrument's next one
+    // ("Synth 1"); a typed name stays. Refused while the track records.
+    Change changeInstrument(int id, const std::string& type);
+    // The page the FX panel shows for the track's instrument (its first fixed page); "" for none.
+    std::string instrumentPage(int id) const;
     // Folder tracks. A folder moves with its tracks; moveTrack puts a track beside the
     // one at `row` when it moves up, and when it moves down after it (into it, first, when it
     // is an open folder; after all its tracks when it is a closed one).
@@ -152,6 +166,15 @@ public:
     Change applyMove(const TrackMove& move);
     // The folders a track can be moved into: not itself, its own tracks or the folder it is in.
     std::vector<FolderTarget> folderTargets(int id) const;
+    // Live reorder: while a track (a folder with its tracks) is dragged, the others stand where
+    // the drop would put them and the dragged ones follow the pointer (y in the list, `layout`
+    // the views' rows). pressY: where the drag began. endTrackDrag gives the move to make, if
+    // the drop place takes the track, and ends the drag either way.
+    bool beginTrackDrag(int id, double pressY, const TrackLayout& layout);
+    bool dragTrackTo(double y, const TrackLayout& layout);
+    std::vector<double> dragOffsets(const TrackLayout& layout) const;   // one per row, 0 without a drag
+    std::optional<TrackMove> endTrackDrag();
+    int draggedTrackId() const { return m_drag.trackId; }
     bool moveIntoFolder(int id, int folderId);             // as the folder's last track
     bool canMoveOutOfFolder(int id) const;
     bool moveOutOfFolder(int id);                          // just after its folder, one level up
@@ -161,6 +184,7 @@ public:
     int indexOfTrack(int id) const;
     int trackIdAt(int row) const;
     int selectedTrackId() const { return m_selectedTrackId; }
+    int selectedRow() const { return indexOfTrack(m_selectedTrackId); }   // -1: none
     bool selectTrack(int id);
     int selectedClipId() const { return m_selectedClipId; }
     bool selectClip(int trackId, int clipId);
@@ -431,6 +455,8 @@ public:
     { return attachMidiTake(trackId, start, length, std::move(notes), TakeShape{}); }
 
 private:
+    struct TrackDrag { int trackId = -1; double grab = 0.0, pointer = 0.0; int row = -1; };
+    TrackDrag m_drag;
     // After a track is removed: if it was selected, select the track that took its row.
     void selectNeighbourOfRemoved(int id, int removedRow);
     double offsetBeats(const AudioClip& clip) const;

@@ -74,7 +74,7 @@ TEST(drumkitjson, project_files_save_and_load_a_drums_track)
     const auto json = persistence::ProjectDocument::serialize(project, {}, {"", ""});
     const auto parsed = nlohmann::json::parse(json);
     CHECK(parsed["project"]["tracks"][0].contains("drumkit"));
-    CHECK(!parsed["project"]["tracks"][1].contains("drumkit"));    // only Drums tracks
+    CHECK(parsed["project"]["tracks"][1].contains("drumkit"));     // every instrument track keeps every instrument's
 
     persistence::ProjectFileContent loaded;
     std::string error;

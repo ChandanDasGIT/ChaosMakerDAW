@@ -17,6 +17,18 @@ TEST(timeline, snap_modes_respect_meter_direction_and_free_nudge_duration)
     CHECK(editor.isBarLine(3)); CHECK(!editor.isBarLine(2)); CHECK(editor.barLabel(99) == "100");
 }
 
+TEST(timeline, magnet_switches_the_grid_off_and_back_on_at_beats)
+{
+    Timeline editor;
+    CHECK(editor.snapOn() && editor.snapMode() == 1);                 // Beats by default
+    editor.toggleSnap(); CHECK(!editor.snapOn() && editor.snapMode() == 6 && editor.snapStep() == 0);
+    editor.toggleSnap(); CHECK(editor.snapOn() && editor.snapMode() == 1);
+    editor.setSnapMode(4); CHECK(editor.snapOn());                     // any grid counts as on
+    editor.toggleSnap(); CHECK(editor.snapMode() == 6);
+    editor.toggleSnap(); CHECK(editor.snapMode() == 1);                // back on: always Beats
+    editor.setSnapMode(6); CHECK(!editor.snapOn());                    // the settings' Off turns it off
+}
+
 TEST(timeline, group_preview_constrains_all_lanes_and_changes_no_document_until_commit)
 {
     TrackList tracks; const int a = tracks.addAudioTrack(), b = tracks.addAudioTrack(); tracks.addAudioTrack();

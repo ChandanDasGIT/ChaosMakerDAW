@@ -2,7 +2,7 @@
 
 #include <QObject>
 #include <qqmlregistration.h>
-#include "mixerPanel/stereoLevelMeter/stereolevelmeter.h"
+#include "common/stereoLevelMeter/stereolevelmeter.h"
 
 class StereoLevelMeterWrap : public QObject {
     Q_OBJECT

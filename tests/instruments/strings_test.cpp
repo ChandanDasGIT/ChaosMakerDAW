@@ -473,7 +473,7 @@ TEST(strings, strings_tracks_get_the_instrument_its_page_and_save_its_settings)
 
     const auto text = persistence::ProjectDocument::serialize(project, {}, {"", ""});
     const auto parsed = nlohmann::json::parse(text);
-    CHECK(parsed["project"]["tracks"][0].contains("strings") && !parsed["project"]["tracks"][1].contains("strings"));
+    CHECK(parsed["project"]["tracks"][0].contains("strings") && parsed["project"]["tracks"][1].contains("strings"));   // every instrument track keeps every instrument's
     persistence::ProjectFileContent loaded;
     std::string error;
     CHECK(persistence::ProjectDocument::deserialize(text, loaded, error, 48000.0));

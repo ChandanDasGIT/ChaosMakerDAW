@@ -69,7 +69,7 @@ TEST(pianojson, project_files_save_and_load_a_piano_track)
     const auto json = persistence::ProjectDocument::serialize(project, {}, {"", ""});
     const auto parsed = nlohmann::json::parse(json);
     CHECK(parsed["project"]["tracks"][0].contains("piano"));
-    CHECK(!parsed["project"]["tracks"][1].contains("piano"));      // only Piano tracks
+    CHECK(parsed["project"]["tracks"][1].contains("piano"));       // every instrument track keeps every instrument's
 
     persistence::ProjectFileContent loaded;
     std::string error;

@@ -8,7 +8,6 @@ Rectangle {
     property var trackModel
     property int laneHeight: 64
     property real scrollOffset: 0
-    property int dropRow: -1
     // Audio files dropped here (restMap E2): onto the card's track, or a new track per file
     // below the cards, at the playhead. Needs the app's import job.
     property var importJob: null
@@ -109,13 +108,13 @@ Rectangle {
                 height: Math.max(0, trackScroll.contentHeight - y)
                 enabled: !!root.trackModel
                 acceptedButtons: Qt.LeftButton
-                onDoubleClicked: root.trackModel.addVocalTrack()
+                onDoubleClicked: addTrackPopup.open()
                 Text {
                     anchors.centerIn: parent
                     width: Math.max(0, parent.width - 24)
                     visible: !!root.trackModel && root.trackModel.count === 0
                     objectName: "emptyTrackHint"
-                    text: "Click + to add a track, or double-click here for a Vocal track"
+                    text: "Click + or double-click here to add a track"
                     color: Theme.textMuted
                     font.pixelSize: Theme.smallSize
                     horizontalAlignment: Text.AlignHCenter
@@ -159,7 +158,7 @@ Rectangle {
                     required property bool inFolder
                     required property bool takesInput
                     property bool renaming: false
-                    readonly property bool isSelected: !!root.trackModel && root.trackModel.selectedTrackId === trackCard.trackId
+                    readonly property bool isSelected: !!root.trackModel && root.trackModel.selectedRow === index
 
                     function beginRename() {
                         nameEditor.text = trackCard.name
@@ -178,15 +177,25 @@ Rectangle {
                     // Rows follow the backend layout: a shown volume lane (restMap G6) sits under
                     // the card and pushes the rows below it down. A card being removed has
                     // index -1 for a moment; it keeps a plain position then.
-                    y: root.trackModel && index >= 0 && index < root.trackModel.rowTops.length
-                       ? root.trackModel.rowTops[index] : Math.max(0, index) * root.laneHeight
+                    // While a track is dragged the rows stand where the drop would put them
+                    // (dragOffsets) and slide there; the dragged one follows the pointer.
+                    y: (root.trackModel && index >= 0 && index < root.trackModel.rowTops.length
+                       ? root.trackModel.rowTops[index] : Math.max(0, index) * root.laneHeight)
+                       + (root.trackModel && index >= 0 && index < root.trackModel.dragOffsets.length
+                          ? root.trackModel.dragOffsets[index] : 0)
+                    readonly property bool dragged: !!root.trackModel && root.trackModel.draggedTrackId === trackCard.trackId
+                    z: dragged ? 2 : 0
+                    Behavior on y {
+                        enabled: !!root.trackModel && root.trackModel.draggedTrackId >= 0 && !trackCard.dragged
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
                     width: trackScroll.width
                     height: trackCard.trackHeight
                     visible: !trackCard.hiddenInFolder
                     color: isSelected ? Theme.trackList.rowSelected : (index % 2 ? Theme.trackList.rowAlt : Theme.trackList.row)
                     // Selected: the lighter background and a thin dim edge. Bright only as a drop target.
-                    border.color: root.dropRow === index ? Theme.accent : isSelected ? Theme.trackList.rowSelectedBorder : Theme.divider
-                    border.width: root.dropRow === index ? 2 : 1
+                    border.color: dragged ? Theme.accent : isSelected ? Theme.trackList.rowSelectedBorder : Theme.divider
+                    border.width: dragged ? 2 : 1
                     Rectangle {
                         objectName: "trackColourAccent" + trackCard.trackId
                         anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
@@ -289,14 +298,32 @@ Rectangle {
                         }
                     }
 
-                    // Three lines in a 64 px row: name (with the type and the remove cross), the buttons,
+                    // The track's meter on the card's right edge, the whole card high (Reaper's): its
+                    // output, or its input while armed or monitoring (the backend picks).
+                    StereoLevelMeter {
+                        id: trackMeter
+                        objectName: "trackMeter" + trackCard.trackId
+                        readonly property var levels: EngineController.trackLevels[String(trackCard.trackId)] ?? ({})
+                        anchors.right: parent.right; anchors.rightMargin: 2
+                        anchors.top: parent.top; anchors.bottom: parent.bottom
+                        anchors.topMargin: 1; anchors.bottomMargin: 1
+                        width: 10
+                        spacing: 0
+                        leftDb: levels.meterLeftDb ?? -120
+                        rightDb: levels.meterRightDb ?? -120
+                        leftClipped: levels.meterLeftClip ?? false
+                        rightClipped: levels.meterRightClip ?? false
+                        onClearClipsRequested: EngineController.clearTrackClips(trackCard.trackId)
+                    }
+
+                    // Three lines in a 64 px row: name (with the remove cross), the buttons,
                     // the volume slider.
                     // A taller track (restMap U9) keeps them at the top, as in a 64 px row.
                     ColumnLayout {
-                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                        anchors.left: parent.left; anchors.right: trackMeter.left; anchors.top: parent.top
                         height: root.laneHeight - 8
                         anchors.leftMargin: 8 + trackCard.folderDepth * 12   // a folder's tracks sit in under it
-                        anchors.rightMargin: 6
+                        anchors.rightMargin: 6 + 2                            // and 2 px before the meter
                         anchors.topMargin: 4
                         spacing: 3
                         RowLayout {
@@ -321,10 +348,8 @@ Rectangle {
                             }
                             Item {
                                 id: nameItem
+                                // The name takes the line up to the cross; a long one ends in "…".
                                 Layout.fillWidth: true
-                                // The name goes first: the type beside it gives way when both do not fit.
-                                readonly property real wanted: Math.max(40, Math.min(20 + nameLabel.implicitWidth, trackCard.width - 60))
-                                Layout.minimumWidth: wanted
                                 implicitHeight: 18
                                 ToolButton {
                                     objectName: "trackColourButton" + trackCard.trackId
@@ -357,27 +382,29 @@ Rectangle {
                                     hoverEnabled: true
                                     cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                                     property real pressY: 0
+                                    property real pressListY: 0
                                     property bool reordering: false
                                     onPressed: mouse => {
                                         if (root.trackModel) root.trackModel.selectTrack(trackCard.trackId)
                                         pressY = mapToItem(root, mouse.x, mouse.y).y
+                                        pressListY = mapToItem(trackScroll.contentItem, mouse.x, mouse.y).y
                                         reordering = false
                                     }
                                     onPositionChanged: mouse => {
                                         if (!pressed) return
-                                        if (Math.abs(mapToItem(root, mouse.x, mouse.y).y - pressY) > Qt.styleHints.startDragDistance)
-                                            reordering = true
+                                        if (!reordering && Math.abs(mapToItem(root, mouse.x, mouse.y).y - pressY) > Qt.styleHints.startDragDistance)
+                                            reordering = root.trackModel.beginTrackDrag(trackCard.trackId, pressListY)
                                         if (reordering)
-                                            root.dropRow = Math.max(0, Math.min(root.trackModel.count - 1,
-                                                root.trackModel.rowAtY(mapToItem(trackScroll.contentItem, mouse.x, mouse.y).y)))
+                                            root.trackModel.dragTrackTo(mapToItem(trackScroll.contentItem, mouse.x, mouse.y).y)
                                     }
                                     onReleased: {
-                                        if (reordering && root.dropRow >= 0)
-                                            root.trackModel.moveTrack(trackCard.trackId, root.dropRow)
-                                        root.dropRow = -1
+                                        if (reordering) root.trackModel.endTrackDrag()
                                         reordering = false
                                     }
-                                    onCanceled: { root.dropRow = -1; reordering = false }
+                                    onCanceled: {
+                                        if (reordering) root.trackModel.cancelTrackDrag()
+                                        reordering = false
+                                    }
                                     onDoubleClicked: trackCard.beginRename()
                                     ToolTip.visible: containsMouse
                                     ToolTip.text: "Drag to reorder; double-click to rename track"
@@ -401,15 +428,6 @@ Rectangle {
                                         event.accepted = true
                                     }
                                 }
-                            }
-                            Text {
-                                objectName: "trackTypeLabel" + trackCard.trackId
-                                text: trackCard.trackType.toUpperCase()
-                                color: Theme.textMuted
-                                font.pixelSize: Theme.microSize; font.letterSpacing: 0.7
-                                elide: Text.ElideRight
-                                // What the name leaves of the line (card margins 14, the cross 18, gaps 8).
-                                Layout.maximumWidth: Math.max(0, Math.min(trackCard.width * 0.4, trackCard.width - 40 - nameItem.wanted))
                             }
                             CloseButton {
                                 id: closeTrackButton
@@ -864,136 +882,17 @@ Rectangle {
         onAccepted: if (root.trackModel) root.trackModel.removeTrack(trackId)
     }
 
-    Popup {
+    InstrumentPicker {
         id: addTrackPopup
         objectName: "addTrackPopup"
-        parent: Overlay.overlay
-        x: (parent.width - width) / 2
-        y: (parent.height - height) / 2
-        width: 330
-        // As tall as its rows need (three kinds, two drum kits), up to the long instrument list.
-        height: Math.min(382, 36 + addTrackHeader.height + 10 + addTrackChoices.count * 50 - 10)
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        property string addTrackStage: "kind"               // "kind", "instrument", "variant"
-        property var group: null                            // the group choice "variant" lists
-        property var outerGroups: []                        // the groups above it (Guitar > Acoustic)
-        // "guitar", or "acoustic guitar" one step further in
-        readonly property string groupTitle: !group ? ""
-            : (outerGroups.length > 0 ? group.name + " " + outerGroups[outerGroups.length - 1].name : group.name).toLowerCase()
-        padding: 0
-        onClosed: { addTrackStage = "kind"; group = null; outerGroups = [] }
-        background: Rectangle { radius: Theme.panelRadius; color: Theme.popupBg; border.color: Theme.popupBorder }
-
-        contentItem: Column {
-            anchors.fill: parent
-            anchors.margins: 18
-            spacing: 10
-
-            Row {
-                id: addTrackHeader
-                width: parent.width
-                spacing: 8
-                ToolButton {
-                    objectName: "addTrackBack"
-                    visible: addTrackPopup.addTrackStage !== "kind"
-                    width: visible ? 26 : 0; height: 26
-                    text: Icons.back
-                    Accessible.name: addTrackPopup.outerGroups.length > 0 ? "Back to " + addTrackPopup.outerGroups[addTrackPopup.outerGroups.length - 1].name.toLowerCase()
-                                   : addTrackPopup.addTrackStage === "variant" ? "Back to instruments" : "Back to track types"
-                    onClicked: {
-                        if (addTrackPopup.addTrackStage === "variant" && addTrackPopup.outerGroups.length > 0) {
-                            addTrackPopup.group = addTrackPopup.outerGroups[addTrackPopup.outerGroups.length - 1]
-                            addTrackPopup.outerGroups = addTrackPopup.outerGroups.slice(0, -1)
-                        } else {
-                            addTrackPopup.addTrackStage = addTrackPopup.addTrackStage === "variant" ? "instrument" : "kind"
-                        }
-                    }
-                    contentItem: Text { text: Icons.back; color: Theme.text; font.pixelSize: 21; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    background: Rectangle { radius: Theme.controlRadius; color: parent.hovered ? Theme.trackList.backHover : "transparent" }
-                }
-                Column {
-                    spacing: 3
-                    Text {
-                        objectName: "addTrackTitle"
-                        text: addTrackPopup.addTrackStage === "kind" ? "Create a track"
-                            : addTrackPopup.addTrackStage === "variant" ? "Choose " + addTrackPopup.groupTitle
-                            : "Choose an instrument"
-                        color: Theme.text; font.pixelSize: Theme.headingSize; font.bold: true
-                    }
-                    Text {
-                        text: addTrackPopup.addTrackStage === "kind" ? "Select the kind of track to add."
-                            : addTrackPopup.addTrackStage === "variant" ? "Select the kind of " + addTrackPopup.groupTitle + "."
-                            : "Select the instrument type."
-                        color: Theme.textMuted; font.pixelSize: Theme.smallSize
-                    }
-                }
-            }
-
-            ListView {
-                id: addTrackChoices
-                objectName: "addTrackChoices"
-                width: parent.width
-                height: parent.height - addTrackHeader.height - parent.spacing
-                clip: true
-                spacing: 10
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { id: addTrackScroll; objectName: "addTrackScrollBar"; policy: ScrollBar.AlwaysOn }
-                model: !root.trackModel ? [] : addTrackPopup.addTrackStage === "kind" ? root.trackModel.trackChoices
-                       : addTrackPopup.addTrackStage === "variant" ? (addTrackPopup.group ? root.trackModel.variantChoices(addTrackPopup.group.id) : [])
-                       : root.trackModel.instrumentChoices
-                delegate: Rectangle {
-                    required property var modelData
-                    objectName: "trackChoice_" + modelData.id
-                    width: ListView.view.width - addTrackScroll.width - 6   // clear of the scrollbar
-                    height: 40
-                    radius: Theme.panelRadius
-                    color: choiceArea.containsMouse ? Theme.trackList.optionHover : Theme.trackList.option
-                    border.color: choiceArea.containsMouse ? Theme.accent : Theme.trackList.optionBorder
-                    Item {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        Text {
-                            text: modelData.name
-                            color: Theme.text
-                            font.pixelSize: Theme.bodySize
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        Text {
-                            text: Icons.submenu
-                            color: Theme.textMuted
-                            font.pixelSize: 18
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                    MouseArea {
-                        id: choiceArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: {
-                            if (modelData.hasChildren && addTrackPopup.addTrackStage === "kind") {
-                                addTrackPopup.addTrackStage = "instrument"
-                            } else if (modelData.hasChildren) {
-                                // Changing the group rebuilds this list (and this row) at once.
-                                const popup = addTrackPopup
-                                const choice = modelData
-                                if (popup.addTrackStage === "variant")
-                                    popup.outerGroups = popup.outerGroups.concat([popup.group])
-                                popup.group = choice
-                                popup.addTrackStage = "variant"
-                            } else if (root.trackModel) {
-                                root.trackModel.addTrackChoice(modelData.id)
-                                addTrackPopup.close()
-                            }
-                        }
-                    }
-                }
-            }
+        trackModel: root.trackModel
+        listFor: function(stage, group) {
+            if (!root.trackModel) return []
+            return stage === "kind" ? root.trackModel.trackChoices
+                 : stage === "variant" ? (group ? root.trackModel.variantChoices(group.id) : [])
+                 : root.trackModel.instrumentChoices
         }
+        onPicked: id => { if (root.trackModel) root.trackModel.addTrackChoice(id) }
     }
 
     DropArea {

@@ -473,6 +473,10 @@ TEST(qttrackmeters, controller_polls_track_levels_and_removes_stale_project_mete
     CHECK_NEAR(levels[QString::number(a)].toMap()["inputLeftDb"].toDouble(),-12.0412,0.01);
     CHECK_NEAR(levels[QString::number(a)].toMap()["outputRightDb"].toDouble(),-12.0412,0.01);
     CHECK(levels[QString::number(b)].toMap()["inputLeftDb"].toDouble()<=-90);
+    // The track card's meter: the input while a is armed and monitoring, b's output.
+    const auto la=levels[QString::number(a)].toMap(), lb=levels[QString::number(b)].toMap();
+    CHECK(la["meterLeftDb"]==la["inputLeftDb"] && la["meterRightClip"]==la["inputRightClip"]);
+    CHECK(lb["meterLeftDb"]==lb["outputLeftDb"] && lb["meterRightDb"]==lb["outputRightDb"]);
     CHECK(tracks.setMuted(a,true)); io->process();
     CHECK(tracks.removeTrack(b)); tick(70); CHECK(!controller.trackLevels().contains(QString::number(b)));
     CHECK(controller.newProject()); CHECK(controller.trackLevels().isEmpty());

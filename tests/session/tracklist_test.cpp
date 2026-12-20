@@ -1395,3 +1395,80 @@ TEST(tracklist, a_take_that_starts_late_shows_and_comps_only_where_it_has_audio)
     CHECK(pieces.size() == 2 && pieces[0].length == 24000 && cliptakes::active(pieces[0]) == 0);
     CHECK(pieces[1].start == 24000 && cliptakes::active(pieces[1]) == 1 && pieces[1].sourceOffset == 0);
 }
+
+TEST(tracklist, change_instrument_swaps_the_pages_keeps_the_rest_and_renames_an_own_name)
+{
+    TrackList tracks;
+    const int piano = tracks.addTrackChoice("Piano");
+    const int electric = tracks.addTrackChoice("Electric Guitar");
+    const int vocal = tracks.addTrackChoice("Vocal");
+    CHECK(!tracks.canChangeInstrument(vocal) && tracks.changeInstrumentChoices(vocal, "").empty());
+    CHECK(!tracks.changeInstrument(vocal, "Piano").accepted);
+    CHECK(tracks.canChangeInstrument(piano) && tracks.canChangeInstrument(electric));
+    // The picker's lists are the "+ > Instrument" ones, Chords AutoPlay last, the own one ticked.
+    const auto top = tracks.changeInstrumentChoices(piano, "");
+    const auto instruments = TrackList::instrumentChoices();
+    CHECK(top.size() == instruments.size() + 1 && top.back().id == "Chords" && !top.back().hasChildren);
+    for (std::size_t i = 0; i < instruments.size(); ++i) CHECK(top[i].id == instruments[i].id && top[i].name == instruments[i].name);
+    CHECK(std::count_if(top.begin(), top.end(), [](const auto& c) { return c.current; }) == 1);
+    CHECK(std::find_if(top.begin(), top.end(), [](const auto& c) { return c.current; })->id == "Piano");
+    const auto drums = tracks.changeInstrumentChoices(piano, "group:Drums");
+    CHECK(drums.size() == 2 && drums[0].name == "Acoustic" && drums[1].name == "Electronic");
+    CHECK(std::none_of(drums.begin(), drums.end(), [](const auto& c) { return c.current; }));
+    const auto guitars = tracks.changeInstrumentChoices(electric, "group:Guitar");
+    CHECK(std::any_of(guitars.begin(), guitars.end(), [](const auto& c) { return c.id == "Electric Guitar" && c.current; }));
+    CHECK(!tracks.changeInstrument(piano, "Piano").accepted && !tracks.changeInstrument(piano, "Kazoo").accepted);
+    CHECK(tracks.instrumentPage(piano) == "piano");
+
+    const int eq = tracks.addTrackEffect(piano, "eq");
+    CHECK(eq > 0);
+    const int clip = tracks.addClipAtBeat(piano, 1, 4);
+    piano::Settings ps; ps.volumeDb = -7.0;
+    CHECK(tracks.project().setTrackPiano(piano, ps));
+    CHECK(tracks.setVolume(piano, 0.5).accepted);
+    const auto history = tracks.project().historySize();
+
+    CHECK(tracks.changeInstrument(piano, "Synth").changed);
+    const auto* t = tracks.project().findTrack(piano);
+    CHECK(t->type == "Synth" && t->name == "Synth 1");
+    CHECK(t->effects.size() == 2 && t->effects[0].type == "synth" && t->effects[1].id == eq);
+    CHECK(t->audioClips.size() == 1 && t->audioClips[0].id == clip && t->volume == 0.5f);
+    CHECK(tracks.project().historySize() == history + 1);          // one undo step, the name with it
+    CHECK(tracks.project().historyLabels().back() == "Change instrument");
+    CHECK(tracks.instrumentPage(piano) == "synth");
+    CHECK(tracks.project().undoChangesInstrument() == piano);
+    CHECK(tracks.undo());
+    CHECK(t->type == "Piano" && t->name == "Piano 1" && t->effects[0].type == "piano" && t->effects[1].id == eq);
+    CHECK(tracks.project().redoChangesInstrument() == piano);
+    CHECK(tracks.redo());
+    CHECK(t->type == "Synth" && t->name == "Synth 1" && t->effects[0].type == "synth");
+
+    CHECK(tracks.renameTrack(piano, "Lead").changed);
+    CHECK(tracks.changeInstrument(piano, "Piano").changed);
+    CHECK(t->type == "Piano" && t->name == "Lead");                // a typed name stays
+    CHECK(t->piano.volumeDb == -7.0);                              // the piano's settings come back
+    CHECK(t->effects[0].type == "piano" && t->effects[1].id == eq);
+
+    // Steel -> Nylon keeps the shared GuitarSuite page (its pedals); Nylon -> Piano drops it.
+    const int steel = tracks.addTrackChoice("Acoustic Guitar");
+    const auto* g = tracks.project().findTrack(steel);
+    const auto suite = std::find_if(g->effects.begin(), g->effects.end(), [](const auto& s) { return s.type == "guitarsuite"; });
+    CHECK(suite != g->effects.end());
+    const int suiteId = suite->id;
+    CHECK(tracks.changeInstrument(steel, "Nylon Guitar").changed);
+    CHECK(g->name == "Nylon Guitar 1");
+    CHECK(std::any_of(g->effects.begin(), g->effects.end(), [&](const auto& s) { return s.type == "guitarsuite" && s.id == suiteId; }));
+    CHECK(std::any_of(g->effects.begin(), g->effects.end(), [](const auto& s) { return s.type == "nylonguitar"; }));
+    CHECK(tracks.changeInstrument(steel, "Piano").changed);
+    CHECK(g->name == "Piano 2" && g->effects.size() == 1 && g->effects[0].type == "piano");
+
+    // The Electric Guitar both ways: to a piano it drops GuitarSuite, and back it gets one.
+    CHECK(tracks.changeInstrument(electric, "Piano").changed);
+    const auto* e = tracks.project().findTrack(electric);
+    CHECK(e->type == "Piano" && e->name == "Piano 3" && e->effects.size() == 1 && e->effects[0].type == "piano");
+    CHECK(tracks.changeInstrument(electric, "Electric Guitar").changed);
+    CHECK(tracks.changeInstrument(electric, "Drums").changed && e->type == "Drums" && e->effects[0].type == "drumkit");
+    CHECK(tracks.undo() && e->type == "Electric Guitar");
+    CHECK(e->type == "Electric Guitar" && e->name == "Electric Guitar 2" && e->effects[0].type == "guitarsuite");
+    CHECK(e->hasLiveInput());
+}

@@ -287,3 +287,30 @@ TEST(qtsynth, an_unchanged_copy_of_a_preset_shows_the_copy_s_name)
     CHECK(page.loadPreset("Fat Bass") && page.currentPreset() == "Fat Bass");
     CHECK(page.loadPreset("low one") && page.currentPreset() == "Low One");
 }
+
+TEST(qtsynth, change_instrument_makes_the_new_instrument_in_the_engine)
+{
+    Storage storage;
+    EngineController controller(std::make_unique<SilentDevice>(), false);
+    TrackListModelWrap tracks;
+    controller.attachProject(&tracks);
+    const int id = tracks.addInstrumentTrackOfType("Piano");
+    const auto before = controller.trackInstrument(id);
+    CHECK(before && before->typeId() == "piano");
+    CHECK(tracks.canChangeInstrument(id));
+    const auto choices = tracks.changeInstrumentChoices(id, "");
+    CHECK(std::any_of(choices.begin(), choices.end(), [](const QVariant& c) { return c.toMap().value("id") == "Synth"; }));
+    CHECK(std::any_of(choices.begin(), choices.end(), [](const QVariant& c) { return c.toMap().value("id") == "Piano" && c.toMap().value("current").toBool(); }));
+    CHECK(tracks.changeInstrument(id, "Synth"));
+    const auto after = controller.trackInstrument(id);
+    CHECK(after && after != before && after->typeId() == "synth");
+    CHECK(tracks.data(tracks.index(0), TrackListModelWrap::NameRole).toString() == "Synth 1");
+    CHECK(!tracks.changeInstrument(id, "Synth"));
+    CHECK(controller.trackInstrument(id) == after);               // nothing changed: the same one plays on
+    CHECK(tracks.undo());                                         // undo brings the piano back to the engine
+    const auto undone = controller.trackInstrument(id);
+    CHECK(undone && undone->typeId() == "piano");
+    CHECK(tracks.data(tracks.index(0), TrackListModelWrap::NameRole).toString() == "Piano 1");
+    CHECK(tracks.redo());
+    CHECK(controller.trackInstrument(id) && controller.trackInstrument(id)->typeId() == "synth");
+}

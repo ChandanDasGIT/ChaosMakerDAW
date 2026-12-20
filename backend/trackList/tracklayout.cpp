@@ -83,6 +83,30 @@ double TrackLayout::rowTop(int row) const noexcept
     return m_tops.back() + (row - count()) * m_trackHeight;
 }
 
+std::vector<double> TrackLayout::dragOffsets(const std::vector<int>& order, int from, int n, double pointerTop) const
+{
+    std::vector<double> out(static_cast<std::size_t>(count()), 0.0);
+    if (order.size() != out.size() || from < 0 || n <= 0 || from + n > count()) return out;
+    std::vector<double> top(out.size(), 0.0);
+    std::vector<bool> seen(out.size(), false);
+    double y = 0.0;
+    for (const int row : order) {
+        if (row < 0 || row >= count() || seen[static_cast<std::size_t>(row)]) return out;
+        seen[static_cast<std::size_t>(row)] = true;
+        top[static_cast<std::size_t>(row)] = y;
+        y += rowHeight(row);
+    }
+    double block = 0.0;
+    for (int row = from; row < from + n; ++row) block += rowHeight(row);
+    const double wanted = std::isfinite(pointerTop) ? pointerTop : top[static_cast<std::size_t>(from)];
+    const double shift = std::clamp(wanted, 0.0, std::max(0.0, totalHeight() - block)) - top[static_cast<std::size_t>(from)];
+    for (int row = 0; row < count(); ++row) {
+        const bool dragged = row >= from && row < from + n;
+        out[static_cast<std::size_t>(row)] = top[static_cast<std::size_t>(row)] - rowTop(row) + (dragged ? shift : 0.0);
+    }
+    return out;
+}
+
 double TrackLayout::rowHeight(int row) const noexcept
 {
     if (row >= 0 && row < count() && m_rows[static_cast<std::size_t>(row)].hidden) return 0.0;

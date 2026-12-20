@@ -9,6 +9,8 @@ Window {
         id: testTransportBar
         snapMode: testTimeline.snapMode
         onSnapModeEdited: value => testTimeline.snapMode = value
+        snapOn: testTimeline.snapOn
+        onSnapToggled: testTimeline.toggleSnap()
         ripple: testTimeline.ripple
         onRippleEdited: on => testTimeline.rippleEdited(on)
         transport: harness.transport

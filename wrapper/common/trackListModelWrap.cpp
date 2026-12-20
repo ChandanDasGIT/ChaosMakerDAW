@@ -53,7 +53,7 @@ QVariantList choices(const std::vector<TrackList::TrackChoice>& entries)
 {
     QVariantList result;
     for (const auto& entry : entries) result.append(QVariantMap{{"id", QString::fromStdString(entry.id)},
-        {"name", QString::fromStdString(entry.name)}, {"hasChildren", entry.hasChildren}});
+        {"name", QString::fromStdString(entry.name)}, {"hasChildren", entry.hasChildren}, {"current", entry.current}});
     return result;
 }
 std::optional<std::vector<int>> clipIds(const QVariantList& values)
@@ -93,6 +93,12 @@ TrackListModelWrap::TrackListModelWrap(QObject* parent)
     connect(this, &QAbstractItemModel::rowsInserted, this, &TrackListModelWrap::syncLayout);
     connect(this, &QAbstractItemModel::rowsRemoved, this, &TrackListModelWrap::syncLayout);
     connect(this, &QAbstractItemModel::rowsMoved, this, &TrackListModelWrap::syncLayout);
+    // The selected row follows the selection and every change of rows.
+    connect(this, &TrackListModelWrap::selectedTrackChanged, this, &TrackListModelWrap::syncSelectedRow);
+    connect(this, &QAbstractItemModel::rowsInserted, this, &TrackListModelWrap::syncSelectedRow);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &TrackListModelWrap::syncSelectedRow);
+    connect(this, &QAbstractItemModel::rowsMoved, this, &TrackListModelWrap::syncSelectedRow);
+    connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::syncSelectedRow);
     connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::syncLayout);
     // A new or opened project has its own master effects (G9).
     connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::masterChanged);
@@ -533,6 +539,14 @@ Qt::ItemFlags TrackListModelWrap::flags(const QModelIndex& index) const
     return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable;
 }
 
+void TrackListModelWrap::syncSelectedRow()
+{
+    const int current = m_state.selectedRow();
+    if (m_notifiedSelectedRow == current) return;
+    m_notifiedSelectedRow = current;
+    emit selectedRowChanged();
+}
+
 void TrackListModelWrap::syncSelectionState()
 {
     const int currentClip = m_state.selectedClipId();
@@ -661,6 +675,41 @@ bool TrackListModelWrap::moveTrack(int id, int destination)
     return applyMove(m_state.trackMove(id, destination));
 }
 
+bool TrackListModelWrap::beginTrackDrag(int id, double pressY)
+{
+    const bool started = m_state.beginTrackDrag(id, pressY, m_layout);
+    emit trackDragChanged();
+    return started;
+}
+
+bool TrackListModelWrap::dragTrackTo(double y)
+{
+    const bool moved = m_state.dragTrackTo(y, m_layout);
+    emit trackDragChanged();
+    return moved;
+}
+
+bool TrackListModelWrap::endTrackDrag()
+{
+    const auto move = m_state.endTrackDrag();             // the offsets are 0 from here on
+    const bool moved = applyMove(move);
+    emit trackDragChanged();
+    return moved;
+}
+
+void TrackListModelWrap::cancelTrackDrag()
+{
+    m_state.endTrackDrag();
+    emit trackDragChanged();
+}
+
+QVariantList TrackListModelWrap::dragOffsets() const
+{
+    QVariantList result;
+    for (double offset : m_state.dragOffsets(m_layout)) result.append(offset);
+    return result;
+}
+
 bool TrackListModelWrap::moveIntoFolder(int id, int folderId) { return applyMove(m_state.folderMove(id, folderId)); }
 bool TrackListModelWrap::moveOutOfFolder(int id) { return applyMove(m_state.outOfFolderMove(id)); }
 
@@ -686,6 +735,33 @@ QVariantList TrackListModelWrap::folderTargets(int id) const
         result.append(QVariantMap{{QStringLiteral("id"), target.id}, {QStringLiteral("name"), QString::fromStdString(target.name)}});
     return result;
 }
+
+bool TrackListModelWrap::canChangeInstrument(int id) const { return m_state.canChangeInstrument(id); }
+
+QVariantList TrackListModelWrap::changeInstrumentChoices(int id, const QString& group) const
+{
+    return choices(m_state.changeInstrumentChoices(id, group.toStdString()));
+}
+
+bool TrackListModelWrap::changeInstrument(int id, const QString& type)
+{
+    const auto change = m_state.changeInstrument(id, type.toStdString());
+    if (change.changed) notifyInstrumentChanged(id);
+    return change.accepted;
+}
+
+void TrackListModelWrap::notifyInstrumentChanged(int id)
+{
+    const auto idx = index(rowForTrackId(id));
+    emit dataChanged(idx, idx);                            // type, name, pages, input flags
+    syncKeyShift();
+    emit acousticGuitarChanged(id);
+    emit clipsChanged();                                   // the piano roll names the new instrument's keys
+    emit projectChanged();                                 // the engine makes the new instrument
+    emit historyChanged();
+}
+
+QString TrackListModelWrap::instrumentPage(int id) const { return QString::fromStdString(m_state.instrumentPage(id)); }
 
 bool TrackListModelWrap::setFolderCollapsed(int id, bool collapsed)
 {
@@ -1416,6 +1492,11 @@ bool TrackListModelWrap::undo()
         notifyNesting();
         return ok;
     }
+    if (const auto instrument = m_project.undoChangesInstrument()) {
+        const bool ok = m_state.undo();
+        notifyInstrumentChanged(*instrument);
+        return ok;
+    }
     if (!m_state.undo()) return false;
     notifyClipEdit(-1);
     if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole, EnvelopeBypassedRole});
@@ -1435,6 +1516,11 @@ bool TrackListModelWrap::redo()
         endRemoveRows();
         notifyTrackCountChanged();
         notifyNesting();
+        return ok;
+    }
+    if (const auto instrument = m_project.redoChangesInstrument()) {
+        const bool ok = m_state.redo();
+        notifyInstrumentChanged(*instrument);
         return ok;
     }
     if (!m_state.redo()) return false;

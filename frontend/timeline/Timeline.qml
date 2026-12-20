@@ -8,6 +8,8 @@ Item {
     property int timeSignatureDenominator: 4
     property real bpm: 120
     property alias snapMode: editor.snapMode // Backend-owned bars/beats/subdivision/off choice.
+    readonly property alias snapOn: editor.snapOn
+    function toggleSnap() { editor.toggleSnap() }
     // The magnets for the playhead and the time selection (Preferences > Timeline; off by default).
     property alias snapPlayhead: editor.snapPlayhead
     // Ripple editing (restMap G15): the app setting, bound in by the window. The toggles ask
@@ -196,6 +198,12 @@ Item {
         return tops[tops.length - 1] + (row - tops.length + 1) * root.laneHeight
     }
     function rowHeight(row) { return rowTop(row + 1) - rowTop(row) }
+    // A track dragged in the track list (live reorder): each row's drawn offset from its place.
+    function dragOffset(row) {
+        const offsets = root.trackModel ? root.trackModel.dragOffsets : []
+        return row >= 0 && row < offsets.length ? offsets[row] : 0
+    }
+    readonly property int draggedRow: root.trackModel ? root.trackModel.draggedRow : -1
     // Each track's own heights (restMap U9): its part of the row and its volume lane.
     function trackHeightAt(row) {
         const heights = root.trackModel ? root.trackModel.trackHeights : []
@@ -709,9 +717,13 @@ Item {
         Repeater {
             model: root.laneCount
             delegate: Rectangle {
-                readonly property bool isSelected: !!root.trackModel && root.trackModel.indexOfTrack(root.selectedTrackId) === index
+                readonly property bool isSelected: !!root.trackModel && root.trackModel.selectedRow === index
                 x: 0
-                y: root.rulerHeight + root.rowTop(index)
+                y: root.rulerHeight + root.rowTop(index) + root.dragOffset(index)
+                Behavior on y {
+                    enabled: root.draggedRow >= 0 && index !== root.draggedRow
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
                 width: root.contentWidth
                 height: root.rowHeight(index)
                 visible: height > 0                         // a track in a collapsed folder has no row
@@ -740,7 +752,11 @@ Item {
                 required property int trackId
                 required property string trackColour   // "" = none
                 objectName: "timelineLaneColour" + trackId
-                x: 0; y: root.rulerHeight + root.rowTop(index)
+                x: 0; y: root.rulerHeight + root.rowTop(index) + root.dragOffset(index)
+                Behavior on y {
+                    enabled: root.draggedRow >= 0 && index !== root.draggedRow
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
                 width: 3; height: root.rowHeight(index)
                 color: trackColour.length > 0 ? trackColour : "transparent"
                 z: 2
@@ -806,6 +822,8 @@ Item {
                 required property string trackColour   // "" = none: the clip is drawn in the neutral grey
                 readonly property color baseColour: trackColour.length > 0 ? trackColour : Theme.timeline.clipNeutral
                 readonly property bool isSelected: preview.selected ?? false
+                // On the selected track: drawn a little lighter, like its lane.
+                readonly property bool onSelectedTrack: !!root.trackModel && root.trackModel.selectedRow === (preview.laneIndex ?? laneIndex)
                 required property bool isRecorded
                 required property var notes
                 required property bool reversed
@@ -826,11 +844,15 @@ Item {
                 objectName: "clipBlock" + clipId
                 readonly property var preview: editor.previews[String(clipId)] ?? ({})
                 x: (preview.startBeat ?? startBeat) * root.beatWidth + 4
-                y: root.rulerHeight + root.rowTop(preview.laneIndex ?? laneIndex) + root.clipTop
+                y: root.rulerHeight + root.rowTop(preview.laneIndex ?? laneIndex) + root.clipTop + root.dragOffset(preview.laneIndex ?? laneIndex)
+                Behavior on y {
+                    enabled: root.draggedRow >= 0 && (preview.laneIndex ?? laneIndex) !== root.draggedRow
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
                 width: Math.max(4, (preview.lengthBeats ?? lengthBeats) * root.beatWidth - 8)
                 height: root.clipHeightAt(preview.laneIndex ?? laneIndex)
                 radius: Theme.controlRadius
-                color: Qt.darker(baseColour, 2.4)
+                color: Qt.darker(baseColour, onSelectedTrack ? 2.1 : 2.4)
                 border.color: isSelected ? Theme.accent : baseColour
                 border.width: isSelected ? 2 : 1
                 z: 3
@@ -1388,7 +1410,11 @@ Item {
                 objectName: "takeLanes" + trackId
                 visible: lanes > 0 && !hiddenInFolder
                 x: 0
-                y: root.rulerHeight + root.rowTop(index) + root.trackHeightAt(index)
+                y: root.rulerHeight + root.rowTop(index) + root.trackHeightAt(index) + root.dragOffset(index)
+                Behavior on y {
+                    enabled: root.draggedRow >= 0 && index !== root.draggedRow
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
                 width: root.contentWidth
                 height: root.takeLanesHeightAt(index)
                 z: 2.5
@@ -1511,7 +1537,12 @@ Item {
                 viewX: scroll.contentX
                 viewWidth: scroll.width
                 x: 0
-                y: root.rulerHeight + root.rowTop(index) + (envelopeOverClips ? root.clipTop : root.trackHeightAt(index) + root.takeLanesHeightAt(index))
+                y: root.rulerHeight + root.rowTop(index) + root.dragOffset(index)
+                   + (envelopeOverClips ? root.clipTop : root.trackHeightAt(index) + root.takeLanesHeightAt(index))
+                Behavior on y {
+                    enabled: root.draggedRow >= 0 && index !== root.draggedRow
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
                 width: root.contentWidth
                 height: envelopeOverClips ? root.clipHeightAt(index) : root.envelopeHeightAt(index)
                 z: envelopeOverClips ? 3.5 : 2.5

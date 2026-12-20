@@ -1361,7 +1361,7 @@ private slots:
         });
         {
             AppSettingsWrap settings;
-            QCOMPARE(settings.trackListWidth(),230.0); QCOMPARE(settings.mixerHeight(),180.0);
+            QCOMPARE(settings.trackListWidth(),244.0); QCOMPARE(settings.mixerHeight(),180.0);
             QCOMPARE(settings.pianoRollDockHeight(),380.0);
             QSignalSpy changed(&settings,&AppSettingsWrap::layoutSizesChanged);
             settings.setProperty("trackListWidth",312.0);
@@ -1370,7 +1370,7 @@ private slots:
             settings.setProperty("pianoRollDockHeight",450.0);      // unchanged: not saved again
             QCOMPARE(changed.count(),3);
             QCOMPARE(settings.mixerHeight(),480.0);
-            QCOMPARE(settings.clampTrackListWidth(10),210.0);
+            QCOMPARE(settings.clampTrackListWidth(10),224.0);
         }
         // Main.qml reads the sizes through the top bar's settings button (topBar.appSettings.bridge).
         auto* topBar=window->findChild<QQuickItem*>("testTopBar"); QVERIFY(topBar);
@@ -1386,7 +1386,7 @@ private slots:
         QCOMPARE(corrupted.mixerHeight(),180.0);
         corrupted.resetToDefaults();
         AppSettingsWrap reset;
-        QCOMPARE(reset.trackListWidth(),230.0); QCOMPARE(reset.pianoRollDockHeight(),380.0);
+        QCOMPARE(reset.trackListWidth(),244.0); QCOMPARE(reset.pianoRollDockHeight(),380.0);
     }
     void device_selectors_live_in_preferences_not_the_top_bar() {
         auto* top=window->findChild<QQuickItem*>("testTopBar"); QVERIFY(top);
@@ -1459,6 +1459,111 @@ private slots:
         QCOMPARE(second.data(second.index(0),TrackListModelWrap::VolumeRole).toFloat(),0.42f);
         controller->setRestoreSessionOnStartup(false);
     }
+    void magnet_after_punch_switches_the_snap_grid_off_and_back_to_beats() {
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] { timeline->setProperty("snapMode",1); });
+        timeline->setProperty("snapMode",1);
+        auto* punch=visualItem(window->contentItem(),"transport_punch"); QVERIFY(punch);
+        auto* magnet=visualItem(window->contentItem(),"transport_snap"); QVERIFY(magnet && magnet->isVisible());
+        // Right after Punch, on the same line, the same size.
+        QCOMPARE(magnet->parentItem(),punch->parentItem());
+        QVERIFY(magnet->mapToScene(QPointF(0,0)).x()>=punch->mapToScene(QPointF(punch->width(),0)).x());
+        QVERIFY(magnet->mapToScene(QPointF(0,0)).x()-punch->mapToScene(QPointF(punch->width(),0)).x()<=4);
+        QCOMPARE(magnet->mapToScene(QPointF(0,0)).y(),punch->mapToScene(QPointF(0,0)).y());
+        QCOMPARE(magnet->size(),punch->size());
+        QCOMPARE(magnet->property("hintText").toString(),QString("Snap to grid"));
+        auto* bar=visualObject(window->contentItem(),"transport"); QVERIFY(bar);
+        QVERIFY(bar->property("snapOn").toBool());                                      // Beats: on
+        click(magnet);
+        QTRY_COMPARE(timeline->property("snapMode").toInt(),6);                         // Off
+        QTRY_VERIFY(!bar->property("snapOn").toBool());
+        click(magnet);
+        QTRY_COMPARE(timeline->property("snapMode").toInt(),1);                         // back to Beats
+        timeline->setProperty("snapMode",4);                                            // a grid from the settings
+        QTRY_VERIFY(bar->property("snapOn").toBool());
+        click(magnet); QTRY_COMPARE(timeline->property("snapMode").toInt(),6);
+        click(magnet); QTRY_COMPARE(timeline->property("snapMode").toInt(),1);          // always Beats
+        timeline->setProperty("snapMode",6);                                            // the settings' Off
+        QTRY_VERIFY(!bar->property("snapOn").toBool());
+    }
+    void change_instrument_beside_add_fx_opens_the_instrument_picker_and_changes_the_track() {
+        auto* controller=EngineController::instance();
+        controller->setRestoreSessionOnStartup(false);
+        TrackListModelWrap tracks; controller->attachProject(&tracks);
+        const int keys=tracks.addInstrumentTrackOfType("Piano"), vocal=tracks.addVocalTrack();
+        auto* list=window->findChild<QQuickItem*>("testTrackList"); QVERIFY(list);
+        const auto restore=qScopeGuard([&] { list->setVisible(false); list->setProperty("trackModel",QVariant()); });
+        list->setProperty("trackModel",QVariant::fromValue(&tracks)); list->setVisible(true);
+        QTest::qWait(30);
+        QVERIFY(!visualObject(window->contentItem(),"trackChangeInstrument"));            // not in the track menu
+        click(visualItem(list,"trackFxButton"+QString::number(keys)));
+        auto* panel=visualObject(window->contentItem(),"trackEffectsPanel"+QString::number(keys)); QVERIFY(panel);
+        QTRY_VERIFY(panel->property("visible").toBool());
+        QCOMPARE(panel->property("selectedEffect").toString(),QString("piano"));
+        // Add FX lists effects only.
+        auto* add=panel->findChild<QQuickItem*>("addEffectButton"); QVERIFY(add); click(add);
+        QTRY_VERIFY(visualItem(window->contentItem(),"addEffect_eq"));
+        QVERIFY(!visualItem(window->contentItem(),"addInstrumentHeading"));
+        QTest::keyClick(fxWindow(),Qt::Key_Escape);
+        if(auto* popup=visualObject(window->contentItem(),"addEffectPopup")) QTRY_VERIFY(!popup->property("visible").toBool());
+        // Change instrument sits beside it, on the same line.
+        auto* change=panel->findChild<QQuickItem*>("changeInstrumentButton"); QVERIFY(change && change->isVisible());
+        QCOMPARE(change->mapToScene(QPointF(0,0)).y(),add->mapToScene(QPointF(0,0)).y());
+        QVERIFY(change->mapToScene(QPointF(0,0)).x()>=add->mapToScene(QPointF(add->width(),0)).x());
+        auto* sidebar=add->parentItem()->parentItem(); QVERIFY(sidebar);
+        QVERIFY(change->mapToItem(sidebar,QPointF(change->width(),0)).x()<=sidebar->width());   // inside the sidebar
+        click(change);
+        // The master's FX panel (in the mixer) has its own hidden picker: look in this panel's.
+        auto* picker=panel->findChild<QObject*>("changeInstrumentPopup"); QVERIFY(picker);
+        const auto inPicker=[&](const QString& name) -> QQuickItem* {
+            if(auto* found=picker->findChild<QQuickItem*>(name)) return found;
+            auto* rows=picker->findChild<QQuickItem*>("changeInstrumentChoices");   // list rows are not QObject children
+            return rows?visualItemIn(rows,name):nullptr;
+        };
+        QTRY_VERIFY(picker->property("visible").toBool());
+        auto* title=inPicker("changeInstrumentTitle"); QVERIFY(title);
+        QCOMPARE(title->property("text").toString(),QString("Choose an instrument"));    // as "+ > Instrument"
+        QVERIFY(!inPicker("changeInstrumentBack")->isVisible());
+        QTest::qWait(30);
+        // The own instrument is ticked and not picked; Chords AutoPlay is there.
+        auto* own=inPicker("changeInstrument_Piano"); QVERIFY(own);
+        {   // Chords AutoPlay is last in the list (its row may be scrolled out of view)
+            const auto rows=picker->findChild<QQuickItem*>("changeInstrumentChoices")->property("model").toList();
+            QVERIFY(!rows.isEmpty()); QCOMPARE(rows.last().toMap().value("id").toString(),QString("Chords"));
+        }
+        click(own); QTest::qWait(30);
+        QVERIFY(picker->property("visible").toBool());
+        QCOMPARE(QString::fromStdString(tracks.project().findTrack(keys)->type),QString("Piano"));
+        // Drums > Acoustic: the acoustic kit, named as in "+".
+        click(inPicker("changeInstrument_group:Drums"));
+        QTRY_VERIFY(inPicker("changeInstrument_Drums"));
+        QVERIFY(inPicker("changeInstrumentBack")->isVisible());
+        QTest::qWait(30);
+        click(inPicker("changeInstrument_Drums"));
+        QTRY_COMPARE(QString::fromStdString(tracks.project().findTrack(keys)->type),QString("Drums"));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QTRY_COMPARE(panel->property("selectedEffect").toString(),QString("drumkit"));   // jumps to the new page
+        auto* name=visualItem(list,"trackNameLabel"+QString::number(keys)); QVERIFY(name);
+        QTRY_COMPARE(name->property("text").toString(),QString("Drums 1"));
+        // Opened again, the tick follows the new instrument.
+        click(panel->findChild<QQuickItem*>("changeInstrumentButton"));
+        QTRY_VERIFY(picker->property("visible").toBool());
+        click(inPicker("changeInstrument_group:Drums")); QTest::qWait(30);
+        QTRY_VERIFY(inPicker("changeInstrument_Drums"));
+        auto* drumsRow=inPicker("changeInstrument_Drums");
+        click(drumsRow); QTest::qWait(30);
+        QVERIFY(picker->property("visible").toBool());                                  // ticked: not picked again
+        QTest::keyClick(fxWindow(),Qt::Key_Escape); QTRY_VERIFY(!picker->property("visible").toBool());
+        QVERIFY(tracks.undo());                                                        // one undo step
+        QTRY_COMPARE(name->property("text").toString(),QString("Piano 1"));
+        // A vocal track has no Change instrument button.
+        click(visualItem(list,"trackFxButton"+QString::number(vocal)));
+        auto* vocalPanel=visualObject(window->contentItem(),"trackEffectsPanel"+QString::number(vocal)); QVERIFY(vocalPanel);
+        QTRY_VERIFY(vocalPanel->property("visible").toBool());
+        QVERIFY(vocalPanel->findChild<QQuickItem*>("changeInstrumentButton"));
+        QTRY_VERIFY(!vocalPanel->findChild<QQuickItem*>("changeInstrumentButton")->isVisible());
+    }
+
     void track_effects_switch_in_place_and_keep_edits_on_the_selected_track() {
         auto* controller=EngineController::instance();
         controller->setRestoreSessionOnStartup(false);
@@ -3840,7 +3945,7 @@ private slots:
     void gate_page_shows_its_cards_and_edits_the_track() {
         checkMixEffectPage("gate",{"Gate","Timing"},"threshold","",true);
     }
-    void double_click_empty_track_area_adds_vocals_without_interfering_with_renaming() {
+    void double_click_empty_track_area_opens_the_add_track_picker_without_interfering_with_renaming() {
         auto* controller=EngineController::instance(); controller->setRestoreSessionOnStartup(false);
         TrackListModelWrap tracks; controller->attachProject(&tracks);
         auto* list=window->findChild<QQuickItem*>("testTrackList");
@@ -3850,10 +3955,27 @@ private slots:
         QTest::qWait(30);
         auto* empty=visualItem(list,"emptyTrackArea"); QVERIFY(empty); QVERIFY(empty->height()>0);
         auto position=[&] { return empty->mapToScene(QPointF(30,30)).toPoint(); };
+        auto* hint=visualItem(list,"emptyTrackHint"); QVERIFY(hint);
+        QCOMPARE(hint->property("text").toString(),QString("Click + or double-click here to add a track"));
+        auto* picker=visualObject(window->contentItem(),"addTrackPopup"); QVERIFY(picker);
+        // A double-click opens the "+" picker on its first page; picking Vocal adds one.
+        const auto addVocal=[&] {
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,position());
+            QTRY_VERIFY(picker->property("visible").toBool());
+            QCOMPARE(picker->property("addTrackStage").toString(),QString("kind"));
+            QCOMPARE(visualItem(window->contentItem(),"addTrackTitle")->property("text").toString(),QString("Create a track"));
+            const int before=tracks.count();
+            QTest::qWait(30);
+            QCOMPARE(tracks.count(),before);                                     // nothing added by itself
+            click(visualItem(window->contentItem(),"trackChoice_Vocal"));
+            QTRY_VERIFY(!picker->property("visible").toBool());
+            QTRY_COMPARE(tracks.count(),before+1);
+        };
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,position()); QCOMPARE(tracks.count(),0);
         QTest::mouseDClick(window,Qt::RightButton,Qt::NoModifier,position()); QCOMPARE(tracks.count(),0);
+        QTest::qWait(30); QVERIFY(!picker->property("visible").toBool());
         for(int count=1;count<=2;++count) {
-            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,position());
+            addVocal();
             QTRY_COMPARE(tracks.count(),count);
             QTRY_COMPARE(mixer->property("stripCount").toInt(),count);
             const auto* track=tracks.project().findTrack(tracks.trackIdAt(count-1)); QVERIFY(track);
@@ -3869,7 +3991,7 @@ private slots:
         QTest::keyClick(window,Qt::Key_Escape); QVERIFY(!editor->isVisible());
         // The region still follows the last track after a row is removed.
         QVERIFY(tracks.removeTrack(first)); QTest::qWait(30);
-        QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,position()); QTRY_COMPARE(tracks.count(),2);
+        addVocal(); QTRY_COMPARE(tracks.count(),2);
         QCOMPARE(tracks.project().findTrack(tracks.trackIdAt(1))->name,std::string("Vocal 3"));
         list->setVisible(false); list->setProperty("trackModel",QVariant());
         mixer->setVisible(false); mixer->setProperty("trackModel",QVariant());
@@ -4685,6 +4807,29 @@ private slots:
         QCOMPARE(timeline->property("rangeEndBeat").toDouble(),0.0);
         controller.seekBeat(0); io->process(); QVERIFY(controller.positionBeats()<1);
         controller.shutdownSession();
+    }
+    void clips_on_the_selected_track_are_drawn_a_little_lighter() {
+        TrackListModelWrap tracks; const int a=tracks.addAudioTrack(),b=tracks.addAudioTrack();
+        const int x=tracks.addClipAtBeat(a,2,4),y=tracks.addClipAtBeat(b,2,4);
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] { timeline->setVisible(false); timeline->setProperty("trackModel",QVariant()); });
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true);
+        QTest::qWait(30);
+        auto* clipA=visualItem(timeline,"clipBlock"+QString::number(x)); auto* clipB=visualItem(timeline,"clipBlock"+QString::number(y));
+        QVERIFY(clipA && clipB);
+        const auto body=[](QQuickItem* clip) { return clip->property("color").value<QColor>(); };
+        const QColor neutral("#868b94");                                   // Theme.timeline.clipNeutral
+        const QColor plain=neutral.darker(240), lighter=neutral.darker(210);
+        tracks.selectTrack(a);
+        QTRY_COMPARE(body(clipA),lighter); QCOMPARE(body(clipB),plain);
+        // Clicking the other lane moves it; the name bar and border stay as they were.
+        auto* bar=visualItem(timeline,"clipNameBar"+QString::number(x)); QVERIFY(bar);
+        const QColor barBefore=bar->property("color").value<QColor>(), borderBefore=clipA->property("border").value<QObject*>()->property("color").value<QColor>();
+        const QPoint emptyB=timeline->mapToScene(QPointF(40,clipB->mapToItem(timeline,QPointF(0,clipB->height()/2)).y())).toPoint();
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,emptyB);
+        QTRY_COMPARE(body(clipB),lighter); QCOMPARE(body(clipA),plain);
+        QCOMPARE(bar->property("color").value<QColor>(),barBefore);
+        QCOMPARE(clipA->property("border").value<QObject*>()->property("color").value<QColor>(),borderBefore);
     }
     void rectangular_selection_moves_trims_and_deletes_across_tracks() {
         TrackListModelWrap tracks; const int a=tracks.addAudioTrack(),b=tracks.addAudioTrack(),c=tracks.addAudioTrack();
@@ -5779,6 +5924,55 @@ private slots:
         QVERIFY(!reopened.project().tracks()[0]->recordArmed);
         controller.shutdownSession();
     }
+    void track_cards_show_a_meter_on_their_right_edge_and_the_dock_meters_stay() {
+        QTest::failOnWarning();
+        TrackListModelWrap tracks;
+        const int vocal=tracks.addVocalTrack(),folder=tracks.addTrackChoice("Folder");
+        auto* list=window->findChild<QQuickItem*>("testTrackList");
+        auto* mixer=window->findChild<QQuickItem*>("testMixer"); QVERIFY(list); QVERIFY(mixer);
+        const auto restore=qScopeGuard([&] {
+            list->setVisible(false); list->setProperty("trackModel",QVariant());
+            mixer->setVisible(false); mixer->setProperty("trackModel",QVariant());
+        });
+        list->setProperty("trackModel",QVariant::fromValue(&tracks)); list->setVisible(true);
+        mixer->setProperty("trackModel",QVariant::fromValue(&tracks)); mixer->setVisible(true);
+        QTest::qWait(30);
+        for(const int id:{vocal,folder}) {
+            auto* meter=visualItem(list,"trackMeter"+QString::number(id)); QVERIFY(meter);
+            auto* card=meter->parentItem(); QVERIFY(card);
+            QCOMPARE(meter->width(),10.0);
+            QCOMPARE(meter->x()+meter->width(),card->width()-2);       // 2 px from the right edge
+            QCOMPARE(meter->height(),card->height()-2);                 // the whole card, inside its border
+        }
+        // The controls end 2 px before the meter; the volume slider keeps its old room.
+        auto* volume=visualItem(list,"trackVolume"+QString::number(vocal)); QVERIFY(volume);
+        auto* meter=visualItem(list,"trackMeter"+QString::number(vocal));
+        QVERIFY(volume->mapToItem(meter->parentItem(),QPointF(volume->width(),0)).x()<=meter->x()-2);
+        // Name only (no type label); a long name ends in "..." and nothing reaches the meter,
+        // down to the narrowest track list.
+        QVERIFY(tracks.renameTrack(vocal,"A very long lead vocal name that never fits on one card line"));
+        const qreal listWidth=list->width();
+        const auto widthBack=qScopeGuard([&] { list->setWidth(listWidth); });
+        for(const qreal width:{224.0,244.0,460.0}) {
+            list->setWidth(width); QTest::qWait(30);
+            for(const int id:{vocal,folder}) {
+                auto* m=visualItem(list,"trackMeter"+QString::number(id)); QVERIFY(m);
+                auto* card=m->parentItem();
+                QVERIFY(!visualItem(list,"trackTypeLabel"+QString::number(id)));
+                auto* cross=visualItem(list,"trackRemoveButton"+QString::number(id)); QVERIFY(cross);
+                auto* name=visualItem(list,"trackNameLabel"+QString::number(id)); QVERIFY(name);
+                const qreal crossRight=cross->mapToItem(card,QPointF(cross->width(),0)).x();
+                QVERIFY2(crossRight<=m->x()-2,qPrintable(QString("cross ends at %1, meter at %2, width %3").arg(crossRight).arg(m->x()).arg(width)));
+                QVERIFY(name->mapToItem(card,QPointF(name->width(),0)).x()<=cross->mapToItem(card,QPointF(0,0)).x());
+            }
+        }
+        // The dock's IN / OUT meters look as before.
+        auto* in=visualItem(mixer,"mixerInput"+QString::number(vocal)); auto* out=visualItem(mixer,"mixerOutput"+QString::number(vocal));
+        QVERIFY(in); QVERIFY(out);
+        QCOMPARE(in->width(),14.0); QCOMPARE(out->width(),14.0);
+        QCOMPARE(in->property("label").toString(),QString("IN")); QCOMPARE(out->property("label").toString(),QString("OUT"));
+    }
+
     void dragging_track_headers_reorders_mixer_lanes_and_saved_order() {
         TrackListModelWrap tracks;
         QAbstractItemModelTester modelCheck(&tracks,QAbstractItemModelTester::FailureReportingMode::QtTest);

@@ -88,7 +88,7 @@ TEST(harmoniumjson, project_files_save_and_load_a_harmonium_track)
     const auto json = persistence::ProjectDocument::serialize(project, {}, {"", ""});   // effects per track
     const auto parsed = nlohmann::json::parse(json);
     CHECK(parsed["project"]["tracks"][0].contains("harmonium"));
-    CHECK(!parsed["project"]["tracks"][1].contains("harmonium"));   // only harmonium tracks
+    CHECK(parsed["project"]["tracks"][1].contains("harmonium"));    // every instrument track keeps every instrument's
 
     persistence::ProjectFileContent loaded;
     std::string error;

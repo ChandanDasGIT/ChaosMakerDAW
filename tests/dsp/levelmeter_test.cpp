@@ -1,6 +1,6 @@
 #include "testkit.h"
 #include "instruments/guitar/electric/levelmeter.h"
-#include "mixerPanel/stereoLevelMeter/stereolevelmeter.h"
+#include "common/stereoLevelMeter/stereolevelmeter.h"
 
 TEST(levelmeter, initial_state_and_configuration)
 {
