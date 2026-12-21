@@ -22,8 +22,7 @@ public:
     static constexpr const char* KeyTrackListWidth = "ui/trackListWidth";
     static constexpr const char* KeyMixerHeight = "ui/mixerHeight";
     static constexpr const char* KeyPianoRollDockHeight = "ui/pianoRollDockHeight";
-    static constexpr const char* KeySnapPlayhead = "timeline/snapPlayhead";
-    static constexpr const char* KeySnapSelection = "timeline/snapSelection";
+    static constexpr const char* KeySnapToGrid = "timeline/snapToGrid";
     static constexpr const char* KeyRippleEditing = "timeline/ripple";   // restMap G15
     // Owned by the updater (updateDialogWrap): look for a new version at startup (default on),
     // the version the user chose to skip, and the one an update was installing (to tell, at the
@@ -84,12 +83,10 @@ public:
     int autoSaveIntervalSeconds() const noexcept { return m_autoSaveIntervalSeconds; }
     bool setAutoSaveIntervalSeconds(int seconds) noexcept;
 
-    // The timeline's magnets (both off by default): the playhead and the time selection land on
-    // the snap grid only when these are on. Clips snap to the grid either way.
-    bool snapPlayhead() const noexcept { return m_snapPlayhead; }
-    void setSnapPlayhead(bool on) noexcept { m_snapPlayhead = on; }
-    bool snapSelection() const noexcept { return m_snapSelection; }
-    void setSnapSelection(bool on) noexcept { m_snapSelection = on; }
+    // The playhead and the time selection land on the snap grid (on by default) while the
+    // magnet is on; with the magnet off nothing snaps.
+    bool snapToGrid() const noexcept { return m_snapToGrid; }
+    void setSnapToGrid(bool on) noexcept { m_snapToGrid = on; }
     // Ripple editing (restMap G15, off by default): deletes close their gap, pastes and
     // duplicates make room.
     bool rippleEditing() const noexcept { return m_rippleEditing; }
@@ -124,8 +121,7 @@ private:
     std::string m_defaultProjectDirectory;
     bool m_autoSaveEnabled = true;
     int m_autoSaveIntervalSeconds = 60;
-    bool m_snapPlayhead = false;
-    bool m_snapSelection = false;
+    bool m_snapToGrid = true;
     bool m_rippleEditing = false;
     mutable std::string m_lastError;
 };

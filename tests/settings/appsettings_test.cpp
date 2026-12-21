@@ -190,22 +190,24 @@ TEST(appsettings, chord_zone_mapping_defaults_to_octaves_is_validated_and_round_
     CHECK(settings.chordZoneMapping() == "octaves");
 }
 
-TEST(appsettings, the_timeline_magnets_are_off_by_default_and_round_trip)
+TEST(appsettings, snap_to_grid_is_on_by_default_and_round_trips)
 {
     AppSettings settings;
-    CHECK(!settings.snapPlayhead() && !settings.snapSelection());
-    settings.setSnapPlayhead(true);
-    CHECK(settings.exportValue(AppSettings::KeySnapPlayhead) == "true");
-    CHECK(settings.exportValue(AppSettings::KeySnapSelection) == "false");
+    CHECK(settings.snapToGrid());
+    CHECK(settings.exportValue(AppSettings::KeySnapToGrid) == "true");
+    settings.setSnapToGrid(false);
+    CHECK(settings.exportValue(AppSettings::KeySnapToGrid) == "false");
     AppSettings copy;
     CHECK(copy.deserialize(settings.serialize()));
-    CHECK(copy.snapPlayhead() && !copy.snapSelection());
-    copy.importValue(AppSettings::KeySnapSelection, "true");
-    CHECK(copy.snapSelection());
-    copy.importValue(AppSettings::KeySnapSelection, "nonsense");
-    CHECK(!copy.snapSelection());
+    CHECK(!copy.snapToGrid());
+    copy.importValue(AppSettings::KeySnapToGrid, "nonsense");
+    CHECK(copy.snapToGrid());
+    copy.importValue("timeline/snapSelection", "false");   // the old keys are not read
+    copy.importValue("timeline/snapPlayhead", "false");
+    CHECK(copy.snapToGrid());
+    copy.setSnapToGrid(false);
     copy.resetToDefaults();
-    CHECK(!copy.snapPlayhead() && !copy.snapSelection());
+    CHECK(copy.snapToGrid());
 }
 
 TEST(appsettings, ripple_editing_is_off_by_default_and_round_trips)

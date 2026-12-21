@@ -26,7 +26,7 @@ void AppSettingsWrap::loadFromPlatform()
     }
     for (const char* key : {AppSettings::KeyTrackListWidth, AppSettings::KeyMixerHeight, AppSettings::KeyPianoRollDockHeight,
                             AppSettings::KeyDefaultRecordMode, AppSettings::KeyChordZoneMapping,
-                            AppSettings::KeySnapPlayhead, AppSettings::KeySnapSelection, AppSettings::KeyRippleEditing}) {
+                            AppSettings::KeySnapToGrid, AppSettings::KeyRippleEditing}) {
         const QString name = QString::fromLatin1(key);
         if (qs.contains(name)) m_settings.importValue(key, qs.value(name).toString().toStdString());
     }
@@ -60,7 +60,7 @@ void AppSettingsWrap::saveToPlatform()
     qs.setValue(QString::fromLatin1(AppSettings::KeyAutoSaveEnabled), m_settings.autoSaveEnabled());
     qs.setValue(QString::fromLatin1(AppSettings::KeyAutoSaveInterval), m_settings.autoSaveIntervalSeconds());
     for (const char* key : {AppSettings::KeyTrackListWidth, AppSettings::KeyMixerHeight, AppSettings::KeyPianoRollDockHeight,
-                            AppSettings::KeyDefaultRecordMode, AppSettings::KeySnapPlayhead, AppSettings::KeySnapSelection, AppSettings::KeyRippleEditing})
+                            AppSettings::KeyDefaultRecordMode, AppSettings::KeySnapToGrid, AppSettings::KeyRippleEditing})
         qs.setValue(QString::fromLatin1(key), QString::fromStdString(m_settings.exportValue(key)));
     qs.sync();
 }
@@ -125,13 +125,13 @@ void AppSettingsWrap::setDefaultProjectDirectory(const QString& path)
     }
 }
 
-void AppSettingsWrap::setSnapPlayhead(bool on)
+void AppSettingsWrap::setSnapToGrid(bool on)
 {
-    if (m_settings.snapPlayhead() == on) return;
-    m_settings.setSnapPlayhead(on);
-    saveValue(QString::fromLatin1(AppSettings::KeySnapPlayhead), QString::fromStdString(m_settings.exportValue(AppSettings::KeySnapPlayhead)));
+    if (m_settings.snapToGrid() == on) return;
+    m_settings.setSnapToGrid(on);
+    saveValue(QString::fromLatin1(AppSettings::KeySnapToGrid), QString::fromStdString(m_settings.exportValue(AppSettings::KeySnapToGrid)));
     emit timelineSnapChanged();
-    emit preferenceSaved(QString::fromLatin1(AppSettings::KeySnapPlayhead));
+    emit preferenceSaved(QString::fromLatin1(AppSettings::KeySnapToGrid));
 }
 
 void AppSettingsWrap::setRippleEditing(bool on)
@@ -141,15 +141,6 @@ void AppSettingsWrap::setRippleEditing(bool on)
     saveValue(QString::fromLatin1(AppSettings::KeyRippleEditing), QString::fromStdString(m_settings.exportValue(AppSettings::KeyRippleEditing)));
     emit timelineSnapChanged();
     emit preferenceSaved(QString::fromLatin1(AppSettings::KeyRippleEditing));
-}
-
-void AppSettingsWrap::setSnapSelection(bool on)
-{
-    if (m_settings.snapSelection() == on) return;
-    m_settings.setSnapSelection(on);
-    saveValue(QString::fromLatin1(AppSettings::KeySnapSelection), QString::fromStdString(m_settings.exportValue(AppSettings::KeySnapSelection)));
-    emit timelineSnapChanged();
-    emit preferenceSaved(QString::fromLatin1(AppSettings::KeySnapSelection));
 }
 
 void AppSettingsWrap::setAutoSaveEnabled(bool enabled)

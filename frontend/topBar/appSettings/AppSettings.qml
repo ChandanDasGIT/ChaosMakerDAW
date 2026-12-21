@@ -349,25 +349,18 @@ ToolButton {
                         ColumnLayout {
                             spacing: 8
                             Text {
-                                text: "Off: the playhead and the time selection go exactly where you click and drag. On: they land on the snap grid. Clips snap either way."
+                                text: "The magnet turns snapping on and off."
                                 color: Theme.textMuted
                                 font.pixelSize: Theme.smallSize
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                             }
                             ThemedCheckBox {
-                                id: snapPlayheadBox
-                                objectName: "snapPlayheadSetting"
-                                text: "Snap playhead to grid"
-                                checked: appSettingsBridge.snapPlayhead
-                                onToggled: appSettingsBridge.snapPlayhead = checked
-                            }
-                            ThemedCheckBox {
-                                id: snapSelectionBox
-                                objectName: "snapSelectionSetting"
-                                text: "Snap time selection to grid"
-                                checked: appSettingsBridge.snapSelection
-                                onToggled: appSettingsBridge.snapSelection = checked
+                                id: snapToGridBox
+                                objectName: "snapToGridSetting"
+                                text: "Snap playhead and time selection to grid"
+                                checked: appSettingsBridge.snapToGrid
+                                onToggled: appSettingsBridge.snapToGrid = checked
                             }
                         }
 

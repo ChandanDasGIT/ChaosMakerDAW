@@ -10,13 +10,12 @@ Item {
     property alias snapMode: editor.snapMode // Backend-owned bars/beats/subdivision/off choice.
     readonly property alias snapOn: editor.snapOn
     function toggleSnap() { editor.toggleSnap() }
-    // The magnets for the playhead and the time selection (Preferences > Timeline; off by default).
-    property alias snapPlayhead: editor.snapPlayhead
+    // The playhead and the time selection snap to the grid (Preferences > Timeline).
+    property alias snapToGrid: editor.snapToGrid
     // Ripple editing (restMap G15): the app setting, bound in by the window. The toggles ask
     // for a change with rippleEdited; the window saves it.
     property alias ripple: editor.ripple
     signal rippleEdited(bool on)
-    property alias snapSelection: editor.snapSelection
     TimelineWrap {
         id: editor
         trackModel: root.trackModel ?? null

@@ -80,14 +80,14 @@ TEST(timeline, overlap_selection_repeat_acknowledgement_and_busy_rules_are_backe
     editor.beginSelection(0, 0, true); editor.updateSelection(4, 2, true);
     editor.finishSelection(8.0 / 106, 10.0 / 106, 1.0 / 106);
     CHECK(editor.selectedIds() == std::vector<int>({x, y}));
-    editor.setSnapSelection(true);   // the magnet on: the range lands on the grid
+    editor.setSnapToGrid(true);   // the range lands on the grid
     editor.beginSelection(1.2, 0, false); editor.updateSelection(3.2, 0, true);
     const auto range = editor.finishSelection(0, 0, 0);
-    CHECK(range && range->start == 1 && range->end == 4);
+    CHECK(range && range->start == 1 && range->end == 3);
     editor.acceptRepeatRange(false); CHECK(editor.savedRangeEnd() == 0);
     editor.beginSelection(1.2, 0, false); editor.updateSelection(3.2, 0, true);
     editor.finishSelection(0, 0, 0); editor.acceptRepeatRange(true);
-    CHECK(editor.savedRangeStart() == 1 && editor.savedRangeEnd() == 4);
+    CHECK(editor.savedRangeStart() == 1 && editor.savedRangeEnd() == 3);
     editor.selectAll(); editor.setBusy(true);
     CHECK(!editor.nudge(1)); CHECK(!editor.createClip(8, 0));
     editor.beginEdit("move"); CHECK(editor.editOperation().empty());
@@ -108,11 +108,12 @@ TEST(timeline, one_sample_low_tempo_clip_does_not_produce_an_inverted_trim_range
     CHECK(preview[0].start == 0 && preview[0].length > 0);
 }
 
-TEST(timeline, the_playhead_and_the_time_selection_snap_only_with_their_magnets_on)
+TEST(timeline, the_playhead_and_the_time_selection_snap_together_to_the_nearest_line)
 {
     TrackList tracks; tracks.addAudioTrack();
     Timeline editor; editor.setTracks(&tracks);
-    CHECK(!editor.snapPlayhead() && !editor.snapSelection());   // off by default
+    CHECK(editor.snapToGrid());                                  // on by default
+    editor.setSnapToGrid(false);
     CHECK(editor.playheadBeat(2.37) == 2.37);
     CHECK(editor.playheadBeat(-3) == 0.0);
     CHECK(editor.playheadBeat(std::nan("")) == 0.0);
@@ -120,16 +121,26 @@ TEST(timeline, the_playhead_and_the_time_selection_snap_only_with_their_magnets_
     const auto free = editor.finishSelection(0, 0, 0);
     CHECK(free && free->start == 1.2 && free->end == 3.2);
 
-    editor.setSnapPlayhead(true);
+    editor.setSnapToGrid(true);
     CHECK(editor.playheadBeat(2.37) == 2.0);                    // the beat grid (snap mode 1)
-    editor.setSnapMode(6);                                       // the grid itself off: still exact
-    CHECK(editor.playheadBeat(2.37) == 2.37);
-    editor.setSnapMode(1);
-    editor.setSnapSelection(true);
-    editor.beginSelection(1.2, 0, false); editor.updateSelection(3.2, 0, true);
-    const auto snapped = editor.finishSelection(0, 0, 0);
+    CHECK(editor.playheadBeat(2.62) == 3.0);
+    editor.beginSelection(1.2, 0, false); editor.updateSelection(3.6, 0, true);
+    const auto snapped = editor.finishSelection(0, 0, 0);       // each edge to its nearest line
     CHECK(snapped && snapped->start == 1 && snapped->end == 4);
-    // Clips keep snapping whatever the magnets say.
+    editor.beginSelection(3.6, 0, false); editor.updateSelection(1.2, 0, true);   // right to left
+    const auto back = editor.finishSelection(0, 0, 0);
+    CHECK(back && back->start == 1 && back->end == 4);
+    editor.beginSelection(2.1, 0, false); editor.updateSelection(2.4, 0, true);   // both on beat 2
+    const auto none = editor.finishSelection(0, 0, 0);
+    CHECK(none && none->start == 0 && none->end == 0);          // nothing selected, like a click
+    editor.setSnapMode(6);                                       // the magnet off: all exact
+    CHECK(editor.playheadBeat(2.37) == 2.37);
+    editor.beginSelection(1.2, 0, false); editor.updateSelection(3.6, 0, true);
+    const auto exact = editor.finishSelection(0, 0, 0);
+    CHECK(exact && exact->start == 1.2 && exact->end == 3.6);
+    editor.setSnapMode(1);
+    // Clips keep snapping with the setting off.
+    editor.setSnapToGrid(false);
     CHECK(editor.snap(2.37) == 2.0);
 }
 

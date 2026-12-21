@@ -18,12 +18,10 @@ public:
     void setMeter(int numerator, int denominator);
     void setBpm(double bpm);
     void setSnapMode(int mode);
-    // The magnets for the playhead and the time selection (the user's settings; both off by
-    // default): when off they go exactly where the pointer is. Clips snap either way.
-    void setSnapPlayhead(bool on) { m_snapPlayhead = on; }
-    void setSnapSelection(bool on) { m_snapSelection = on; }
-    bool snapPlayhead() const { return m_snapPlayhead; }
-    bool snapSelection() const { return m_snapSelection; }
+    // The playhead and each time-selection edge go to the nearest grid line (the user's
+    // setting, on by default); off, or with the magnet off, they go exactly where the pointer is.
+    void setSnapToGrid(bool on) { m_snapToGrid = on; }
+    bool snapToGrid() const { return m_snapToGrid; }
     // Where a click or drag at `beat` puts the playhead (never before 0).
     double playheadBeat(double beat) const;
     int snapMode() const { return m_snapMode; }
@@ -157,7 +155,7 @@ private:
     int m_snapMode = 1, m_numerator = 4, m_denominator = 4;
     double m_bpm = 120;
     bool m_busy = false, m_loading = false, m_recording = false;
-    bool m_snapPlayhead = false, m_snapSelection = false, m_ripple = false;
+    bool m_snapToGrid = true, m_ripple = false;
     std::vector<int> m_selectedIds;
     int m_selectedClipId = -1, m_selectedTrackId = -1;
     std::string m_operation;

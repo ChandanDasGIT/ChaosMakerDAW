@@ -14,8 +14,7 @@ class TimelineWrap : public QObject {
     Q_PROPERTY(int snapMode READ snapMode WRITE setSnapMode NOTIFY stateChanged)
     Q_PROPERTY(bool snapOn READ snapOn NOTIFY stateChanged)
     // The magnets for the playhead and the time selection (Preferences > Timeline).
-    Q_PROPERTY(bool snapPlayhead READ snapPlayhead WRITE setSnapPlayhead NOTIFY stateChanged)
-    Q_PROPERTY(bool snapSelection READ snapSelection WRITE setSnapSelection NOTIFY stateChanged)
+    Q_PROPERTY(bool snapToGrid READ snapToGrid WRITE setSnapToGrid NOTIFY stateChanged)
     Q_PROPERTY(int numerator READ numerator WRITE setNumerator NOTIFY stateChanged)
     Q_PROPERTY(int denominator READ denominator WRITE setDenominator NOTIFY stateChanged)
     Q_PROPERTY(double bpm READ bpm WRITE setBpm NOTIFY stateChanged)
@@ -68,10 +67,8 @@ public:
     void setSnapMode(int mode) { m_timeline.setSnapMode(mode); emit stateChanged(); }
     bool snapOn() const { return m_timeline.snapOn(); }
     Q_INVOKABLE void toggleSnap() { m_timeline.toggleSnap(); emit stateChanged(); }
-    bool snapPlayhead() const { return m_timeline.snapPlayhead(); }
-    void setSnapPlayhead(bool on) { if (on != snapPlayhead()) { m_timeline.setSnapPlayhead(on); emit stateChanged(); } }
-    bool snapSelection() const { return m_timeline.snapSelection(); }
-    void setSnapSelection(bool on) { if (on != snapSelection()) { m_timeline.setSnapSelection(on); emit stateChanged(); } }
+    bool snapToGrid() const { return m_timeline.snapToGrid(); }
+    void setSnapToGrid(bool on) { if (on != snapToGrid()) { m_timeline.setSnapToGrid(on); emit stateChanged(); } }
     int numerator() const { return m_timeline.numerator(); }
     int denominator() const { return m_timeline.denominator(); }
     double bpm() const { return m_timeline.bpm(); }

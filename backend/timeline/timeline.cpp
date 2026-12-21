@@ -344,19 +344,19 @@ double Timeline::rangeStart() const
 {
     if (!m_selecting || m_clipSelection) return m_range.start;
     const double start = std::max(0.0, std::min(m_startBeat, m_endBeat));
-    return m_snapSelection ? snap(start, "floor") : start;
+    return m_snapToGrid ? std::max(0.0, snap(start)) : start;
 }
 double Timeline::rangeEnd() const
 {
     if (!m_selecting || m_clipSelection || !m_dragged) return m_range.end;
     const double end = std::max(0.0, std::max(m_startBeat, m_endBeat));
-    return m_snapSelection ? snap(end, "ceil") : end;
+    return m_snapToGrid ? std::max(0.0, snap(end)) : end;
 }
 double Timeline::playheadBeat(double beat) const
 {
     if (!std::isfinite(beat)) return 0.0;
     beat = std::max(0.0, beat);
-    return m_snapPlayhead ? std::max(0.0, snap(beat)) : beat;
+    return m_snapToGrid ? std::max(0.0, snap(beat)) : beat;
 }
 std::optional<Timeline::RepeatRange> Timeline::finishSelection(double topInset, double bottomInset, double padding)
 {
@@ -377,7 +377,9 @@ std::optional<Timeline::RepeatRange> Timeline::finishSelectionWith(double topIns
 {
     if (!m_selecting) return std::nullopt;
     if (!m_clipSelection) {
-        const double start = rangeStart(), end = m_dragged ? rangeEnd() : 0;
+        // A drag whose edges land on the same grid line selects nothing, like a click.
+        const double start = rangeStart(), dragEnd = m_dragged ? rangeEnd() : 0;
+        const double end = dragEnd > start ? dragEnd : 0;
         m_selecting = false;
         if (m_recording || m_busy || m_loading) return std::nullopt;
         m_pendingRange = RepeatRange{end > start ? start : 0, end};

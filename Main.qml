@@ -201,8 +201,7 @@ Window {
                 timeSignatureDenominator: EngineController.denominator
                 laneCount: trackModel.count
                 importJob: topBar.importJob
-                snapPlayhead: window.layoutSettings.snapPlayhead
-                snapSelection: window.layoutSettings.snapSelection
+                snapToGrid: window.layoutSettings.snapToGrid
                 ripple: window.layoutSettings.rippleEditing
                 onRippleEdited: on => window.layoutSettings.rippleEditing = on
                 Layout.fillWidth: true

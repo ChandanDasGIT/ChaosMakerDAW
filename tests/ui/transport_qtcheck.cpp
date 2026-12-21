@@ -4411,10 +4411,10 @@ private slots:
         auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
         const auto restore=qScopeGuard([&] {
             timeline->setVisible(false); timeline->setProperty("trackModel",QVariant()); timeline->setProperty("snapMode",1);
-            timeline->setProperty("snapSelection",false);
+            timeline->setProperty("snapToGrid",true);
             controller->setMeter(4,4); controller->setRepeatRange(0,0);
         });
-        timeline->setProperty("snapSelection",true);   // ranges on the grid: the selection magnet on
+        timeline->setProperty("snapToGrid",true);   // ranges on the grid: the selection magnet on
         timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true);
         openQuickSettings(); auto* picker=visualItem(window->contentItem(),"snapGridSelector"); QVERIFY(picker);
         click(picker); QTest::keyClick(window,Qt::Key_Home);
@@ -4451,8 +4451,7 @@ private slots:
         const QPoint start=timeline->mapToScene(QPointF(65,300)).toPoint(),end=timeline->mapToScene(QPointF(175,300)).toPoint();
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
         QTest::mouseMove(window,end); QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,end);
-        const double rangeStart=step>0 ? std::floor((65.0/48)/step)*step : 65.0/48;
-        const double rangeEnd=step>0 ? std::ceil((175.0/48)/step)*step : 175.0/48;
+        const double rangeStart=snap(65.0/48),rangeEnd=snap(175.0/48);   // each edge to its nearest line
         QCOMPARE(timeline->property("rangeStartBeat").toDouble(),rangeStart);
         QCOMPARE(timeline->property("rangeEndBeat").toDouble(),rangeEnd);
     }
@@ -4590,8 +4589,9 @@ private slots:
         const auto restore=qScopeGuard([&] {
             timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
             timeline->setProperty("transport",QVariant::fromValue(EngineController::instance()));
-            timeline->setProperty("snapPlayhead",false); timeline->setProperty("snapSelection",false);
+            timeline->setProperty("snapToGrid",true);
         });
+        timeline->setProperty("snapToGrid",false);   // the setting off: exactly where the pointer is
         timeline->setProperty("transport",QVariant::fromValue(&controller));
         timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true); QTest::qWait(30);
         const double beatWidth=timeline->property("beatWidth").toDouble();
@@ -4622,30 +4622,30 @@ private slots:
         const QPoint rulerPoint=timeline->mapToScene(QPointF(130,10)).toPoint();
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,rulerPoint); io->process();
         QTRY_VERIFY(std::abs(controller.positionBeats()-beatAt(130))<0.01);
-        // Magnets on: both land on the beat grid.
-        timeline->setProperty("snapPlayhead",true); timeline->setProperty("snapSelection",true);
+        // The setting on: both land on the nearest beat.
+        timeline->setProperty("snapToGrid",true);
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,at(70)); io->process();
         QTRY_COMPARE(controller.positionBeats(),std::round(beatAt(70)));
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,at(100));
         QTest::mouseMove(window,at(230)); QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,at(230)); io->process();
-        QCOMPARE(timeline->property("rangeStartBeat").toDouble(),std::floor(beatAt(100)));
-        QCOMPARE(timeline->property("rangeEndBeat").toDouble(),std::ceil(beatAt(230)));
+        QCOMPARE(timeline->property("rangeStartBeat").toDouble(),std::round(beatAt(100)));
+        QCOMPARE(timeline->property("rangeEndBeat").toDouble(),std::round(beatAt(230)));
         QTRY_COMPARE(controller.positionBeats(),std::round(beatAt(230)));
         controller.shutdownSession();
     }
-    void preferences_offer_the_playhead_and_selection_magnets() {
+    void preferences_offer_one_snap_setting_for_the_playhead_and_selection() {
         auto* settings=visualObject(window->contentItem(),"appSettingsBridge"); QVERIFY(settings);
-        const auto restore=qScopeGuard([&] { settings->setProperty("snapPlayhead",false); settings->setProperty("snapSelection",false); });
-        QVERIFY(!settings->property("snapPlayhead").toBool()); QVERIFY(!settings->property("snapSelection").toBool());
+        const auto restore=qScopeGuard([&] { settings->setProperty("snapToGrid",true); });
+        QVERIFY(settings->property("snapToGrid").toBool());
         auto* button=visualItem(window->contentItem(),"settingsButton"); QVERIFY(button); click(button);
         auto* prefs=visualItem(window->contentItem(),"preferencesSetting"); QTRY_VERIFY(prefs && prefs->isVisible()); click(prefs);
-        auto* playhead=visualItem(window->contentItem(),"snapPlayheadSetting"); QTRY_VERIFY(playhead && playhead->isVisible());
-        auto* selection=visualItem(window->contentItem(),"snapSelectionSetting"); QVERIFY(selection);
-        click(playhead); QTRY_VERIFY(settings->property("snapPlayhead").toBool());
-        click(selection); QTRY_VERIFY(settings->property("snapSelection").toBool());
-        QSettings saved; QCOMPARE(saved.value("timeline/snapPlayhead").toString(),QString("true"));
-        QCOMPARE(saved.value("timeline/snapSelection").toString(),QString("true"));
-        click(playhead); QTRY_VERIFY(!settings->property("snapPlayhead").toBool());
+        auto* box=visualItem(window->contentItem(),"snapToGridSetting"); QTRY_VERIFY(box && box->isVisible());
+        QVERIFY(box->property("checked").toBool());
+        QVERIFY(!visualItem(window->contentItem(),"snapPlayheadSetting")); QVERIFY(!visualItem(window->contentItem(),"snapSelectionSetting"));
+        click(box); QTRY_VERIFY(!settings->property("snapToGrid").toBool());
+        QSettings saved; QCOMPARE(saved.value("timeline/snapToGrid").toString(),QString("false"));
+        click(box); QTRY_VERIFY(settings->property("snapToGrid").toBool());
+        QCOMPARE(saved.value("timeline/snapToGrid").toString(),QString("true"));
         QTest::keyClick(window,Qt::Key_Escape);
         auto* popup=window->findChild<QObject*>("preferencesPopup"); QVERIFY(popup);
         QTRY_VERIFY(!popup->property("visible").toBool());
@@ -4692,9 +4692,9 @@ private slots:
             timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
             timeline->setProperty("transport",QVariant::fromValue(EngineController::instance()));
             window->setProperty("transport",QVariant::fromValue(EngineController::instance()));
-            timeline->setProperty("snapSelection",false); timeline->setProperty("ripple",false);
+            timeline->setProperty("snapToGrid",true); timeline->setProperty("ripple",false);
         });
-        timeline->setProperty("snapSelection",true);
+        timeline->setProperty("snapToGrid",true);
         timeline->setProperty("transport",QVariant::fromValue(&controller));
         timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true);
         window->setProperty("transport",QVariant::fromValue(&controller)); QTest::qWait(30);
@@ -4761,9 +4761,9 @@ private slots:
             timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
             timeline->setProperty("transport",QVariant::fromValue(EngineController::instance()));
             window->setProperty("transport",QVariant::fromValue(EngineController::instance()));
-            timeline->setProperty("snapSelection",false);
+            timeline->setProperty("snapToGrid",true);
         });
-        timeline->setProperty("snapSelection",true);   // ranges on the grid: the selection magnet on
+        timeline->setProperty("snapToGrid",true);   // ranges on the grid: the selection magnet on
         timeline->setProperty("transport",QVariant::fromValue(&controller));
         timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true);
         window->setProperty("transport",QVariant::fromValue(&controller)); QTest::qWait(30);
@@ -4790,14 +4790,14 @@ private slots:
         }
         QVERIFY(wrapped);
         QVERIFY(!controller.setRepeatRange(4,1)); QVERIFY(!controller.setRepeatRange(-1,3));
-        range(310,210); // Reverse drag updates an active loop.
+        range(310,210); // Reverse drag updates an active loop (edges to the nearest beat).
         QCOMPARE(timeline->property("rangeStartBeat").toDouble(),4.0);
-        QCOMPARE(timeline->property("rangeEndBeat").toDouble(),7.0);
+        QCOMPARE(timeline->property("rangeEndBeat").toDouble(),6.0);
         wrapped=false; previous=controller.positionBeats();
         for(int i=0;i<1500;++i) {
             io->process(); const double beat=controller.positionBeats();
             if(beat<previous)wrapped=true;
-            QVERIFY(beat<=7); if(wrapped)QVERIFY(beat>=4);
+            QVERIFY(beat<=6); if(wrapped)QVERIFY(beat>=4);
             previous=beat;
         }
         QVERIFY(wrapped);

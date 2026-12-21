@@ -111,10 +111,9 @@ ColumnLayout {
         running: root.active && root.visible && root.ready
         repeat: true
         onTriggered: {
-            const reading = tuner.reading(root.pedalId)
-            root.staleTicks = reading.revision === root.lastRevision ? root.staleTicks + 1 : 0
-            root.lastRevision = reading.revision
-            root.reading = reading
+            root.reading = tuner.reading(root.pedalId)
+            root.staleTicks = root.reading.revision === root.lastRevision ? root.staleTicks + 1 : 0
+            root.lastRevision = root.reading.revision
         }
     }
 }
