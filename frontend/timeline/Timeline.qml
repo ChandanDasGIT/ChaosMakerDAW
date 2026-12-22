@@ -39,6 +39,8 @@ Item {
     readonly property real recordingTailX: playhead + width * 0.2
     property bool followPlayhead: true
     property real lastTransportPlayhead: 0
+    // Go to start was used and the line has not arrived there yet.
+    property bool goingToStart: false
     onPlayingChanged: { if (playing) followPlayhead = true }
     readonly property var selectedClipIds: editor.selectedClipIds
     readonly property int selectedClipId: editor.selectedClipId
@@ -662,14 +664,20 @@ Item {
 
     Connections {
         target: root.transport
+        function onWentToStart() {
+            root.followPlayhead = true
+            root.goingToStart = true
+            scroll.contentX = 0
+        }
         function onTransportChanged() {
+            if (root.goingToStart && root.playhead > scroll.width) return
+            root.goingToStart = false
             const returnedToStart = root.playhead === 0 && root.lastTransportPlayhead > 0
             if (returnedToStart && (!root.playing || root.followPlayhead)) {
                 scroll.contentX = 0
                 if (!root.playing) root.followPlayhead = true
-            } else if (root.followPlayhead && root.playing && root.playhead > scroll.contentX + scroll.width * 0.82)
-                scroll.contentX = Math.max(0, Math.min(root.playhead - scroll.width * 0.82,
-                                                     scroll.contentWidth - scroll.width))
+            } else if (root.followPlayhead)
+                scroll.contentX = editor.followScroll(scroll.contentX, scroll.width, scroll.contentWidth, root.playhead, root.playing)
             root.lastTransportPlayhead = root.playhead
         }
     }
@@ -1119,6 +1127,46 @@ Item {
                         onReleased: editor.commitGroupEdit()
                         onCanceled: { editor.cancelEdit() }
                         ToolTip.visible: containsMouse; ToolTip.text: "Drag to trim the start"
+                    }
+                }
+                // The top edge: drag it up or down for the clip's own gain. Audio clips only (gain
+                // does nothing to notes); one undo step per drag.
+                Rectangle {
+                    x: 8; y: 0; z: 3
+                    visible: clipItem.isRecorded
+                    width: Math.max(0, clipItem.width - 16); height: 4
+                    color: gainArea.containsMouse || gainArea.pressed ? Theme.accent : "transparent"
+                    MouseArea {
+                        id: gainArea
+                        objectName: "clipGainEdge" + clipItem.clipId
+                        anchors.fill: parent
+                        hoverEnabled: true; acceptedButtons: Qt.LeftButton
+                        cursorShape: Qt.SizeVerCursor
+                        property real pointerStart: 0
+                        property real original: 0
+                        property real gainDb: 0
+                        property bool stepStarted: false
+                        function read() { gainDb = root.trackModel ? root.trackModel.clipGain(clipItem.trackId, clipItem.clipId) : 0 }
+                        onEntered: read()
+                        onPressed: mouse => {
+                            if (mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) { mouse.accepted = false; return }
+                            editor.selectClip(clipItem.trackId, clipItem.clipId, false, true)
+                            read()
+                            pointerStart = mapToItem(root, mouse.x, mouse.y).y
+                            original = gainDb
+                            stepStarted = false
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed) return
+                            const before = gainDb
+                            editor.dragClipGain(clipItem.trackId, clipItem.clipId, original,
+                                                pointerStart - mapToItem(root, mouse.x, mouse.y).y, stepStarted)
+                            read()
+                            if (gainDb !== before) stepStarted = true
+                        }
+                        onDoubleClicked: { editor.resetClipGain(clipItem.trackId, clipItem.clipId); read() }
+                        ToolTip.visible: containsMouse || pressed; ToolTip.delay: pressed ? 0 : 450
+                        ToolTip.text: editor.clipGainText(gainDb)
                     }
                 }
                 // Fade handles (restMap G8) in the top corners, at the end of each fade: drag them

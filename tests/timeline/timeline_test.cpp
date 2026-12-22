@@ -183,3 +183,27 @@ TEST(timeline, the_scroll_area_ends_one_bar_past_the_last_clips_bar_in_either_gr
     CHECK(tracks.setTempoChange(1, 120.0, 3, 4));
     CHECK(editor.beatAtBar(2) == 7.0 && editor.scrollEndBeat() == 10.0);      // 4 + 3, then 3 more
 }
+
+TEST(timeline, following_brings_the_view_to_the_playing_line_on_either_side)
+{
+    // view 1000 wide, content 10000: scroll, playhead -> scroll
+    CHECK(Timeline::followScroll(0, 1000, 10000, 500, true) == 0);
+    CHECK_NEAR(Timeline::followScroll(0, 1000, 10000, 4820, true), 4000, 1e-9);
+    CHECK(Timeline::followScroll(4000, 1000, 10000, 5, true) == 0);               // back at the start
+    CHECK_NEAR(Timeline::followScroll(4000, 1000, 10000, 3000, true), 2820, 1e-9);
+    CHECK(Timeline::followScroll(4000, 1000, 10000, 4000, true) == 4000);          // in view: left alone
+    CHECK(Timeline::followScroll(0, 1000, 10000, 9990, true) == 9000);             // never past the end
+    CHECK(Timeline::followScroll(0, 1000, 600, 900, true) == 0);
+    CHECK(Timeline::followScroll(4000, 1000, 10000, 5, false) == 4000);            // stopped
+}
+
+TEST(timeline, dragging_a_clips_top_edge_sets_its_gain_in_half_db_steps)
+{
+    CHECK(Timeline::clipGainAfterDrag(0, 6) == 3.0 && Timeline::clipGainAfterDrag(0, -6) == -3.0);
+    CHECK(Timeline::clipGainAfterDrag(-6, 0) == -6.0);
+    CHECK(Timeline::clipGainAfterDrag(0, 500) == 24.0 && Timeline::clipGainAfterDrag(0, -500) == -24.0);
+    CHECK(Timeline::clipGainAfterDrag(std::nan(""), 3) == 0.0);
+    CHECK(Timeline::clipGainText(0) == "Clip gain 0.0 dB; double-click for 0 dB");
+    CHECK(Timeline::clipGainText(3.5) == "Clip gain +3.5 dB; double-click for 0 dB");
+    CHECK(Timeline::clipGainText(-12) == "Clip gain -12.0 dB; double-click for 0 dB");
+}

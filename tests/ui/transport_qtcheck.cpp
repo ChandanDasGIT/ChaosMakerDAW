@@ -2034,15 +2034,12 @@ private slots:
         QVERIFY(tracks.setTrackColour(vocal,"#e5484d"));                       // a new colour follows
         QTRY_COMPARE(fill->property("color").value<QColor>(),QColor("#e5484d"));
 
-        // A vertical fader (a track's CLIP): a pill lying across the track, filled up from the
-        // bottom in the track colour; greyed while the track has no clip.
+        // A vertical fader (a track's volume): a pill lying across the track, filled up from the
+        // bottom in the track colour.
         mixer->setProperty("trackModel",QVariant::fromValue(&tracks)); mixer->setVisible(true); QTest::qWait(30);
-        auto* clipFader=visualItem(mixer,"mixerClipGain"+QString::number(vocal)); QVERIFY(clipFader);
-        QCOMPARE(clipFader->property("tint").value<QColor>(),QColor("#e5484d"));
-        QCOMPARE(part(clipFader,"sliderFill")->property("color").value<QColor>(),colour("textMuted"));
-        QVERIFY(tracks.addClipAtBeat(vocal,0,4)>0);
-        QTRY_VERIFY(clipFader->isEnabled());
-        auto* pill=part(clipFader,"sliderKnob"); auto* rise=part(clipFader,"sliderFill"); QVERIFY(pill); QVERIFY(rise);
+        auto* volumeFader=visualItem(mixer,"mixerVolume"+QString::number(vocal)); QVERIFY(volumeFader);
+        QCOMPARE(volumeFader->property("tint").value<QColor>(),QColor("#e5484d"));
+        auto* pill=part(volumeFader,"sliderKnob"); auto* rise=part(volumeFader,"sliderFill"); QVERIFY(pill); QVERIFY(rise);
         QTRY_VERIFY(pill->width()>pill->height());
         QCOMPARE(pill->property("radius").toDouble(),pill->height()/2);
         QTRY_COMPARE(rise->property("color").value<QColor>(),QColor("#e5484d"));
@@ -4225,7 +4222,7 @@ private slots:
         // Empty list: the hint names both ways to add a track; "+" opens the track picker.
         auto* hint=visualItem(list,"emptyTrackHint"); QVERIFY(hint);
         QVERIFY(hint->isVisible());
-        QCOMPARE(hint->property("text").toString(),QString("Click + to add a track, or double-click here for a Vocal track"));
+        QCOMPARE(hint->property("text").toString(),QString("Click + or double-click here to add a track"));
         auto* add=visualItem(list,"addTrackButton"); QVERIFY(add);
         QCOMPARE(QQmlProperty::read(add,"ToolTip.text",qmlContext(add)).toString(),QString("Add track…"));
         const int a=tracks.addAudioTrack(); QTest::qWait(30);
@@ -4276,6 +4273,8 @@ private slots:
         // and its clips in the theme's neutral grey, shaded as a track colour would be.
         auto* theme=engine->singletonInstance<QObject*>("TransportTests","Theme"); QVERIFY(theme);
         const QColor neutral=qvariant_cast<QObject*>(theme->property("timeline"))->property("clipNeutral").value<QColor>();
+        // Clips on the selected track are drawn a little lighter.
+        const auto shade=[&] { return tracks.selectedTrackId()==a ? 210 : 240; };
         const auto verifyPlain=[&] {
             QVERIFY(tracks.project().findTrack(a)->colour.empty());
             for(const auto& name:{"trackColourAccent"+QString::number(a),"mixerColour"+QString::number(a),"timelineLaneColour"+QString::number(a)}) {
@@ -4285,7 +4284,7 @@ private slots:
             for(int clip:{first,second}) {
                 auto* block=visualItem(timeline,"clipBlock"+QString::number(clip)); QVERIFY(block);
                 QVERIFY(block->property("trackColour").toString().isEmpty());
-                QCOMPARE(block->property("color").value<QColor>(),neutral.darker(240));
+                QCOMPARE(block->property("color").value<QColor>(),neutral.darker(shade()));
             }
         };
         verifyPlain();
@@ -4306,10 +4305,11 @@ private slots:
             for(int clip:{first,second}) {
                 auto* block=visualItem(timeline,"clipBlock"+QString::number(clip)); QVERIFY(block);
                 QCOMPARE(block->property("trackColour").value<QColor>(),expected);
-                QCOMPARE(block->property("color").value<QColor>(),expected.darker(240));
+                QCOMPARE(block->property("color").value<QColor>(),expected.darker(shade()));
             }
             auto* untouched=visualItem(timeline,"clipBlock"+QString::number(other)); QVERIFY(untouched);
             QVERIFY(untouched->property("trackColour").toString().isEmpty());   // the other track stays plain
+            QCOMPARE(untouched->property("color").value<QColor>(),neutral.darker(tracks.selectedTrackId()==b ? 210 : 240));
         };
         QCoreApplication::processEvents(); verify("#d97c73");
         click(button); QTRY_VERIFY(popup->property("visible").toBool());
@@ -6245,9 +6245,8 @@ private slots:
         TrackListModelWrap replacement; const int guitar=replacement.addInstrumentTrackOfType("Electric Guitar");
         replacement.setVolume(guitar,0.5); replacement.setSolo(guitar,true);
         tracks.adoptDocument(replacement); QTRY_COMPARE(mixer->property("stripCount").toInt(),1);
-        // Track volume is not in the mixer (it lives in the track list); the strip shows clip gain.
-        QVERIFY(!visualItem(mixer,"mixerVolume"+QString::number(guitar)));
-        QVERIFY(visualItem(mixer,"mixerClipGain"+QString::number(guitar)));
+        auto* volume=visualItem(mixer,"mixerVolume"+QString::number(guitar)); QVERIFY(volume);
+        QCOMPARE(volume->property("value").toDouble(),0.5);
         auto* solo=visualItem(mixer,"mixerSolo"+QString::number(guitar)); QVERIFY(solo);
         QVERIFY(solo->property("active").toBool());
         QTRY_COMPARE(scroll->property("contentWidth").toDouble(),108.0);
@@ -6282,11 +6281,11 @@ private slots:
         auto* name=visualItem(mixer,"mixerName"+id); QVERIFY(name);
         const auto readout=[&] { return pan->property("readout").toString(); };
         QCOMPARE(pan->property("value").toDouble(),0.0); QCOMPARE(readout(),QString("C"));
-        // The knob sits on the top line beside the clip gain readout (restMap U8 E3), so it
+        // The knob sits on the top line beside the volume readout (restMap U8 E3), so it
         // does not take height from the fader; the name is on its band at the bottom.
-        auto* gainText=visualItem(mixer,"mixerClipGainText"+id); QVERIFY(gainText);
+        auto* gainText=visualItem(mixer,"mixerVolumeText"+id); QVERIFY(gainText);
         QVERIFY(std::abs(pan->mapToScene(QPointF(0,pan->height()/2)).y()-gainText->mapToScene(QPointF(0,gainText->height()/2)).y())<4);
-        auto* fader=visualItem(mixer,"mixerClipGain"+id); QVERIFY(fader);
+        auto* fader=visualItem(mixer,"mixerVolume"+id); QVERIFY(fader);
         QVERIFY(pan->mapToScene(QPointF(0,pan->height())).y()<=fader->mapToScene(QPointF(0,0)).y());
         QVERIFY(name->mapToScene(QPointF(0,0)).y()>=fader->mapToScene(QPointF(0,fader->height())).y());
         // Drag down: only this track pans left, the readout follows.
@@ -6361,7 +6360,7 @@ private slots:
         QQmlProperty::write(mixer,"levels",levels); QTest::qWait(30);
         auto* input=visualItem(mixer,"mixerInput"+QString::number(a));
         auto* output=visualItem(mixer,"mixerOutput"+QString::number(a));
-        auto* fader=visualItem(mixer,"mixerClipGain"+QString::number(a));
+        auto* fader=visualItem(mixer,"mixerVolume"+QString::number(a));
         auto* silent=visualItem(mixer,"mixerInput"+QString::number(b));
         QVERIFY(input); QVERIFY(output); QVERIFY(fader); QVERIFY(silent);
         QCOMPARE(input->property("leftDb").toDouble(),-6.0); QCOMPARE(input->property("rightDb").toDouble(),-18.0);
@@ -7154,83 +7153,125 @@ private slots:
         QTRY_VERIFY(visualItem(list,"trackRemoveButton"+QString::number(full)));
         QCOMPARE(tracks.clips().size(),1);
     }
-    void mixer_clip_gain_fader_follows_the_target_clip() {
+    void mixer_fader_is_the_tracks_volume_and_deleting_clips_leaves_it_alone() {
         TrackListModelWrap tracks;
-        const int empty=tracks.addAudioTrack();
-        const int withClip=tracks.addInstrumentTrack(); const int clip=tracks.addClipAtBeat(withClip,0,4); QVERIFY(clip>0);
+        const int a=tracks.addAudioTrack(),b=tracks.addAudioTrack();
+        const int clip=tracks.addClipAtBeat(a,0,4),second=tracks.addClipAtBeat(a,8,4);
         auto* mixer=window->findChild<QQuickItem*>("testMixer"); QVERIFY(mixer);
-        const auto restore=qScopeGuard([&] { mixer->setVisible(false); mixer->setProperty("trackModel",QVariant()); });
-        mixer->setProperty("trackModel",QVariant::fromValue(&tracks)); mixer->setVisible(true);
+        auto* list=window->findChild<QQuickItem*>("testTrackList"); QVERIFY(list);
+        const auto restore=qScopeGuard([&] { for(auto* view:{mixer,list}) { view->setVisible(false); view->setProperty("trackModel",QVariant()); } });
+        for(auto* view:{list,mixer}) { view->setProperty("trackModel",QVariant::fromValue(&tracks)); view->setVisible(true); }
         QTest::qWait(30);
-        auto* none=visualItem(mixer,"mixerClipGain"+QString::number(empty)); QVERIFY(none);
-        auto* gain=visualItem(mixer,"mixerClipGain"+QString::number(withClip)); QVERIFY(gain);
-        QVERIFY(!none->isEnabled()); QVERIFY(gain->isEnabled());
-        QVERIFY(tracks.setClipGain(withClip,clip,-6.0));
-        QTRY_COMPARE(gain->property("value").toDouble(),-6.0);
-        // Clip gain is the strip's vertical fader; there is no track volume fader in the mixer.
-        QCOMPARE(gain->property("orientation").toInt(),int(Qt::Vertical));
-        QVERIFY(!visualItem(mixer,"mixerVolume"+QString::number(withClip)));
-        // Double-click resets clip gain to 0 dB
-        QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,gain->mapToScene(QPointF(gain->width()/2,gain->height()/2)).toPoint(),10);
-        QTRY_COMPARE(tracks.project().findTrack(withClip)->audioClips[0].gainDb,0.0f);
-        // Selecting the track's second clip moves the fader to that clip
-        const int second=tracks.addClipAtBeat(withClip,8,4); QVERIFY(second>0);
-        QVERIFY(tracks.setClipGain(withClip,second,4.5));
-        QCOMPARE(gain->property("value").toDouble(),0.0);              // still the first clip
-        tracks.selectClip(withClip,second);
-        QTRY_COMPARE(gain->property("value").toDouble(),4.5);
-    }
-    void mixer_clip_gain_does_not_rebuild_the_timeline() {
-        TrackListModelWrap tracks; const int track=tracks.addInstrumentTrack();
-        const int clip=tracks.addClipAtBeat(track,0,4); QVERIFY(clip>0);
-        auto* mixer=window->findChild<QQuickItem*>("testMixer"); QVERIFY(mixer);
-        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
-        const auto restore=qScopeGuard([&] {
-            mixer->setVisible(false); mixer->setProperty("trackModel",QVariant());
-            timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
-        });
-        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true);
-        mixer->setProperty("trackModel",QVariant::fromValue(&tracks)); mixer->setVisible(true);
-        QTest::qWait(30);
-        QPointer<QQuickItem> block=visualItem(timeline,"clipBlock"+QString::number(clip)); QVERIFY(block);
-        auto* fader=visualItem(mixer,"mixerClipGain"+QString::number(track)); QVERIFY(fader);
-        // Drag the clip gain fader: the clip block must be the same object afterwards (not rebuilt)
-        const QPoint start=fader->mapToScene(QPointF(fader->width()/2,fader->height()/2)).toPoint();
-        const QPoint end=fader->mapToScene(QPointF(fader->width()/2,fader->height()*0.8)).toPoint();
-        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
-        QTest::mouseMove(window,end,20);
-        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,end);
-        QVERIFY(tracks.project().findTrack(track)->audioClips[0].gainDb<0.0f);
-        QVERIFY(block);
-        QCOMPARE(visualItem(timeline,"clipBlock"+QString::number(clip)),block.data());
-        auto* label=visualItem(mixer,"mixerClipLabel"+QString::number(track)); QVERIFY(label);
-        QCOMPARE(label->property("text").toString(),QString("CLIP"));
+        const QString id=QString::number(a);
+        auto* fader=visualItem(mixer,"mixerVolume"+id); QVERIFY(fader);
+        auto* text=visualItem(mixer,"mixerVolumeText"+id); QVERIFY(text);
+        auto* card=visualItem(list,"trackVolume"+id); QVERIFY(card);
+        list->setVisible(false);   // it lies over the mixer here
+        auto* none=visualItem(mixer,"mixerVolume"+QString::number(b)); QVERIFY(none); QVERIFY(none->isEnabled());   // no clips needed
+        QCOMPARE(fader->property("orientation").toInt(),int(Qt::Vertical));
+        QCOMPARE(fader->property("from").toDouble(),0.0); QCOMPARE(fader->property("to").toDouble(),2.0);
+        QCOMPARE(fader->property("value").toDouble(),1.0); QCOMPARE(text->property("text").toString(),QString("0.0 dB"));
+        const auto volume=[&](int track) { return tracks.project().findTrack(track)->volume; };
+        const auto at=[&](double f) { return fader->mapToScene(QPointF(fader->width()/2,fader->height()*f)).toPoint(); };
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,at(0.5));
+        for(double f:{0.6,0.7,0.8}) QTest::mouseMove(window,at(f),10);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,at(0.8));
+        const float moved=volume(a); QVERIFY2(moved>0.1f && moved<0.8f,qPrintable(QString::number(moved)));
+        QCOMPARE(volume(b),1.0f);
+        QVERIFY(std::abs(card->property("value").toDouble()-moved)<1e-4);          // the card's slider is the same control
+        QVERIFY(text->property("text").toString().startsWith("-"));
+        for(const auto& c:tracks.project().findTrack(a)->audioClips) QCOMPARE(c.gainDb,0.0f);
+        QVERIFY(tracks.removeAudioClip(a,clip)); QTest::qWait(20); QVERIFY(std::abs(fader->property("value").toDouble()-moved)<1e-4);
+        QVERIFY(tracks.removeAudioClip(a,second)); QTest::qWait(20);
+        QVERIFY(std::abs(fader->property("value").toDouble()-moved)<1e-4); QVERIFY(fader->isEnabled());
+        QVERIFY(tracks.setVolume(a,0.5)); QTRY_COMPARE(fader->property("value").toDouble(),0.5);
+        // The monitored input follows it.
+        QVERIFY(tracks.setMonitorEnabled(a,true));
+        QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,at(0.5),10);
+        QTRY_COMPARE(volume(a),1.0f);
+        QCOMPARE(tracks.cleanMonitorGain(),1.0);
+        QVERIFY(tracks.setVolume(a,0.25)); QCOMPARE(tracks.cleanMonitorGain(),0.25);
+        auto* label=visualItem(mixer,"mixerVolumeLabel"+id); QVERIFY(label);
+        QCOMPARE(label->property("text").toString(),QString("VOL"));
         QVERIFY(label->mapToScene(QPointF(0,0)).y()>=fader->mapToScene(QPointF(0,fader->height())).y()-1); // under the fader
         QVERIFY(std::abs(label->mapToScene(QPointF(label->width()/2,0)).x()
                          -fader->mapToScene(QPointF(fader->width()/2,0)).x())<3); // centred on it
+        if(qEnvironmentVariableIsSet("SHOTS")) window->grabWindow().save(qEnvironmentVariable("SHOTS")+"/mixer.png");
     }
-    void mixer_clip_gain_drag_is_one_undo_step() {
-        TrackListModelWrap tracks; const int track=tracks.addInstrumentTrack();
-        const int clip=tracks.addClipAtBeat(track,0,4); QVERIFY(clip>0);
-        auto* mixer=window->findChild<QQuickItem*>("testMixer"); QVERIFY(mixer);
-        const auto restore=qScopeGuard([&] { mixer->setVisible(false); mixer->setProperty("trackModel",QVariant()); });
-        mixer->setProperty("trackModel",QVariant::fromValue(&tracks)); mixer->setVisible(true);
-        QTest::qWait(30);
-        auto* fader=visualItem(mixer,"mixerClipGain"+QString::number(track)); QVERIFY(fader);
+    void dragging_a_clips_top_edge_sets_its_gain_in_one_undo_step() {
+        TrackListModelWrap tracks; const int track=tracks.addAudioTrack();
+        auto audio=std::make_shared<AudioData>(); audio->path="tone.wav"; audio->sampleRate=48000; audio->frames=96000;
+        audio->channels={std::vector<float>(96000,0.25f)}; audio->buildWaveform();
+        QVERIFY(tracks.attachTake(track,0,audio,false));
+        const int midi=tracks.addInstrumentTrack(),notes=tracks.addClipAtBeat(midi,0,4);
+        const int clip=tracks.project().findTrack(track)->audioClips[0].id;
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] { timeline->setVisible(false); timeline->setProperty("trackModel",QVariant()); });
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true); QTest::qWait(30);
         const auto gain=[&] { return tracks.project().findTrack(track)->audioClips[0].gainDb; };
-        // Drag in several steps; the gain follows live during the drag
-        const auto at=[&](double f) { return fader->mapToScene(QPointF(fader->width()/2,fader->height()*f)).toPoint(); };
-        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,at(0.5));
-        float previous=gain();
-        int changes=0;
-        for(double f:{0.6,0.7,0.8,0.9}) {
-            QTest::mouseMove(window,at(f),10);
-            if(gain()!=previous){ ++changes; previous=gain(); }
-        }
-        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,at(0.9));
-        QVERIFY(changes>=3); QVERIFY(gain()<-1.0f);
-        // One undo returns to the gain from before the drag
+        QPointer<QQuickItem> block=visualItem(timeline,"clipBlock"+QString::number(clip)); QVERIFY(block);
+        auto* edge=visualItem(timeline,"clipGainEdge"+QString::number(clip)); QVERIFY(edge); QVERIFY(edge->isVisible());
+        QVERIFY(!visualItem(timeline,"clipGainEdge"+QString::number(notes))->isVisible());
+        const QPoint from=edge->mapToScene(QPointF(edge->width()/2,2)).toPoint();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+        for(int dy:{4,8,12}) QTest::mouseMove(window,from+QPoint(0,dy),10);
+        QCOMPARE(gain(),-6.0f);                                                   // live, half a dB a pixel
+        if(qEnvironmentVariableIsSet("SHOTS")) { QTest::qWait(100); window->grabWindow().save(qEnvironmentVariable("SHOTS")+"/edge.png"); }
+        QTest::mouseMove(window,from-QPoint(0,8),10); QCOMPARE(gain(),4.0f);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,from-QPoint(0,8));
+        QCOMPARE(gain(),4.0f);
+        QVERIFY(block); QCOMPARE(visualItem(timeline,"clipBlock"+QString::number(clip)),block.data());   // not rebuilt
+        QCOMPARE(tracks.project().findTrack(track)->audioClips[0].start,qint64(0));                      // not moved
         QVERIFY(tracks.undo()); QCOMPARE(gain(),0.0f);
+        QVERIFY(tracks.redo()); QCOMPARE(gain(),4.0f);
+        QTest::qWait(20);
+        edge=visualItem(timeline,"clipGainEdge"+QString::number(clip)); QVERIFY(edge);
+        QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,edge->mapToScene(QPointF(edge->width()/2,2)).toPoint(),10);
+        QTRY_COMPARE(gain(),0.0f);
+        // Below the edge the clip still moves as before.
+        block=visualItem(timeline,"clipBlock"+QString::number(clip)); QVERIFY(block);   // undo rebuilt it
+        const QPoint body=block->mapToScene(QPointF(block->width()/2,8)).toPoint();
+        const double beat=timeline->property("beatWidth").toDouble();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,body);
+        QTest::mouseMove(window,body+QPoint(int(beat/2),0)); QTest::mouseMove(window,body+QPoint(int(beat),0));
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,body+QPoint(int(beat),0));
+        QTRY_VERIFY(tracks.project().findTrack(track)->audioClips[0].start>0); QCOMPARE(gain(),0.0f);
+    }
+    void go_to_start_and_play_bring_the_view_to_the_playhead() {
+        auto device=std::make_unique<MultiInputUiDevice>(); auto* io=device.get();
+        EngineController controller(std::move(device),false); controller.setRestoreSessionOnStartup(false);
+        TrackListModelWrap tracks; controller.attachProject(&tracks);
+        const int track=tracks.addAudioTrack(); tracks.addClipAtBeat(track,0,200);
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] {
+            timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
+            timeline->setProperty("transport",QVariant::fromValue(EngineController::instance()));
+        });
+        timeline->setProperty("transport",QVariant::fromValue(&controller));
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true); QTest::qWait(30);
+        auto* scroll=visualItem(timeline,"timelineScroll"); QVERIFY(scroll);
+        const auto run=[&](int ms) { for(int i=0;i<ms/10;++i) { io->process(); QTest::qWait(10); } };
+        const auto view=[&] { return scroll->property("contentX").toDouble(); };
+        const auto scrollBy=[&](double pixels) { QMetaObject::invokeMethod(timeline,"scrollHorizontally",Q_ARG(QVariant,pixels)); };
+        const auto farRight=[&] { controller.seekBeat(100); controller.transportAction("play"); run(200); };
+        // While playing.
+        farRight(); QVERIFY(view()>1000);
+        controller.transportAction("rewind"); run(200); QCOMPARE(view(),0.0); QVERIFY(timeline->property("playing").toBool());
+        // While playing after scrolling by hand: it follows again.
+        farRight(); scrollBy(50); run(40); QVERIFY(!timeline->property("followPlayhead").toBool());
+        controller.transportAction("rewind"); run(200); QCOMPARE(view(),0.0); QVERIFY(timeline->property("followPlayhead").toBool());
+        // Paused, then play straight away.
+        farRight(); controller.transportAction("pause"); run(60);
+        controller.transportAction("rewind"); controller.transportAction("play"); run(200); QCOMPARE(view(),0.0);
+        // Already at the start, scrolled away: go to start, and play alone.
+        controller.transportAction("stop"); run(60); scrollBy(3000); run(60); QCOMPARE(view(),3000.0);
+        controller.transportAction("rewind"); run(60); QCOMPARE(view(),0.0);
+        scrollBy(3000); run(60); controller.transportAction("play"); run(100); QCOMPARE(view(),0.0);
+        // And it keeps following to the right.
+        controller.seekBeat(60); run(200); QVERIFY(view()>1000);
+        // Scrolling by hand while playing still stops the following.
+        scrollBy(-500); const double held=view(); run(200); QCOMPARE(view(),held);
+        controller.transportAction("stop"); run(60);
     }
     void master_scale_labels_sit_at_their_meter_levels() {
         auto* mixer=window->findChild<QQuickItem*>("testMixer"); QVERIFY(mixer);

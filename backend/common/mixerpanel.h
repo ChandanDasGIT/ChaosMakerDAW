@@ -18,21 +18,15 @@ inline constexpr double volumeStep = 0.01;
 
 inline constexpr double panStep = 0.01;
 
-inline constexpr double minClipGainDb = -24.0;
-inline constexpr double maxClipGainDb = 24.0;
-inline constexpr double defaultClipGainDb = 0.0;
-inline constexpr double clipGainStep = 0.5;
-
 inline constexpr double minStripWidth = 82.0;
 inline constexpr double maxStripWidth = 220.0;
 inline constexpr double defaultStripWidth = 108.0;
 
-// Which clip a track strip's clip gain fader controls: the selected clip when it is on this
-// track, otherwise the track's first clip; -1 when the track has no clips.
+// Which clip a click on a track's strip selects: the selected clip when it is on this track,
+// otherwise the track's first clip; -1 when the track has no clips.
 int chooseTargetClip(const std::vector<int>& trackClipIds, int selectedClipId) noexcept;
 
 double clampVolume(double gain) noexcept;
-double clampClipGain(double gainDb) noexcept;
 double clampStripWidth(double width) noexcept;
 
 double volumeToDb(double gain) noexcept;
@@ -41,8 +35,6 @@ double dbToVolume(double db) noexcept;
 std::string formatVolumeDb(double gain);
 std::string formatVolumeTooltip(double gain);
 std::string formatMasterVolumeTooltip(double gain);
-std::string formatClipGainDb(double gainDb);
-std::string formatClipGainTooltip(double gainDb);
 // Pan readout: "C", "L30", "R100" (whole percent; values that round to 0 are "C").
 std::string formatPan(double pan);
 std::string formatPanTooltip(double pan);
@@ -57,12 +49,9 @@ struct StripState {
     bool isMuted = false;
     bool isSolo = false;
     double volume = defaultVolumeGain;
-    double clipGain = defaultClipGainDb;
     double stripWidth = defaultStripWidth;
     std::string volumeText;
     std::string volumeTooltip;
-    std::string clipGainText;
-    std::string clipGainTooltip;
     std::string muteTooltip;
     std::string soloTooltip;
 };
@@ -84,8 +73,7 @@ public:
 
     static StripState makeStrip(int trackId, std::string name, std::string colour,
                                 bool muted, bool solo, double volume,
-                                double stripWidth = defaultStripWidth,
-                                double clipGain = defaultClipGainDb);
+                                double stripWidth = defaultStripWidth);
 
     static MasterStripState makeMasterStrip(bool muted, double volume,
                                            double stripWidth = defaultStripWidth);

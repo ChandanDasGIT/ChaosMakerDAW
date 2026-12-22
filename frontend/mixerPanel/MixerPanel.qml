@@ -318,11 +318,10 @@ Rectangle {
                         color: index % 2 ? Theme.mixer.stripAlt : Theme.mixer.strip
                         border.color: Theme.divider
 
-                        // The clip this strip's fader controls: chosen by the backend
+                        // The clip a click on this strip selects: chosen by the backend
                         // (selected clip on this track, else its first clip)
                         readonly property int targetClipId: panelWrapper.targetClipId(clips ?? [], root.trackModel ? root.trackModel.selectedClipId : -1)
                         readonly property bool hasClip: targetClipId >= 0
-                        readonly property real targetClipGain: panelWrapper.clipGainOf(clips ?? [], targetClipId)
 
                         TapHandler {
                             gesturePolicy: TapHandler.ReleaseWithinBounds
@@ -335,8 +334,8 @@ Rectangle {
                                 }
                             }
                         }
-                        // Top to bottom: clip gain and pan, the fader with its meters (the full
-                        // height), CLIP / M / S, and the name on a band in the track colour.
+                        // Top to bottom: volume and pan, the fader with its meters (the full
+                        // height), VOL / M / S, and the name on a band in the track colour.
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 6
@@ -347,9 +346,9 @@ Rectangle {
                                 Layout.fillWidth: true
                                 spacing: 4
                                 Text {
-                                    objectName: "mixerClipGainText" + strip.trackId
-                                    text: strip.hasClip ? panelWrapper.formatClipGain(clipGainSlider.value) : "—"
-                                    color: strip.hasClip ? Theme.text : Theme.textMuted
+                                    objectName: "mixerVolumeText" + strip.trackId
+                                    text: panelWrapper.formatVolume(volumeSlider.value)
+                                    color: Theme.text
                                     font.pixelSize: Theme.captionSize
                                     font.family: Theme.monospaceFontFamily
                                     elide: Text.ElideRight
@@ -403,49 +402,32 @@ Rectangle {
                                 Layout.fillHeight: true
                                 Layout.fillWidth: true
                                 spacing: 3
-                                // Channel fader: gain of the selected clip on this track (or its first
-                                // clip). Track volume lives in the track list.
+                                // Channel fader: the track's volume, the same value as on its card in
+                                // the track list.
                                 ThemedSlider {
-                                    id: clipGainSlider
-                                    objectName: "mixerClipGain" + strip.trackId
+                                    id: volumeSlider
+                                    objectName: "mixerVolume" + strip.trackId
                                     tint: strip.trackColour.length > 0 ? strip.trackColour : "transparent"
                                     Layout.fillHeight: true
                                     Layout.preferredWidth: 24
                                     Layout.alignment: Qt.AlignHCenter
                                     orientation: Qt.Vertical
-                                    enabled: strip.hasClip
-                                    opacity: strip.hasClip ? 1.0 : 0.35
-                                    from: panelWrapper.minClipGain; to: panelWrapper.maxClipGain; stepSize: panelWrapper.clipGainStep
-                                    value: strip.targetClipGain
-                                    // One mouse drag = one undo step: the first move starts it,
-                                    // later moves of the same drag extend it. Audio follows live.
-                                    property bool dragStepStarted: false
-                                    onPressedChanged: if (pressed) dragStepStarted = false
-                                    onMoved: {
-                                        if (strip.hasClip) {
-                                            panelWrapper.setClipGain(strip.trackId, strip.targetClipId, value, pressed && dragStepStarted)
-                                            dragStepStarted = pressed
-                                        }
-                                    }
+                                    from: panelWrapper.minVolume; to: panelWrapper.maxVolume
+                                    value: strip.volume
+                                    onMoved: panelWrapper.setVolume(strip.trackId, value)
                                     TapHandler {
                                         acceptedButtons: Qt.LeftButton
                                         // Apply after the slider handles the mouse release.
-                                        onDoubleTapped: {
-                                            if (strip.hasClip) {
-                                                Qt.callLater(() => {
-                                                    panelWrapper.resetClipGain(strip.trackId, strip.targetClipId)
-                                                })
-                                            }
-                                        }
+                                        onDoubleTapped: Qt.callLater(() => panelWrapper.resetVolume(strip.trackId))
                                     }
                                     ToolTip.visible: hovered
-                                    ToolTip.text: strip.hasClip ? panelWrapper.formatClipGainTooltip(value) : "No clip on track"
+                                    ToolTip.text: panelWrapper.formatVolumeTooltip(value)
                                 }
                                 Binding {
-                                    target: clipGainSlider
+                                    target: volumeSlider
                                     property: "value"
-                                    value: strip.targetClipGain
-                                    when: !clipGainSlider.pressed
+                                    value: strip.volume
+                                    when: !volumeSlider.pressed
                                 }
                                 // dB scale, each mark at its real height on the meters beside it.
                                 Item {
@@ -497,15 +479,15 @@ Rectangle {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 2
-                                // Names the fader above it: this strip's fader is clip gain
+                                // Names the fader above it
                                 Text {
-                                    objectName: "mixerClipLabel" + strip.trackId
-                                    text: "CLIP"
+                                    objectName: "mixerVolumeLabel" + strip.trackId
+                                    text: "VOL"
                                     color: Theme.textMuted
                                     font.pixelSize: Theme.microSize
                                     font.bold: true
                                     horizontalAlignment: Text.AlignHCenter
-                                    Layout.preferredWidth: clipGainSlider.width
+                                    Layout.preferredWidth: volumeSlider.width
                                 }
                                 Item { Layout.fillWidth: true }
                                 ToggleChip {

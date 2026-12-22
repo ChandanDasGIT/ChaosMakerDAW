@@ -1113,7 +1113,10 @@ void EngineController::transportAction(const QString& name) {
     case Action::Stop: postTransport(int(Type::Stop)); return;
     case Action::Pause: postTransport(int(Type::Pause)); return;
     case Action::Play: postTransport(int(Type::Play)); return;
-    case Action::Rewind: seekBeat(0); return;
+    case Action::Rewind:
+        seekBeat(0);
+        if (!takeBusy()) emit wentToStart();
+        return;
     case Action::Forward: {
         const double here = positionBeats();
         seekBeat(here + transportTempo(engineRate()).beatsPerBarAt(here));

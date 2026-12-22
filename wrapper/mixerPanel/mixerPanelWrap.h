@@ -17,10 +17,6 @@ class MixerPanelWrap : public QObject {
     Q_PROPERTY(double minVolume READ minVolume CONSTANT)
     Q_PROPERTY(double maxVolume READ maxVolume CONSTANT)
     Q_PROPERTY(double defaultVolume READ defaultVolume CONSTANT)
-    Q_PROPERTY(double minClipGain READ minClipGain CONSTANT)
-    Q_PROPERTY(double maxClipGain READ maxClipGain CONSTANT)
-    Q_PROPERTY(double defaultClipGain READ defaultClipGain CONSTANT)
-    Q_PROPERTY(double clipGainStep READ clipGainStep CONSTANT)
     Q_PROPERTY(double minPan READ minPan CONSTANT)
     Q_PROPERTY(double maxPan READ maxPan CONSTANT)
     Q_PROPERTY(double defaultPan READ defaultPan CONSTANT)
@@ -42,11 +38,6 @@ public:
     double masterVolume() const noexcept;
     bool masterMuted() const noexcept;
 
-    double minClipGain() const noexcept { return mixer::minClipGainDb; }
-    double maxClipGain() const noexcept { return mixer::maxClipGainDb; }
-    double defaultClipGain() const noexcept { return mixer::defaultClipGainDb; }
-    double clipGainStep() const noexcept { return mixer::clipGainStep; }
-
     double minPan() const noexcept { return panlaw::minPan; }
     double maxPan() const noexcept { return panlaw::maxPan; }
     double defaultPan() const noexcept { return panlaw::centre; }
@@ -57,19 +48,14 @@ public:
     double defaultStripWidth() const noexcept { return mixer::defaultStripWidth; }
 
     Q_INVOKABLE double clampVolume(double volume) const noexcept;
-    Q_INVOKABLE double clampClipGain(double gainDb) const noexcept;
     Q_INVOKABLE double clampStripWidth(double width) const noexcept;
     Q_INVOKABLE QString formatVolume(double volume) const;
     Q_INVOKABLE QString formatVolumeTooltip(double volume) const;
     Q_INVOKABLE QString formatMasterVolume(double volume) const;
     Q_INVOKABLE QString formatMasterVolumeTooltip(double volume) const;
-    // Target clip of a strip's clip gain fader (backend mixer::chooseTargetClip). The view passes
+    // The clip a click on a strip selects (backend mixer::chooseTargetClip). The view passes
     // the track's "clips" role and the selected clip id so its bindings follow both.
     Q_INVOKABLE int targetClipId(const QVariantList& trackClips, int selectedClipId) const;
-    // Gain (dB) of that clip in the same list; 0 dB when it is not there.
-    Q_INVOKABLE double clipGainOf(const QVariantList& trackClips, int clipId) const;
-    Q_INVOKABLE QString formatClipGain(double gainDb) const;
-    Q_INVOKABLE QString formatClipGainTooltip(double gainDb) const;
     Q_INVOKABLE QString formatPan(double pan) const;
     Q_INVOKABLE QString formatPanTooltip(double pan) const;
     Q_INVOKABLE QString formatMuteTooltip(bool muted) const;
@@ -83,9 +69,6 @@ public:
     Q_INVOKABLE void setPan(int trackId, double pan);
     Q_INVOKABLE void setStripWidth(int trackId, double width);
     Q_INVOKABLE void resetPan(int trackId);
-    // continueEdit: later steps of the same fader drag join the drag's single undo step.
-    Q_INVOKABLE void setClipGain(int trackId, int clipId, double gainDb, bool continueEdit = false);
-    Q_INVOKABLE void resetClipGain(int trackId, int clipId);
     Q_INVOKABLE void setMuted(int trackId, bool muted);
     Q_INVOKABLE void setMasterMuted(bool muted);
     Q_INVOKABLE void setSolo(int trackId, bool solo);

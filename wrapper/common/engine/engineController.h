@@ -232,6 +232,7 @@ public:
     Q_INVOKABLE void refreshMidiInputs();
 
 signals:
+    void wentToStart();   // Go to start was used; the position follows on the audio thread
     void projectFileChanged();
     void projectDirtyChanged();
     void projectLoadingChanged();

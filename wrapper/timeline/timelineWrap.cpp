@@ -121,6 +121,16 @@ void TimelineWrap::finishSelectionPixels(double top, double bottom, double paddi
     emit stateChanged();
 }
 
+bool TimelineWrap::dragClipGain(int trackId, int clipId, double startDb, double pixelsUp, bool continueEdit)
+{
+    return m_tracks && m_tracks->setClipGain(trackId, clipId, Timeline::clipGainAfterDrag(startDb, pixelsUp), continueEdit);
+}
+
+void TimelineWrap::resetClipGain(int trackId, int clipId)
+{
+    if (m_tracks) m_tracks->setClipGain(trackId, clipId, Timeline::defaultClipGainDb);
+}
+
 double TimelineWrap::fadeLength(double proposed, double otherFade, double clipLength) const
 {
     return Timeline::fadeLength(proposed, otherFade, clipLength);

@@ -133,6 +133,14 @@ public:
 
     // A clip's fade dragged to `proposed` beats, kept off the other fade (backend Timeline).
     Q_INVOKABLE double fadeLength(double proposed, double otherFade, double clipLength) const;
+    // Follow the playhead: the scroll position that keeps it in view (backend Timeline).
+    Q_INVOKABLE double followScroll(double scrollX, double viewWidth, double contentWidth, double playheadX, bool playing) const
+    { return Timeline::followScroll(scrollX, viewWidth, contentWidth, playheadX, playing); }
+    // A clip's top edge dragged `pixelsUp` from where it stood at startDb; continueEdit joins the
+    // drag's one undo step.
+    Q_INVOKABLE bool dragClipGain(int trackId, int clipId, double startDb, double pixelsUp, bool continueEdit);
+    Q_INVOKABLE void resetClipGain(int trackId, int clipId);
+    Q_INVOKABLE QString clipGainText(double gainDb) const { return QString::fromStdString(Timeline::clipGainText(gainDb)); }
     Q_INVOKABLE void deselectClips() {
         m_timeline.deselect();
         if (m_tracks) m_tracks->setSelectedClipId(-1);

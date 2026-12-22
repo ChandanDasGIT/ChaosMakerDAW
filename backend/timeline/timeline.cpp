@@ -404,6 +404,30 @@ void Timeline::cancelSelection() { m_selecting = m_hasSelection = false; }
 void Timeline::setRangeStart(double value) { if (std::isfinite(value) && value >= 0) m_range.start = value; }
 void Timeline::setRangeEnd(double value) { if (std::isfinite(value) && value >= 0) m_range.end = value; }
 
+double Timeline::followScroll(double scrollX, double viewWidth, double contentWidth, double playheadX, bool playing)
+{
+    constexpr double ahead = 0.82, behind = 1.0 - ahead;
+    if (!playing || !std::isfinite(playheadX) || !(viewWidth > 0.0)) return scrollX;
+    double target = scrollX;
+    if (playheadX > scrollX + viewWidth * ahead) target = playheadX - viewWidth * ahead;
+    else if (playheadX < scrollX) target = playheadX - viewWidth * behind;
+    else return scrollX;
+    return std::max(0.0, std::min(target, contentWidth - viewWidth));
+}
+
+double Timeline::clipGainAfterDrag(double startDb, double pixelsUp)
+{
+    if (!std::isfinite(startDb) || !std::isfinite(pixelsUp)) return defaultClipGainDb;
+    const double gain = startDb + std::round(pixelsUp) * clipGainStepDb;
+    return std::clamp(std::round(gain / clipGainStepDb) * clipGainStepDb, minClipGainDb, maxClipGainDb);
+}
+
+std::string Timeline::clipGainText(double gainDb)
+{
+    const double rounded = std::round(gainDb * 10.0) / 10.0;
+    return std::string("Clip gain ") + (rounded > 0.0 ? "+" : "") + valueformat::withUnit(rounded, 1, "dB") + "; double-click for 0 dB";
+}
+
 double Timeline::fadeLength(double proposed, double otherFade, double clipLength)
 {
     return std::max(0.0, std::min(clipLength - otherFade, proposed));

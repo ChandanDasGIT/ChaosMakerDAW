@@ -52,6 +52,14 @@ public:
     static bool isBarLine(double beat, double beatsPerBar);
     // A clip's fade dragged to `proposed` beats: never negative, never into the other fade.
     static double fadeLength(double proposed, double otherFade, double clipLength);
+    // Following the playhead, in the view's pixels: where to scroll so the playing line is in
+    // view. It is kept left of 82 % of the width; off to the left (back to the start, a repeat)
+    // the view goes back to it. Unchanged while the line is in view or nothing plays.
+    static double followScroll(double scrollX, double viewWidth, double contentWidth, double playheadX, bool playing);
+    // A clip's own gain, set by dragging its top edge: one step a pixel, up is louder.
+    static constexpr double minClipGainDb = -24.0, maxClipGainDb = 24.0, defaultClipGainDb = 0.0, clipGainStepDb = 0.5;
+    static double clipGainAfterDrag(double startDb, double pixelsUp);
+    static std::string clipGainText(double gainDb);   // "Clip gain +3.5 dB; double-click for 0 dB"
     std::string barLabel(double bar) const;
     bool hasOverlap(int trackId, double start, double length) const;
     std::optional<CreationRequest> createClip(double beat, int lane) const;

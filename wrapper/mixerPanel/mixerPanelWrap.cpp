@@ -35,11 +35,6 @@ double MixerPanelWrap::clampVolume(double volume) const noexcept
     return mixer::clampVolume(volume);
 }
 
-double MixerPanelWrap::clampClipGain(double gainDb) const noexcept
-{
-    return mixer::clampClipGain(gainDb);
-}
-
 double MixerPanelWrap::clampStripWidth(double width) const noexcept
 {
     return mixer::clampStripWidth(width);
@@ -63,16 +58,6 @@ QString MixerPanelWrap::formatMasterVolume(double volume) const
 QString MixerPanelWrap::formatMasterVolumeTooltip(double volume) const
 {
     return QString::fromStdString(mixer::formatMasterVolumeTooltip(volume));
-}
-
-QString MixerPanelWrap::formatClipGain(double gainDb) const
-{
-    return QString::fromStdString(mixer::formatClipGainDb(gainDb));
-}
-
-QString MixerPanelWrap::formatClipGainTooltip(double gainDb) const
-{
-    return QString::fromStdString(mixer::formatClipGainTooltip(gainDb));
 }
 
 QString MixerPanelWrap::formatPan(double pan) const
@@ -142,18 +127,6 @@ void MixerPanelWrap::resetMasterVolume()
     m_trackList->resetMasterVolume();
 }
 
-void MixerPanelWrap::setClipGain(int trackId, int clipId, double gainDb, bool continueEdit)
-{
-    if (!m_trackList || clipId < 0) return;
-    m_trackList->setClipGain(trackId, clipId, mixer::clampClipGain(gainDb), continueEdit);
-}
-
-void MixerPanelWrap::resetClipGain(int trackId, int clipId)
-{
-    if (!m_trackList || clipId < 0) return;
-    m_trackList->setClipGain(trackId, clipId, mixer::defaultClipGainDb);
-}
-
 void MixerPanelWrap::setMuted(int trackId, bool muted)
 {
     if (!m_trackList) return;
@@ -178,14 +151,4 @@ int MixerPanelWrap::targetClipId(const QVariantList& trackClips, int selectedCli
     ids.reserve(static_cast<std::size_t>(trackClips.size()));
     for (const auto& clip : trackClips) ids.push_back(clip.toMap().value(QStringLiteral("clipId"), -1).toInt());
     return mixer::chooseTargetClip(ids, selectedClipId);
-}
-
-double MixerPanelWrap::clipGainOf(const QVariantList& trackClips, int clipId) const
-{
-    for (const auto& clip : trackClips) {
-        const auto map = clip.toMap();
-        if (map.value(QStringLiteral("clipId"), -1).toInt() == clipId)
-            return map.value(QStringLiteral("gainDb"), mixer::defaultClipGainDb).toDouble();
-    }
-    return mixer::defaultClipGainDb;
 }
