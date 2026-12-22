@@ -97,6 +97,9 @@ EngineController::EngineController(std::unique_ptr<AudioDevice> device, bool dis
     else if (m_audioReady && !m_outputPorts.isEmpty())
         m_outputConnected = m_engine->connectOutput(m_outputPorts.first().toStdString(), m_outputPorts.value(1).toStdString());
 
+    connect(this, &EngineController::transportChanged, this, [this] {
+        if (m_project) m_project->setPlayhead(m_engine->position());
+    });
     m_guitarSuite = new GuitarSuiteModel(this);
     connect(m_guitarSuite, &GuitarSuiteModel::inputTrimDbChanged, this, [this] {
         if (!m_project) m_engine->setInputTrimDb(m_guitarSuite->inputTrimDb());

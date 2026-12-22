@@ -67,6 +67,7 @@ void ChaosVerb::prepareEffect(double rate, int)
     m_preDelay.prepare(int(maxPreMs * 0.001 * rate) + 8);
     for (auto* s : {&m_mix, &m_width, &m_earlyLate}) s->prepare(rate, 20.0f);
     m_preDelaySmoother.prepare(rate, 50.0f);
+    m_sizeGlide.prepare(rate, 60.0f);   // like the delay's time: a pitch bend, no clicks
     m_depth.prepare(rate, 50.0f);
     m_shapeKey.fill(-1.0f);
     m_tone = {-1, -1};
@@ -91,6 +92,7 @@ void ChaosVerb::resetEffect() noexcept
     m_shapeKey.fill(-1.0f);
     m_tone = {-1, -1};
     updateShape();
+    m_sizeGlide.reset(m_sizeScale);
     m_depth.reset(m_modDepthSamples * control(ModDepth) * 0.01f);
     updateTone();
 }
@@ -106,6 +108,7 @@ void ChaosVerb::updateShape() noexcept
     const auto& colour = colours[std::size_t(std::clamp(int(key[1]), 0, 2))];
     const float scale = 0.4f + key[3] * 0.012f;   // size 0..100 % -> 0.4..1.6
     const float decay = key[2] * mode.decayScale;
+    m_sizeScale = scale;
     for (std::size_t i = 0; i < 8; ++i) {
         const float ms = (mode.shortestMs + (mode.longestMs - mode.shortestMs) * spread[i]) * scale;
         // The loop length includes the line's own diffuser.
@@ -162,6 +165,7 @@ void ChaosVerb::processEffect(ProcessContext& context) noexcept
         const float balance = m_earlyLate.next(control(EarlyLate) * 0.01f);
         const float depth = m_depth.next(m_modDepthSamples * control(ModDepth) * 0.01f);
         const float preDelay = std::max(1.0f, float(m_preDelaySmoother.next(control(PreDelay)) * 0.001 * rate));
+        const float stretch = m_sizeGlide.next(m_sizeScale) / m_sizeScale;   // 1 while Size stands still
         const float left = context.audio.channel(0)[i];
         const float right = context.audio.channel(std::min(1, channels - 1))[i];
 
@@ -173,7 +177,7 @@ void ChaosVerb::processEffect(ProcessContext& context) noexcept
         for (std::size_t l = 0; l < 8; ++l) {
             m_phase[l] += rateStep * rateSpread[l];
             if (m_phase[l] >= 1.0f) m_phase[l] -= 1.0f;
-            const float moved = m_length[l] + depth * (1.0f + std::sin(twoPi * m_phase[l]));
+            const float moved = m_length[l] * stretch + depth * (1.0f + std::sin(twoPi * m_phase[l]));
             state[l] = m_lineDiffusers[l].process(m_lines[l].readFractional(moved), m_lineDiffuserLength[l], m_lateDiffusion);
         }
         float lateL = 0.0f, lateR = 0.0f;
@@ -195,7 +199,7 @@ void ChaosVerb::processEffect(ProcessContext& context) noexcept
         float earlyL = 0.0f, earlyR = 0.0f;
         if (m_earlyLevel > 0.0f) {
             for (std::size_t e = 0; e < earlyTime.size(); ++e) {
-                const float tap = m_preDelay.readFractional(preDelay + earlyTime[e] * m_earlySpread) * earlyGain[e];
+                const float tap = m_preDelay.readFractional(preDelay + earlyTime[e] * m_earlySpread * stretch) * earlyGain[e];
                 (e % 2 ? earlyR : earlyL) += tap;
                 (e % 2 ? earlyL : earlyR) += 0.35f * tap;
             }

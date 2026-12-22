@@ -6,10 +6,8 @@
 # new copy is complete, the old one stays as it was. Remove it with ./uninstall-app.sh (your
 # settings and projects stay).
 #
-# Run from the source project instead (packaging/linux/install-app.sh), it only adds the app built
-# there to your app launcher as "Chaos Maker (dev build)", next to an installed Chaos Maker without
-# replacing it. It starts build-release/appChaosMaker or build/appChaosMaker, whichever was built
-# last; run it again if you move the project or switch builds.
+# Run from the source project instead (packaging/linux/install-app.sh), it installs the app built there
+# the same way: build-release/ or build/, whichever was built last. That copy uses the system's Qt.
 set -euo pipefail
 
 id=io.github.chandandasgit.ChaosMaker
@@ -23,37 +21,18 @@ kits=1
 [ "${1:-}" = "--no-kits" ] && kits=0
 
 project="$(cd "$here/../.." && pwd)"
+build=""
 if [ -f "$project/CMakeLists.txt" ] && [ -f "$project/packaging/linux/install-app.sh" ]; then
-    id="$id.Dev"
-    binary="$project/build/appChaosMaker"
-    release="$project/build-release/appChaosMaker"
-    if [ -x "$release" ] && { [ ! -x "$binary" ] || [ "$release" -nt "$binary" ]; }; then
-        binary="$release"
+    build="$project/build"
+    release="$project/build-release"
+    if [ -x "$release/appChaosMaker" ] && { [ ! -x "$build/appChaosMaker" ] || [ "$release/appChaosMaker" -nt "$build/appChaosMaker" ]; }; then
+        build="$release"
     fi
-    if [ ! -x "$binary" ]; then
-        echo "Build the app first: $binary is missing." >&2
+    if [ ! -x "$build/appChaosMaker" ]; then
+        echo "Build the app first: $build/appChaosMaker is missing." >&2
         exit 1
     fi
-    # Desktop files quote arguments with "…"; inside them \, ", ` and $ are escaped.
-    quoted="\"$(printf '%s' "$binary" | sed -e 's/[\\"`$]/\\&/g')\""
-    # (escaped for sed's replacement text: \ & and the | delimiter)
-    sedEscape() { printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'; }
-    mkdir -p "$apps" "$icons"
-    install -m 644 "$project/resources/icons/icon.svg" "$icons/$id.svg"
-    sed -e "s|^Name=.*|Name=Chaos Maker (dev build)|" \
-        -e "s|^Icon=.*|Icon=$id|" \
-        -e "s|^Exec=.*|Exec=$(sedEscape "$quoted")|" -e "/^Exec=/a TryExec=$(sedEscape "$binary")" \
-        "$project/packaging/linux/io.github.chandandasgit.ChaosMaker.desktop" > "$apps/$id.desktop"
-    chmod 644 "$apps/$id.desktop"
-    # (no icon cache: the user's icon folder has no theme index, so launchers read it directly)
-    command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" || true
-    echo "Installed:"
-    echo "  $apps/$id.desktop"
-    echo "  $icons/$id.svg"
-    exit 0
-fi
-
-if [ ! -x "$here/app/AppRun" ]; then
+elif [ ! -x "$here/app/AppRun" ]; then
     echo "Run this from the unpacked ChaosMaker folder (app/AppRun is missing)." >&2
     exit 1
 fi
@@ -78,9 +57,18 @@ fi' EXIT
 
 rm -rf "$next" "$previous"
 mkdir -p "$next"
-cp -a "$here/app/." "$next/"
+if [ -n "$build" ]; then
+    env -u DESTDIR cmake --install "$build" --prefix "$next/usr" --strip >/dev/null
+    cat > "$next/AppRun" <<'EOF'
+#!/bin/sh
+exec "$(dirname "$(readlink -f "$0")")/usr/bin/appChaosMaker" "$@"
+EOF
+    chmod 755 "$next/AppRun"
+else
+    cp -a "$here/app/." "$next/"
+fi
 if [ ! -x "$next/AppRun" ] || [ ! -x "$next/usr/bin/appChaosMaker" ] \
-    || [ "$(cd "$here/app" && find . | wc -l)" != "$(cd "$next" && find . | wc -l)" ]; then
+    || { [ -z "$build" ] && [ "$(cd "$here/app" && find . | wc -l)" != "$(cd "$next" && find . | wc -l)" ]; }; then
     echo "The copy is incomplete." >&2
     exit 1
 fi
@@ -105,6 +93,7 @@ mkdir -p "$bin"
 ln -sf "$target/AppRun" "$bin/ChaosMaker"
 
 echo "Chaos Maker is installed."
+[ -z "$build" ] || echo "  Build   : $build"
 echo "  Program : $target"
 echo "  Command : $bin/ChaosMaker"
 echo "  Menu    : $apps/$id.desktop"

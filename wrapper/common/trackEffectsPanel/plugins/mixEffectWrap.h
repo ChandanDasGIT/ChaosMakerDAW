@@ -30,7 +30,8 @@ class MixEffectWrap : public QObject {
     // value change does not rebuild the page.
     Q_PROPERTY(QVariantList cards READ cards NOTIFY effectTypeChanged)
     Q_PROPERTY(bool hasMeter READ hasMeter NOTIFY effectTypeChanged)
-    // {id: value} for the current track.
+    // {id: value} for the current track; a control with an active envelope reads what the line
+    // has at the playhead, and setValue is refused for it.
     Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
     Q_PROPERTY(bool bypassed READ bypassed WRITE setBypassed NOTIFY valuesChanged)
     Q_PROPERTY(double reductionDb READ reductionDb NOTIFY reductionChanged)
@@ -94,4 +95,5 @@ private:
     QTimer m_meterTimer;
     QMetaObject::Connection m_changeConnection;
     QMetaObject::Connection m_projectConnection;
+    QMetaObject::Connection m_automationConnection;
 };

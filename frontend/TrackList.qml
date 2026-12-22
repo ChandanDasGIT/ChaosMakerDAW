@@ -151,6 +151,7 @@ Rectangle {
                     required property bool envelopeBypassed
                     required property real trackHeight      // restMap U9: dragged on the timeline or here
                     required property real envelopeHeight
+                    required property var parameterEnvelopes
                     required property int folderDepth       // folder tracks: how far in, and the folder's own state
                     required property bool isFolder
                     required property bool folderCollapsed
@@ -295,6 +296,57 @@ Rectangle {
                             objectName: "trackListEnvelopeResizeHandle" + trackCard.trackId
                             currentHeight: trackCard.envelopeHeight
                             apply: function(height) { root.trackModel.setTrackEnvelopeHeight(trackCard.trackId, height) }
+                        }
+                    }
+
+                    // The pan and effect lanes' headers, the same way.
+                    Repeater {
+                        model: trackCard.parameterEnvelopes.length
+                        delegate: Rectangle {
+                            id: parameterHeader
+                            required property int index
+                            readonly property var info: trackCard.parameterEnvelopes[index] ?? ({ key: "", title: "", height: 0, lane: -1, bypassed: false })
+                            readonly property var tops: root.trackModel && trackCard.index >= 0 ? (root.trackModel.parameterLaneTops[trackCard.index] ?? []) : []
+                            objectName: "envelopeLaneHeader" + trackCard.trackId + "_" + info.key
+                            visible: info.lane >= 0
+                            y: (tops[info.lane] ?? 0) - (root.trackModel && trackCard.index >= 0 ? (root.trackModel.rowTops[trackCard.index] ?? 0) : 0)
+                            width: trackCard.width
+                            height: info.height
+                            color: trackCard.color
+                            border.color: Theme.divider
+                            Rectangle {
+                                anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+                                width: 3
+                                color: trackCard.hasColour ? trackCard.trackColour : "transparent"
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onPressed: if (root.trackModel) root.trackModel.selectTrack(trackCard.trackId)
+                            }
+                            Text {
+                                anchors.left: parent.left; anchors.leftMargin: 14
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 64
+                                elide: Text.ElideRight
+                                text: parameterHeader.info.title
+                                color: parameterHeader.info.bypassed ? Theme.textMuted : Theme.text
+                                font.pixelSize: Theme.smallSize
+                            }
+                            ToggleChip {
+                                objectName: "envelopeBypassButton" + trackCard.trackId + "_" + parameterHeader.info.key
+                                anchors.right: parent.right; anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                active: parameterHeader.info.bypassed
+                                text: "BYPASS"; textSize: Theme.microSize
+                                implicitWidth: 50; implicitHeight: 22
+                                onClicked: root.trackModel.setEnvelopeBypassed(trackCard.trackId, !active, parameterHeader.info.key)
+                                tooltip: active ? "Envelope bypassed: the control sets the value" : "Bypass the " + parameterHeader.info.title + " envelope"
+                            }
+                            EdgeDrag {
+                                objectName: "trackListEnvelopeResizeHandle" + trackCard.trackId + "_" + parameterHeader.info.key
+                                currentHeight: parameterHeader.info.height
+                                apply: function(height) { root.trackModel.setTrackEnvelopeHeight(trackCard.trackId, height, parameterHeader.info.key) }
+                            }
                         }
                     }
 
@@ -558,18 +610,21 @@ Rectangle {
         }
     }
 
-    // A track card's right-click menu: into one of the folders, or out of the one it is in.
+    // A track card's right-click menu: into one of the folders, out of the one it is in, and
+    // which pan and effect envelopes are shown.
     ThemedMenu {
         id: folderMenu
         objectName: "trackFolderMenu"
         property int trackId: -1
         property bool inFolder: false
         property var targets: []
+        property var envelopes: ({ track: [], effects: [] })
         width: 210
         function openFor(card, x, y, item) {
             trackId = card.trackId
             inFolder = card.inFolder
             targets = root.trackModel ? root.trackModel.folderTargets(card.trackId) : []
+            envelopes = root.trackModel ? root.trackModel.envelopeChoices(card.trackId) : { track: [], effects: [] }
             popup(item, x, y)
         }
         ThemedMenu {
@@ -596,6 +651,45 @@ Rectangle {
             text: "Move out of folder"
             enabled: folderMenu.inFolder
             onTriggered: root.trackModel.moveOutOfFolder(folderMenu.trackId)
+        }
+        component EnvelopeItem: ThemedMenuItem {
+            required property var modelData
+            objectName: "trackEnvelope_" + modelData.key
+            text: modelData.name
+            checkable: true
+            checked: modelData.shown
+            onTriggered: root.trackModel.setEnvelopeShown(folderMenu.trackId, checked, modelData.key)
+        }
+        ThemedMenu {
+            id: envelopesMenu
+            objectName: "trackEnvelopesMenu"
+            title: "Envelopes"
+            width: 180
+            Instantiator {
+                model: folderMenu.envelopes.track
+                delegate: EnvelopeItem { required property int index }
+                onObjectAdded: (index, object) => envelopesMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => envelopesMenu.removeItem(object)
+            }
+            Instantiator {
+                model: folderMenu.envelopes.effects
+                delegate: ThemedMenu {
+                    id: effectMenu
+                    required property var modelData
+                    required property int index
+                    objectName: "trackEnvelopes_" + modelData.title
+                    title: modelData.title
+                    width: 180
+                    Instantiator {
+                        model: effectMenu.modelData.choices
+                        delegate: EnvelopeItem { required property int index }
+                        onObjectAdded: (index, object) => effectMenu.insertItem(index, object)
+                        onObjectRemoved: (index, object) => effectMenu.removeItem(object)
+                    }
+                }
+                onObjectAdded: (index, object) => envelopesMenu.addMenu(object)
+                onObjectRemoved: (index, object) => envelopesMenu.removeMenu(object)
+            }
         }
     }
 

@@ -4,6 +4,8 @@
 #include "common/trackEffectsPanel/plugins/mixFx/gate.h"
 #include "common/trackEffectsPanel/plugins/mixFx/limiter.h"
 #include "common/trackEffectsPanel/plugins/mixFx/saturation.h"
+#include "common/trackEffectsPanel/plugins/mixFx/chaosverb.h"
+#include "common/trackEffectsPanel/plugins/mixFx/roomreverb.h"
 
 #include <cmath>
 #include <vector>
@@ -189,4 +191,51 @@ TEST(mixextras, the_gate_closes_on_noise_opens_on_the_voice_and_holds)
     Gate shallow;   // Range 10 dB: the hiss is only turned down a little
     const auto soft = run(with(shallow, {{"threshold", -40}, {"range", 10}}), x);
     CHECK(std::abs(dynamics::toDb(peakOf(std::vector<float>(soft.l.begin() + 10000, soft.l.begin() + 23000))) - (dynamics::toDb(0.001f) - 10.0f)) < 1.0f);
+}
+
+namespace {
+// How sharply the sound bends at its worst (the largest second difference) in a 100 Hz tone, for
+// the half second before `control` jumps from `from` to `to` and the half second after it; `phase`: where in the tone's 480-sample wave the jump lands.
+struct Bend { float before, after; };
+Bend bendAcrossJump(MixEffect& fx, const char* control, float from, float to, std::size_t phase)
+{
+    fx.parameter(control)->set(from);
+    fx.reset();
+    auto tone = sine(100, 0.2f, 4.1);
+    tone.erase(tone.begin(), tone.begin() + std::ptrdiff_t(phase));
+    const std::size_t jump = 128 * 1125;   // 3 s: a reverb is settled
+    const std::vector<float> first(tone.begin(), tone.begin() + std::ptrdiff_t(jump)), second(tone.begin() + std::ptrdiff_t(jump), tone.end());
+    auto out = run(fx, first).l;
+    fx.parameter(control)->set(to);
+    const auto rest = run(fx, second).l;
+    out.insert(out.end(), rest.begin(), rest.end());
+    Bend bend{0.0f, 0.0f};
+    for (std::size_t i = jump - 24000; i + 1 < jump + 24000; ++i) {
+        const float d = std::abs(out[i + 1] - 2 * out[i] + out[i - 1]);
+        auto& side = i < jump - 1 ? bend.before : bend.after;
+        side = std::max(side, d);
+    }
+    return bend;
+}
+}
+
+TEST(mixextras, a_jump_of_the_limiters_gain_or_ceiling_or_a_reverbs_size_glides_without_a_click)
+{
+    // Without the glides these bends are 0.6, 0.006, 0.096 and 0.074.
+    const auto check = [](MixEffect& fx, const char* control, float from, float to, float allowed) {
+        Bend up{0, 0}, down{0, 0};
+        for (std::size_t phase : {0, 60, 120, 180}) {
+            const auto a = bendAcrossJump(fx, control, from, to, phase), b = bendAcrossJump(fx, control, to, from, phase);
+            up = {std::max(up.before, a.before), std::max(up.after, a.after)};
+            down = {std::max(down.before, b.before), std::max(down.after, b.after)};
+        }
+        CHECK(up.after < allowed && down.after < allowed);
+    };
+    Limiter gain, ceiling;
+    check(with(gain, {{"gain", 0}, {"ceiling", 0}}), "gain", 0, 12, 0.0015f);
+    check(with(ceiling, {{"gain", 12}, {"ceiling", 0}}), "ceiling", 0, -6, 0.003f);
+    RoomReverb room;
+    check(with(room, {{"mix", 100}}), "size", 20, 80, 0.0025f);
+    ChaosVerb chaos;
+    check(with(chaos, {{"mix", 100}}), "size", 20, 80, 0.0025f);
 }

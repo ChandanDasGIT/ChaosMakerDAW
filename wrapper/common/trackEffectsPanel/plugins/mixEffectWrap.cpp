@@ -24,6 +24,7 @@ void MixEffectWrap::setTrackModel(QObject* model)
     if (tracks == m_model) return;
     if (m_changeConnection) disconnect(m_changeConnection);
     if (m_projectConnection) disconnect(m_projectConnection);
+    if (m_automationConnection) disconnect(m_automationConnection);
     m_model = tracks;
     if (m_model) {
         m_changeConnection = connect(m_model, &TrackListModelWrap::mixEffectChanged, this, [this](int id, const QString& type) {
@@ -31,6 +32,7 @@ void MixEffectWrap::setTrackModel(QObject* model)
         });
         // Tracks added, removed, renamed or moved change what it can listen to.
         m_projectConnection = connect(m_model, &TrackListModelWrap::projectChanged, this, &MixEffectWrap::keysChanged);
+        m_automationConnection = connect(m_model, &TrackListModelWrap::automationMoved, this, &MixEffectWrap::valuesChanged);
     }
     emit keysChanged();
     emit trackModelChanged();
@@ -112,7 +114,7 @@ QVariantMap MixEffectWrap::values() const
 {
     QVariantMap result;
     if (!m_model) return result;
-    const auto settings = m_model->mixEffect(m_trackId, m_type.toStdString());
+    const auto settings = m_model->heardMixEffect(m_trackId, m_type.toStdString());
     if (!settings) return result;
     for (const auto& [id, v] : settings->values) result.insert(QString::fromStdString(id), v);
     return result;
@@ -155,10 +157,7 @@ bool MixEffectWrap::setKey(int index)
 
 bool MixEffectWrap::setValue(const QString& id, double value)
 {
-    const auto* spec = mixfx::find(m_type.toStdString());
-    auto settings = m_model && spec ? m_model->mixEffect(m_trackId, m_type.toStdString()) : std::nullopt;
-    return settings && mixfx::withValue(*spec, *settings, id.toStdString(), value)
-        && m_model->setMixEffect(m_trackId, m_type, *settings);
+    return m_model && m_model->setMixEffectControl(m_trackId, m_type, id, value);
 }
 
 bool MixEffectWrap::resetValue(const QString& id)

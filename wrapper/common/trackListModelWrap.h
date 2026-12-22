@@ -82,6 +82,10 @@ class TrackListModelWrap : public QAbstractListModel {
     // The limits a drag can reach (backend trackheight); the default track height is the least.
     Q_PROPERTY(double minTrackHeight READ minTrackHeight CONSTANT)
     Q_PROPERTY(double maxTrackHeight READ maxTrackHeight CONSTANT)
+    // Per row, the top of each of its pan and effect lanes (from the top of the first row).
+    Q_PROPERTY(QVariantList parameterLaneTops READ parameterLaneTops NOTIFY layoutChanged)
+    // {track id: pan} for the tracks whose pan an envelope sets, at the playhead.
+    Q_PROPERTY(QVariantMap envelopePans READ envelopePans NOTIFY automationMoved)
     Q_PROPERTY(double minEnvelopeHeight READ minEnvelopeHeight CONSTANT)
     Q_PROPERTY(double maxEnvelopeHeight READ maxEnvelopeHeight CONSTANT)
     // The envelope's level (0..1) of 0 dB, where a new envelope's line sits.
@@ -119,6 +123,9 @@ public:
         EnvelopeOverClipsRole,
         EnvelopeBypassedRole,
         EnvelopePointsRole,
+        // Shown pan and effect envelopes: [{key, title, lane, height, overClips, bypassed, points}];
+        // lane is its place in parameterLaneTops, -1 over the clips.
+        ParameterEnvelopesRole,
         // Folder tracks: how deep in folders, a folder, collapsed, hidden in a collapsed one,
         // a folder with tracks in it, in a folder.
         FolderDepthRole,
@@ -306,7 +313,7 @@ public:
     // Timeline heights in px (restMap U9), clamped by the backend; saved with the project, not
     // undo steps.
     Q_INVOKABLE bool setTrackHeight(int trackId, double height);
-    Q_INVOKABLE bool setTrackEnvelopeHeight(int trackId, double height);
+    Q_INVOKABLE bool setTrackEnvelopeHeight(int trackId, double height, const QString& parameter = {});
     double masterVolume() const { return m_state.masterVolume(); }
     Q_INVOKABLE bool setMasterVolume(double volume);
     Q_INVOKABLE void resetMasterVolume();
@@ -343,6 +350,9 @@ public:
     // Import (restMap E2), for ImportExportWrap: decoded files kept where their paths say, as
     // clips at startBeat on new tracks (targetTrackId < 0) or on one track; one undo step.
     std::vector<int> importAudio(const std::vector<std::shared_ptr<const AudioData>>& files, double startBeat, int targetTrackId);
+    Q_INVOKABLE bool canApplyClipEffects(const QVariantList& ids) const;
+    // The printed clips put in place (TrackList::finishClipEffects); what happened, for the user.
+    QString finishClipEffects(const clipeffectsrender::Result& result);
     Q_INVOKABLE bool applyClipTool(const QVariantList& ids, const QString& tool);
     // Takes (restMap G11) on clip ids, one undo step: "set" plays take `index`, "next" moves on
     // (skipping takes that cannot play there), "delete" removes the playing take, "crop" keeps
@@ -402,18 +412,23 @@ public:
 
     // Volume envelope (restMap G6), in project beats. Points, moves and bypass are undoable (one
     // drag = one undo step with continueEdit); shown and over clips are view state.
-    Q_INVOKABLE int addEnvelopePoint(int trackId, double beat, double level);   // index, or -1
-    Q_INVOKABLE bool moveEnvelopePoint(int trackId, int index, double beat, double level, bool continueEdit = false);
-    Q_INVOKABLE bool removeEnvelopePoint(int trackId, int index);
+    // parameter: which line, by its key ("pan", "reverb.size"); empty is the volume envelope.
+    Q_INVOKABLE int addEnvelopePoint(int trackId, double beat, double level, const QString& parameter = {});   // index, or -1
+    Q_INVOKABLE bool moveEnvelopePoint(int trackId, int index, double beat, double level, bool continueEdit = false,
+                                       const QString& parameter = {});
+    Q_INVOKABLE bool removeEnvelopePoint(int trackId, int index, const QString& parameter = {});
     // Undoable; false for an unknown shape id, a bad track or point, or while recording.
-    Q_INVOKABLE bool setEnvelopePointShape(int trackId, int index, const QString& shape);
+    Q_INVOKABLE bool setEnvelopePointShape(int trackId, int index, const QString& shape, const QString& parameter = {});
     QVariantList envelopeShapes() const;
     // What the line is at a beat, and the line to draw over a range: [QPointF(beat, level)]
     // (see TrackList::envelopeCurve), so the drawn curve is the one the engine plays.
-    Q_INVOKABLE double envelopeLevelAt(int trackId, double beat) const;
-    Q_INVOKABLE QVariantList envelopeCurve(int trackId, double fromBeat, double toBeat, int steps) const;
-    Q_INVOKABLE bool setEnvelopeBypassed(int trackId, bool bypassed);
-    Q_INVOKABLE bool setEnvelopeShown(int trackId, bool shown);
+    Q_INVOKABLE double envelopeLevelAt(int trackId, double beat, const QString& parameter = {}) const;
+    Q_INVOKABLE QVariantList envelopeCurve(int trackId, double fromBeat, double toBeat, int steps, const QString& parameter = {}) const;
+    Q_INVOKABLE bool setEnvelopeBypassed(int trackId, bool bypassed, const QString& parameter = {});
+    Q_INVOKABLE bool setEnvelopeShown(int trackId, bool shown, const QString& parameter = {});
+    // The Envelopes menu of a track card: {track: [{key, name, shown}], effects: [{title,
+    // choices: [...]}]}.
+    Q_INVOKABLE QVariantMap envelopeChoices(int trackId) const;
     Q_INVOKABLE bool toggleEnvelopeShown(int trackId);
     Q_INVOKABLE bool toggleTakeLanes(int trackId);
     Q_INVOKABLE bool takeLanesShown(int trackId) const;
@@ -421,10 +436,10 @@ public:
     Q_INVOKABLE bool pickTake(int trackId, int clipId, int take, double fromBeat, double toBeat, bool dragged);
     // Peaks of one take over its lane block, like clipWaveform.
     Q_INVOKABLE QVariantList takeWaveform(int trackId, int clipId, int take, int bins, double from, double to) const;
-    Q_INVOKABLE bool setEnvelopeOverClips(int trackId, bool overClips);
+    Q_INVOKABLE bool setEnvelopeOverClips(int trackId, bool overClips, const QString& parameter = {});
     // The fader-shaped scale: a level's dB and its readout ("-inf dB", "+1.5 dB", "-12.0 dB").
     Q_INVOKABLE double envelopeDb(double level) const;
-    Q_INVOKABLE QString envelopeDbText(double level) const;
+    Q_INVOKABLE QString envelopeDbText(double level, const QString& parameter = {}) const;
     double envelopeUnityLevel() const;
 
     double trackRowHeight() const { return m_layout.trackHeight(); }
@@ -439,6 +454,13 @@ public:
     double layoutHeight() const { return m_layout.totalHeight(); }
     QVariantList trackHeights() const;
     QVariantList envelopeHeights() const;
+    QVariantList parameterLaneTops() const;
+    QVariantMap envelopePans() const;
+    // Where the engine is, so controls can follow their envelopes. From EngineController.
+    void setPlayhead(qint64 samples);
+    // The effect's settings with its active envelopes at the playhead, for its page.
+    std::optional<mixfx::Settings> heardMixEffect(int trackId, std::string_view type) const;
+    bool setMixEffectControl(int trackId, const QString& type, const QString& control, double value);
     QVariantList takeLaneCounts() const;
     QVariantList takeLanesHeights() const;
     double takeLaneHeight() const { return trackheight::takeLane; }
@@ -455,6 +477,8 @@ public:
     Q_INVOKABLE double rowCoordinate(double y) const { return m_layout.rowCoordinate(y); }
 
 signals:
+    // Controls that follow envelopes moved. Not a project change.
+    void automationMoved();
     void selectedTrackChanged(int trackId);
     void selectedKeyShiftChanged(int semitones);
     void selectedClipChanged(int clipId);
@@ -507,6 +531,8 @@ private:
     bool applyMove(const std::optional<TrackList::TrackMove>& move);
     void notifyNesting();                                  // every row's folder roles
     void notifyEnvelope(int trackId, const QList<int>& roles);
+    void notifyEffectsRestored(int trackId);
+    qint64 m_playhead = 0;
     TrackLayout m_layout;
     QString m_eqPresetError;
     int rowForTrackId(int trackId) const;

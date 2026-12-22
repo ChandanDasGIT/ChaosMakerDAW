@@ -110,7 +110,24 @@ std::vector<double> TrackLayout::dragOffsets(const std::vector<int>& order, int 
 double TrackLayout::rowHeight(int row) const noexcept
 {
     if (row >= 0 && row < count() && m_rows[static_cast<std::size_t>(row)].hidden) return 0.0;
-    return trackHeightOf(row) + takeLanesHeight(row) + (hasEnvelopeLane(row) ? envelopeHeightOf(row) : 0.0);
+    return trackHeightOf(row) + takeLanesHeight(row) + (hasEnvelopeLane(row) ? envelopeHeightOf(row) : 0.0)
+         + parameterLanesHeight(row);
+}
+
+double TrackLayout::parameterLanesHeight(int row) const noexcept
+{
+    double height = 0.0;
+    if (row >= 0 && row < count()) for (double lane : m_rows[static_cast<std::size_t>(row)].parameterLanes) height += lane;
+    return height;
+}
+
+std::vector<double> TrackLayout::parameterLaneTops(int row) const
+{
+    std::vector<double> tops;
+    if (row < 0 || row >= count()) return tops;
+    double top = envelopeTop(row) + (hasEnvelopeLane(row) ? envelopeHeightOf(row) : 0.0);
+    for (double lane : m_rows[static_cast<std::size_t>(row)].parameterLanes) { tops.push_back(top); top += lane; }
+    return tops;
 }
 
 double TrackLayout::envelopeTop(int row) const noexcept
@@ -160,7 +177,7 @@ int TrackLayout::rowAt(double y) const noexcept
 bool TrackLayout::inEnvelopeLane(double y) const noexcept
 {
     const int row = rowAt(y);
-    return hasEnvelopeLane(row) && y >= envelopeTop(row);
+    return (hasEnvelopeLane(row) || parameterLanesHeight(row) > 0.0) && y >= envelopeTop(row);
 }
 
 double TrackLayout::rowCoordinate(double y) const noexcept

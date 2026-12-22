@@ -212,6 +212,11 @@ Item {
         const heights = root.trackModel ? root.trackModel.envelopeHeights : []
         return row >= 0 && row < heights.length ? heights[row] : root.envelopeLaneHeight
     }
+    // A pan or effect lane's top, by its place among the row's lanes.
+    function parameterLaneTop(row, lane) {
+        const tops = root.trackModel ? root.trackModel.parameterLaneTops : []
+        return row >= 0 && row < tops.length && lane >= 0 && lane < tops[row].length ? tops[row][lane] : rowTop(row)
+    }
     function clipHeightAt(row) { return trackHeightAt(row) - clipTop - clipBottom }
     function takeLanesHeightAt(row) {
         const heights = root.trackModel ? root.trackModel.takeLanesHeights : []
@@ -370,6 +375,13 @@ Item {
             onTriggered: root.openClipEffects(clipContextMenu.targetClipId)
         }
         ThemedMenuItem {
+            objectName: "applyClipEffectsAction"
+            text: "Apply clip effects"
+            enabled: !!root.trackModel && !root.recording && !editor.applyingEffects
+                     && root.trackModel.canApplyClipEffects(root.selectedClipIds)
+            onTriggered: editor.applyClipEffects()
+        }
+        ThemedMenuItem {
             objectName: "effectsOnSelectionAction"
             text: "Effects on selection…"
             enabled: !!root.trackModel && !root.recording && root.hasTimeSelection
@@ -456,6 +468,8 @@ Item {
             }
         }
     }
+
+    ApplyEffectsDialog { job: editor }
 
     // A clip's own effects (restMap R2): the same window as a track's, for the clip's effects id.
     TrackEffectsPanel {
@@ -562,7 +576,7 @@ Item {
         ThemedMenuItem {
             objectName: "envelopePlacementAction"
             text: envelopeMenu.lane && envelopeMenu.lane.overClips ? "Show in own lane" : "Show over clips"
-            onTriggered: root.trackModel.setEnvelopeOverClips(envelopeMenu.lane.envelopeTrackId, !envelopeMenu.lane.overClips)
+            onTriggered: root.trackModel.setEnvelopeOverClips(envelopeMenu.lane.envelopeTrackId, !envelopeMenu.lane.overClips, envelopeMenu.lane.parameter)
         }
         ThemedMenuItem {
             objectName: "envelopeDeletePointAction"
@@ -571,7 +585,7 @@ Item {
             onTriggered: {
                 const lane = envelopeMenu.lane, point = lane.selectedPoint
                 lane.selectedPoint = -1
-                root.trackModel.removeEnvelopePoint(lane.envelopeTrackId, point)
+                root.trackModel.removeEnvelopePoint(lane.envelopeTrackId, point, lane.parameter)
             }
         }
         ThemedMenuItem {
@@ -580,7 +594,7 @@ Item {
             checkable: true
             checked: !!envelopeMenu.lane && envelopeMenu.lane.bypassed
             onTriggered: {
-                root.trackModel.setEnvelopeBypassed(envelopeMenu.lane.envelopeTrackId, !envelopeMenu.lane.bypassed)
+                root.trackModel.setEnvelopeBypassed(envelopeMenu.lane.envelopeTrackId, !envelopeMenu.lane.bypassed, envelopeMenu.lane.parameter)
                 checked = Qt.binding(() => !!envelopeMenu.lane && envelopeMenu.lane.bypassed)
             }
         }
@@ -599,7 +613,7 @@ Item {
         readonly property bool hasCurve: !!lane && point >= 0 && point < lane.points.length - 1
         readonly property var shapes: root.trackModel ? root.trackModel.envelopeShapes : []
         function choose(i) {
-            if (lane && i < shapes.length) root.trackModel.setEnvelopePointShape(lane.envelopeTrackId, point, shapes[i].id)
+            if (lane && i < shapes.length) root.trackModel.setEnvelopePointShape(lane.envelopeTrackId, point, shapes[i].id, lane.parameter)
         }
         // One entry per shape, from the backend's list, in front of the separator.
         Instantiator {
@@ -627,7 +641,7 @@ Item {
                 const lane = envelopePointMenu.lane, point = envelopePointMenu.point
                 if (!lane) return
                 lane.selectedPoint = -1
-                root.trackModel.removeEnvelopePoint(lane.envelopeTrackId, point)
+                root.trackModel.removeEnvelopePoint(lane.envelopeTrackId, point, lane.parameter)
             }
         }
     }
@@ -1559,6 +1573,60 @@ Item {
             }
         }
 
+        // Pan and effect envelopes, the same way: lanes under the volume lane, or over the clips.
+        // A count model, so a drag that changes the points keeps the dragged lane.
+        Repeater {
+            model: root.trackModel
+            delegate: Item {
+                id: parameterRow
+                required property int index
+                required property int trackId
+                required property var parameterEnvelopes
+                required property bool hiddenInFolder
+                visible: !hiddenInFolder
+                z: 3.5
+                Repeater {
+                    model: parameterRow.parameterEnvelopes.length
+                    delegate: VolumeEnvelopeLane {
+                        id: parameterLane
+                        required property int index
+                        readonly property var info: parameterRow.parameterEnvelopes[index]
+                            ?? ({ key: "", height: 0, lane: -1, overClips: false, bypassed: false, points: [] })
+                        objectName: "parameterEnvelope" + parameterRow.trackId + "_" + info.key
+                        trackModel: root.trackModel
+                        envelopeTrackId: parameterRow.trackId
+                        parameter: info.key
+                        points: info.points
+                        bypassed: info.bypassed
+                        overClips: info.overClips
+                        beatWidth: root.beatWidth
+                        viewX: scroll.contentX
+                        viewWidth: scroll.width
+                        x: 0
+                        y: root.rulerHeight + root.dragOffset(parameterRow.index)
+                           + (info.overClips ? root.rowTop(parameterRow.index) + root.clipTop : root.parameterLaneTop(parameterRow.index, info.lane))
+                        Behavior on y {
+                            enabled: root.draggedRow >= 0 && parameterRow.index !== root.draggedRow
+                            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                        }
+                        width: root.contentWidth
+                        height: info.overClips ? root.clipHeightAt(parameterRow.index) : info.height
+                        onMenuRequested: (id, x, y) => {
+                            envelopeMenu.lane = parameterLane
+                            const at = root.mapFromItem(null, x, y)
+                            envelopeMenu.popup(at.x, at.y)
+                        }
+                        onPointMenuRequested: (point, x, y) => {
+                            envelopePointMenu.lane = parameterLane
+                            envelopePointMenu.point = point
+                            const at = root.mapFromItem(null, x, y)
+                            envelopePointMenu.popup(at.x, at.y)
+                        }
+                    }
+                }
+            }
+        }
+
         // Track and volume-lane heights (restMap U9): drag the bottom edge of a track, or of its
         // volume lane, up or down. The strips sit in the gap between clips, so clips keep their
         // own mouse handling. Heights are clamped by the backend (a track never below 64 px).
@@ -1570,6 +1638,7 @@ Item {
                 required property int trackId
                 required property bool envelopeShown
                 required property bool envelopeOverClips
+                required property var parameterEnvelopes
                 required property bool hiddenInFolder
                 visible: !hiddenInFolder
                 x: 0; y: 0; width: root.contentWidth; height: 0
@@ -1616,9 +1685,22 @@ Item {
                 EdgeHandle {
                     objectName: "envelopeResizeHandle" + resizeRow.trackId
                     visible: resizeRow.envelopeShown && !resizeRow.envelopeOverClips
-                    y: root.rulerHeight + root.rowTop(resizeRow.index + 1) - 3
+                    y: root.rulerHeight + root.rowTop(resizeRow.index) + root.trackHeightAt(resizeRow.index)
+                       + root.takeLanesHeightAt(resizeRow.index) + root.envelopeHeightAt(resizeRow.index) - 3
                     currentHeight: root.envelopeHeightAt(resizeRow.index)
                     apply: function(height) { root.trackModel.setTrackEnvelopeHeight(resizeRow.trackId, height) }
+                }
+                Repeater {
+                    model: resizeRow.parameterEnvelopes.length
+                    delegate: EdgeHandle {
+                        required property int index
+                        readonly property var info: resizeRow.parameterEnvelopes[index] ?? ({ key: "", height: 0, lane: -1 })
+                        objectName: "envelopeResizeHandle" + resizeRow.trackId + "_" + info.key
+                        visible: info.lane >= 0
+                        y: root.rulerHeight + root.parameterLaneTop(resizeRow.index, info.lane) + info.height - 3
+                        currentHeight: info.height
+                        apply: function(height) { root.trackModel.setTrackEnvelopeHeight(resizeRow.trackId, height, info.key) }
+                    }
                 }
             }
         }

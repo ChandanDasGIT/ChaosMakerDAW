@@ -303,6 +303,8 @@ Rectangle {
                         required property bool isSolo
                         required property real volume
                         required property real pan
+                        // An active pan envelope moves the knob with the playhead.
+                        readonly property real shownPan: (root.trackModel ? root.trackModel.envelopePans[String(trackId)] : undefined) ?? pan
                         required property real stripWidth
                         required property var clips
                         readonly property var levels: root.levels[String(trackId)] ?? ({})
@@ -360,7 +362,7 @@ Rectangle {
                                     implicitWidth: 18; implicitHeight: 18
                                     from: panelWrapper.minPan; to: panelWrapper.maxPan; stepSize: panelWrapper.panStep
                                     inputMode: Dial.Vertical
-                                    value: strip.pan
+                                    value: strip.shownPan
                                     readonly property string readout: panelWrapper.formatPan(value)
                                     onMoved: panelWrapper.setPan(strip.trackId, value)
                                     background: Rectangle {
@@ -393,7 +395,7 @@ Rectangle {
                                 Binding {
                                     target: panKnob
                                     property: "value"
-                                    value: strip.pan
+                                    value: strip.shownPan
                                     when: !panKnob.pressed
                                 }
                             }

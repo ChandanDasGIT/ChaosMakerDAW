@@ -1,5 +1,8 @@
 #include "timelineWrap.h"
 
+#include <QStandardPaths>
+#include <QtConcurrent/QtConcurrentRun>
+
 namespace {
 QVariantList ids(const std::vector<int>& values)
 {
@@ -147,4 +150,45 @@ QVariantMap TimelineWrap::notePreview(const QVariantList& notes, double trimShif
     for (const auto& n : preview.notes)
         shown.append(QVariantMap{{QStringLiteral("start"), n.start}, {QStringLiteral("length"), n.length}, {QStringLiteral("row"), n.row}});
     return {{QStringLiteral("rows"), preview.rows}, {QStringLiteral("notes"), shown}};
+}
+
+TimelineWrap::~TimelineWrap()
+{
+    cancelApplyEffects();
+    m_applyJob.waitForFinished();
+}
+
+void TimelineWrap::setApplyState(bool applying, double progress, const QString& status)
+{
+    m_applying = applying;
+    m_applyProgress = progress;
+    m_applyStatus = status;
+    emit applyChanged();
+}
+
+void TimelineWrap::applyClipEffects()
+{
+    if (m_applying || !m_tracks) return;
+    auto jobs = m_tracks->domain().clipEffectsJobs(m_timeline.selectedIds());
+    if (jobs.empty()) return;
+    m_applyCancel = std::make_shared<std::atomic<bool>>(false);
+    setApplyState(true, 0.0, QString::fromStdString(clipeffectsrender::applying(jobs.size())));
+    const std::string folder = (QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/Recordings")).toStdString();
+    // The destructor waits for the job, so `this` outlives it.
+    m_applyJob = QtConcurrent::run([this, jobs = std::move(jobs), folder, cancel = m_applyCancel] {
+        int shown = 0;
+        auto result = clipeffectsrender::run(jobs, folder, [&](double part) {
+            if (const int percent = int(part * 100); percent != shown) {
+                shown = percent;
+                QMetaObject::invokeMethod(this, [this, part] { setApplyState(true, part, m_applyStatus); }, Qt::QueuedConnection);
+            }
+            return !cancel->load();
+        });
+        QMetaObject::invokeMethod(this, [this, result = std::move(result)] {
+            const auto status = m_tracks ? m_tracks->finishClipEffects(result)
+                                         : (clipeffectsrender::discard(result), QString::fromStdString(clipeffectsrender::finished(result, false)));
+            setApplyState(false, 1.0, status);
+            emit applyFinished();
+        }, Qt::QueuedConnection);
+    });
 }

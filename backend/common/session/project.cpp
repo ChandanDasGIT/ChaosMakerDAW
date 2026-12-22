@@ -9,6 +9,29 @@
 #include <cmath>
 #include <limits>
 
+const automation::VolumeEnvelope* Track::envelopeLine(const automation::ParameterId& id) const
+{
+    if (id.isVolume()) return &volumeEnvelope;
+    for (const auto& envelope : parameterEnvelopes) if (envelope.id == id) return &envelope.line;
+    return nullptr;
+}
+
+bool Track::hasParameter(const automation::ParameterId& id) const
+{
+    if (!automation::findParameter(id)) return false;
+    return id.effect.empty() || std::any_of(effects.begin(), effects.end(), [&](const auto& slot) { return slot.type == id.effect; });
+}
+
+double Track::controlLevel(const automation::ParameterId& id) const
+{
+    const auto parameter = automation::findParameter(id);
+    if (!parameter) return automation::envelopescale::unityLevel();
+    if (id.effect.empty()) return automation::levelForValue(*parameter, pan);
+    const auto stored = std::find_if(mixEffects.begin(), mixEffects.end(), [&](const auto& entry) { return entry.first == id.effect; });
+    const auto settings = stored != mixEffects.end() ? stored->second : mixfx::defaults(id.effect);
+    return automation::levelForValue(*parameter, mixfx::value(*mixfx::find(id.effect), settings, id.control));
+}
+
 const acousticguitar::Settings* Track::playedGuitar() const
 {
     if (type == "Acoustic Guitar" || type == "Nylon Guitar") return &acousticGuitar;
@@ -375,13 +398,16 @@ bool Project::setTrackRowHeight(int id, float height)
     return true;
 }
 
-bool Project::setTrackEnvelopeHeight(int id, float height)
+bool Project::setTrackEnvelopeHeight(int id, float height, const automation::ParameterId& parameter)
 {
     auto* track = findTrack(id);
     if (!track || !std::isfinite(height))
         return false;
-    track->envelopeHeight = static_cast<float>(trackheight::clampEnvelope(height));
-    return true;
+    const auto clamped = static_cast<float>(trackheight::clampEnvelope(height));
+    if (parameter.isVolume()) { track->envelopeHeight = clamped; return true; }
+    for (auto& envelope : track->parameterEnvelopes)
+        if (envelope.id == parameter) { envelope.height = clamped; return true; }
+    return false;
 }
 
 bool Project::setTrackChaosEq(int id, const chaoseq::Settings& settings)
@@ -535,6 +561,18 @@ std::optional<int> Project::redoChangesInstrument() const
     return m_history[m_historyPosition].instrumentEdit->trackId;
 }
 
+std::optional<int> Project::undoChangesEffects() const
+{
+    if (!canUndo() || !m_history[m_historyPosition - 1].effectRemoval) return {};
+    return m_history[m_historyPosition - 1].effectRemoval->trackId;
+}
+
+std::optional<int> Project::redoChangesEffects() const
+{
+    if (!canRedo() || !m_history[m_historyPosition].effectRemoval) return {};
+    return m_history[m_historyPosition].effectRemoval->trackId;
+}
+
 bool Project::storeTrackAcousticGuitar(int id, const acousticguitar::Settings& settings)
 {
     auto* track = findTrack(id);
@@ -580,8 +618,50 @@ bool Project::removeTrackEffect(int trackId, int effectId)
     const auto it = std::find_if(track->effects.begin(), track->effects.end(),
                                  [effectId](const auto& slot) { return slot.id == effectId; });
     if (it == track->effects.end() || !effectchain::canRemove(it->type)) return false;
+    std::vector<std::pair<std::size_t, TrackEffectSlot>> removed{{std::size_t(it - track->effects.begin()), *it}};
     track->effects.erase(it);
+    rememberRemovedEffects(trackId, std::move(removed));
     return true;
+}
+
+bool Project::replaceAddedEffects(int trackId, const std::vector<std::string>& types)
+{
+    auto* track = findTrack(trackId);
+    if (!track) return false;
+    std::vector<std::pair<std::size_t, TrackEffectSlot>> removed;
+    std::vector<TrackEffectSlot> chain;
+    for (std::size_t i = 0; i < track->effects.size(); ++i) {
+        if (effectchain::canRemove(track->effects[i].type)) removed.emplace_back(i, track->effects[i]);
+        else chain.push_back(track->effects[i]);
+    }
+    track->effects = std::move(chain);
+    bool changed = !removed.empty();
+    for (const auto& type : types) changed |= addTrackEffect(trackId, type) > 0;
+    std::erase_if(removed, [&](const auto& entry) {
+        return std::any_of(track->effects.begin(), track->effects.end(), [&](const auto& slot) { return slot.type == entry.second.type; });
+    });
+    rememberRemovedEffects(trackId, std::move(removed));
+    return changed;
+}
+
+void Project::rememberRemovedEffects(int trackId, std::vector<std::pair<std::size_t, TrackEffectSlot>> removed)
+{
+    auto* track = findTrack(trackId);
+    if (!track) return;   // a clip's effects have no envelopes
+    ClipEdit::EffectRemoval removal{trackId, {}, {}};
+    for (auto& [index, slot] : removed) {
+        const auto had = removal.envelopes.size();
+        for (const auto& envelope : track->parameterEnvelopes)
+            if (envelope.id.effect == slot.type) removal.envelopes.push_back(envelope);
+        if (removal.envelopes.size() == had) continue;
+        std::erase_if(track->parameterEnvelopes, [&](const auto& envelope) { return envelope.id.effect == slot.type; });
+        removal.removed.emplace_back(index, std::move(slot));
+    }
+    if (removal.removed.empty()) return;
+    ClipEdit edit;
+    edit.effectRemoval = std::move(removal);
+    edit.label = "Remove effect";
+    pushHistory(std::move(edit));
 }
 
 bool Project::moveTrackEffect(int trackId, int effectId, int toIndex)
@@ -931,7 +1011,7 @@ bool Project::unlinkClip(int trackId, int clipId)
     return true;
 }
 
-bool Project::editClipGroup(const std::vector<ClipChange>& changes) {
+bool Project::editClipGroup(const std::vector<ClipChange>& changes, bool withEffects) {
     if (changes.empty()) return false;
     ClipEdit edit;
     std::vector<int> ids;
@@ -960,6 +1040,7 @@ bool Project::editClipGroup(const std::vector<ClipChange>& changes) {
         }
     }
     edit.label = "Edit clips";
+    if (withEffects) edit.effectClipIds = ids;
     pushHistory(std::move(edit));
     for (const auto& state:m_history.back().tracks) findTrack(state.trackId)->audioClips=state.after;
     return true;
@@ -972,6 +1053,8 @@ bool Project::replaceTrackContent(std::vector<TrackContent> contents) {
         if (!findTrack(content.trackId) || std::find(trackIds.begin(), trackIds.end(), content.trackId) != trackIds.end()) return false;
         if (findTrack(content.trackId)->isFolder() && !content.clips.empty()) return false;   // a folder holds no clips
         trackIds.push_back(content.trackId);
+        for (const auto& parameter : content.parameters)
+            if (!findTrack(content.trackId)->hasParameter(parameter.id)) return false;
         for (const auto& clip : content.clips) {
             if (clip.id <= 0 || std::find(clipIds.begin(), clipIds.end(), clip.id) != clipIds.end()
                 || clip.start < 0 || clip.length <= 0 || clip.sourceOffset < 0 || clip.start > INT64_MAX - clip.length) return false;
@@ -991,11 +1074,17 @@ bool Project::replaceTrackContent(std::vector<TrackContent> contents) {
         automation::VolumeEnvelope after = track->volumeEnvelope;
         after.restoreContent(content.envelope);
         edit.envelopes.push_back({content.trackId, track->volumeEnvelope, after});
+        for (const auto& parameter : content.parameters) {
+            if (!track->envelopeLine(parameter.id)) track->parameterEnvelopes.push_back({parameter.id, {}});
+            const auto& line = *track->envelopeLine(parameter.id);
+            after = line;
+            after.restoreContent(parameter.line);
+            edit.envelopes.push_back({content.trackId, line, after, -1, parameter.id});
+        }
     }
     edit.label = "Edit range";
     pushHistory(std::move(edit));
-    for (const auto& envelope : m_history.back().envelopes)
-        findTrack(envelope.trackId)->volumeEnvelope.restoreContent(envelope.after);
+    for (const auto& envelope : m_history.back().envelopes) restoreEnvelopeEdit(envelope, true);
     for (const auto& state : m_history.back().tracks) findTrack(state.trackId)->audioClips = state.after;
     return true;
 }
@@ -1008,71 +1097,76 @@ void Project::rememberClipEdit(int trackId, std::vector<AudioClip> before, const
     pushHistory(std::move(edit));
 }
 
-int Project::addEnvelopePoint(int trackId, std::int64_t position, double level)
+int Project::addEnvelopePoint(int trackId, std::int64_t position, double level, const automation::ParameterId& parameter)
 {
-    auto* track = findTrack(trackId);
-    if (!track) return -1;
-    auto before = track->volumeEnvelope;
-    const int index = track->volumeEnvelope.addPoint(position, level);
-    if (index >= 0) rememberEnvelopeEdit(trackId, std::move(before), "Add envelope point");
+    auto* line = envelopeLine(trackId, parameter);
+    if (!line) return -1;
+    auto before = *line;
+    const int index = line->addPoint(position, level);
+    if (index >= 0) rememberEnvelopeEdit(trackId, std::move(before), "Add envelope point", -1, parameter);
     return index;
 }
 
-bool Project::moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit)
+bool Project::moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit, const automation::ParameterId& parameter)
 {
-    auto* track = findTrack(trackId);
-    if (!track) return false;
-    auto before = track->volumeEnvelope;
-    if (!track->volumeEnvelope.movePoint(index, position, level)) return false;
-    if (track->volumeEnvelope.sameContent(before)) return true;
+    auto* line = envelopeLine(trackId, parameter);
+    if (!line) return false;
+    auto before = *line;
+    if (!line->movePoint(index, position, level)) return false;
+    if (line->sameContent(before)) return true;
     const bool extendLast = continueEdit && m_historyPosition > 0 && m_historyPosition == m_history.size()
         && m_history.back().envelope && m_history.back().envelope->trackId == trackId
-        && m_history.back().envelope->movedPoint == index;
-    if (extendLast) m_history.back().envelope->after = track->volumeEnvelope;   // keep the original "before"
-    else rememberEnvelopeEdit(trackId, std::move(before), "Move envelope point", index);
+        && m_history.back().envelope->parameter == parameter && m_history.back().envelope->movedPoint == index;
+    if (extendLast) m_history.back().envelope->after = *line;   // keep the original "before"
+    else rememberEnvelopeEdit(trackId, std::move(before), "Move envelope point", index, parameter);
     return true;
 }
 
-bool Project::removeEnvelopePoint(int trackId, int index)
+bool Project::removeEnvelopePoint(int trackId, int index, const automation::ParameterId& parameter)
 {
-    auto* track = findTrack(trackId);
-    if (!track) return false;
-    auto before = track->volumeEnvelope;
-    if (!track->volumeEnvelope.removePoint(index)) return false;
-    rememberEnvelopeEdit(trackId, std::move(before), "Delete envelope point");
+    auto* line = envelopeLine(trackId, parameter);
+    if (!line) return false;
+    auto before = *line;
+    if (!line->removePoint(index)) return false;
+    rememberEnvelopeEdit(trackId, std::move(before), "Delete envelope point", -1, parameter);
     return true;
 }
 
-bool Project::setEnvelopePointShape(int trackId, int index, automation::CurveShape shape)
+bool Project::setEnvelopePointShape(int trackId, int index, automation::CurveShape shape, const automation::ParameterId& parameter)
 {
-    auto* track = findTrack(trackId);
-    if (!track) return false;
-    auto before = track->volumeEnvelope;
-    if (!track->volumeEnvelope.setPointShape(index, shape)) return false;
-    if (!track->volumeEnvelope.sameContent(before)) rememberEnvelopeEdit(trackId, std::move(before), "Envelope curve");
+    auto* line = envelopeLine(trackId, parameter);
+    if (!line) return false;
+    auto before = *line;
+    if (!line->setPointShape(index, shape)) return false;
+    if (!line->sameContent(before)) rememberEnvelopeEdit(trackId, std::move(before), "Envelope curve", -1, parameter);
     return true;
 }
 
-bool Project::setEnvelopeBypassed(int trackId, bool bypassed)
+bool Project::setEnvelopeBypassed(int trackId, bool bypassed, const automation::ParameterId& parameter)
 {
-    auto* track = findTrack(trackId);
-    if (!track) return false;
-    if (track->volumeEnvelope.bypassed() == bypassed) return true;
-    auto before = track->volumeEnvelope;
-    track->volumeEnvelope.setBypassed(bypassed);
-    rememberEnvelopeEdit(trackId, std::move(before), bypassed ? "Bypass envelope" : "Turn envelope on");
+    auto* line = envelopeLine(trackId, parameter);
+    if (!line) return false;
+    if (line->bypassed() == bypassed) return true;
+    auto before = *line;
+    line->setBypassed(bypassed);
+    rememberEnvelopeEdit(trackId, std::move(before), bypassed ? "Bypass envelope" : "Turn envelope on", -1, parameter);
     return true;
 }
 
-bool Project::setEnvelopeShown(int trackId, bool shown)
+bool Project::setEnvelopeShown(int trackId, bool shown, const automation::ParameterId& parameter)
 {
     auto* track = findTrack(trackId);
     if (!track) return false;
-    // Showing an envelope that has no points gives it a start point at 0 dB (no change in
-    // sound), as part of the view change: not an undo step of its own.
-    if (shown && track->volumeEnvelope.points().empty())
-        track->volumeEnvelope.addPoint(0, automation::envelopescale::unityLevel());
-    track->volumeEnvelope.setShown(shown);
+    if (shown && !track->envelopeLine(parameter)) {
+        if (!track->hasParameter(parameter)) return false;
+        track->parameterEnvelopes.push_back({parameter, {}});
+    }
+    auto* line = track->envelopeLine(parameter);
+    if (!line) return false;
+    // Showing an envelope that has no points gives it a start point where its control stands
+    // (volume: 0 dB), as part of the view change: not an undo step of its own.
+    if (shown && line->points().empty()) line->addPoint(0, track->controlLevel(parameter));
+    line->setShown(shown);
     return true;
 }
 
@@ -1084,18 +1178,30 @@ bool Project::setTakeLanesShown(int trackId, bool shown)
     return true;
 }
 
-bool Project::setEnvelopeOverClips(int trackId, bool overClips)
+bool Project::setEnvelopeOverClips(int trackId, bool overClips, const automation::ParameterId& parameter)
 {
-    auto* track = findTrack(trackId);
-    if (!track) return false;
-    track->volumeEnvelope.setOverClips(overClips);
+    auto* line = envelopeLine(trackId, parameter);
+    if (!line) return false;
+    line->setOverClips(overClips);
     return true;
 }
 
-void Project::rememberEnvelopeEdit(int trackId, automation::VolumeEnvelope before, const char* label, int movedPoint)
+automation::VolumeEnvelope* Project::envelopeLine(int trackId, const automation::ParameterId& parameter)
+{
+    auto* track = findTrack(trackId);
+    return track ? track->envelopeLine(parameter) : nullptr;
+}
+
+void Project::restoreEnvelopeEdit(const EnvelopeEdit& edit, bool after)
+{
+    if (auto* line = envelopeLine(edit.trackId, edit.parameter)) line->restoreContent(after ? edit.after : edit.before);
+}
+
+void Project::rememberEnvelopeEdit(int trackId, automation::VolumeEnvelope before, const char* label, int movedPoint,
+                                   const automation::ParameterId& parameter)
 {
     ClipEdit edit;
-    edit.envelope = EnvelopeEdit{trackId, std::move(before), findTrack(trackId)->volumeEnvelope, movedPoint};
+    edit.envelope = EnvelopeEdit{trackId, std::move(before), *envelopeLine(trackId, parameter), movedPoint, parameter};
     edit.label = label;
     pushHistory(std::move(edit));
 }
@@ -1122,15 +1228,18 @@ bool Project::redoChangesTracks() const
     return canRedo() && !m_history[m_historyPosition].addedTrackIds.empty();
 }
 
-void Project::restoreClips(int trackId, std::vector<AudioClip> clips)
+void Project::restoreClips(int trackId, std::vector<AudioClip> clips, const std::vector<int>& effectClipIds)
 {
     // Clip effect settings are not part of clip-edit undo (like a track's effects): a clip that
-    // is still there keeps its current effects (restMap R2).
+    // is still there keeps its current effects, unless the step changed them itself.
     auto* track = findTrack(trackId);
     if (!track) return;
     for (auto& clip : clips)
         for (const auto& current : track->audioClips)
-            if (current.id == clip.id) { clip.fx = current.fx; break; }
+            if (current.id == clip.id) {
+                if (std::find(effectClipIds.begin(), effectClipIds.end(), clip.id) == effectClipIds.end()) clip.fx = current.fx;
+                break;
+            }
     track->audioClips = std::move(clips);
 }
 
@@ -1157,6 +1266,21 @@ int Project::undo()
         }
         return edit.instrumentEdit->trackId;
     }
+    if (edit.effectRemoval) {
+        const auto& removal = *edit.effectRemoval;
+        if (auto* track = findTrack(removal.trackId)) {
+            for (const auto& [index, slot] : removal.removed) {
+                if (std::any_of(track->effects.begin(), track->effects.end(), [&](const auto& s) { return s.type == slot.type; }))
+                    continue;   // added again since (adding is not a step)
+                track->effects.insert(track->effects.begin() + std::ptrdiff_t(std::min(index, track->effects.size())), slot);
+            }
+            for (const auto& envelope : removal.envelopes) {
+                std::erase_if(track->parameterEnvelopes, [&](const auto& e) { return e.id == envelope.id; });
+                track->parameterEnvelopes.push_back(envelope);
+            }
+        }
+        return removal.trackId;
+    }
     if (!edit.addedTrackIds.empty()) {   // an import: the tracks go, kept for redo
         edit.addedTracks.clear();
         for (int id : edit.addedTrackIds) {
@@ -1174,12 +1298,11 @@ int Project::undo()
         return edit.removedTrack->id;
     }
     if (edit.envelope) {
-        if (auto* track = findTrack(edit.envelope->trackId)) track->volumeEnvelope.restoreContent(edit.envelope->before);
+        restoreEnvelopeEdit(*edit.envelope, false);
         return edit.envelope->trackId;
     }
-    for (const auto& envelope : edit.envelopes)
-        if (auto* track = findTrack(envelope.trackId)) track->volumeEnvelope.restoreContent(envelope.before);
-    for (const auto& track:edit.tracks) restoreClips(track.trackId, track.before);
+    for (const auto& envelope : edit.envelopes) restoreEnvelopeEdit(envelope, false);
+    for (const auto& track:edit.tracks) restoreClips(track.trackId, track.before, edit.effectClipIds);
     if (edit.tracks.empty()) return edit.envelopes.empty() ? -1 : edit.envelopes.front().trackId;
     return edit.tracks.front().trackId;
 }
@@ -1196,6 +1319,15 @@ int Project::redo()
         }
         return edit.instrumentEdit->trackId;
     }
+    if (edit.effectRemoval) {
+        const auto& removal = *edit.effectRemoval;
+        if (auto* track = findTrack(removal.trackId))
+            for (const auto& [index, slot] : removal.removed) {
+                std::erase_if(track->effects, [&](const auto& s) { return s.type == slot.type; });
+                std::erase_if(track->parameterEnvelopes, [&](const auto& e) { return e.id.effect == slot.type; });
+            }
+        return removal.trackId;
+    }
     if (!edit.addedTrackIds.empty()) {   // the import again: back at their rows, in reverse
         for (auto it = edit.addedTracks.rbegin(); it != edit.addedTracks.rend(); ++it) {
             const auto index = std::min(it->first, m_tracks.size());
@@ -1211,12 +1343,11 @@ int Project::redo()
         return edit.removedTrack->id;
     }
     if (edit.envelope) {
-        if (auto* track = findTrack(edit.envelope->trackId)) track->volumeEnvelope.restoreContent(edit.envelope->after);
+        restoreEnvelopeEdit(*edit.envelope, true);
         return edit.envelope->trackId;
     }
-    for (const auto& envelope : edit.envelopes)
-        if (auto* track = findTrack(envelope.trackId)) track->volumeEnvelope.restoreContent(envelope.after);
-    for (const auto& track:edit.tracks) restoreClips(track.trackId, track.after);
+    for (const auto& envelope : edit.envelopes) restoreEnvelopeEdit(envelope, true);
+    for (const auto& track:edit.tracks) restoreClips(track.trackId, track.after, edit.effectClipIds);
     if (edit.tracks.empty()) return edit.envelopes.empty() ? -1 : edit.envelopes.front().trackId;
     return edit.tracks.front().trackId;
 }

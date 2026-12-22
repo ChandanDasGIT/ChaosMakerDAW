@@ -74,6 +74,8 @@ TrackListModelWrap::TrackListModelWrap(QObject* parent)
     , m_notifiedClipId(m_state.selectedClipId())
 {
     connect(this, &QAbstractItemModel::dataChanged, this, &TrackListModelWrap::projectChanged);
+    connect(this, &TrackListModelWrap::projectChanged, this, &TrackListModelWrap::automationMoved);
+    connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::automationMoved);
     connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::tempoChangesChanged);   // a project opened
     connect(this, &QAbstractItemModel::modelReset, this, &TrackListModelWrap::markersChanged);
     connect(this, &TrackListModelWrap::historyChanged, this, &TrackListModelWrap::markersChanged);   // edits, undo, redo
@@ -113,7 +115,7 @@ void TrackListModelWrap::syncLayout()
         const auto& track = m_project.tracks()[i];
         rows.push_back({track->volumeEnvelope.shown() && !track->volumeEnvelope.overClips(),
                         track->rowHeight, track->envelopeHeight, nest[i].hidden,     // restMap U9
-                        m_state.takeLaneCount(track->id)});
+                        m_state.takeLaneCount(track->id), m_state.parameterLaneHeights(track->id)});
     }
     if (rows == m_layout.rows()) return;
     m_layout.setRowSpecs(std::move(rows));
@@ -216,39 +218,95 @@ QVariantList TrackListModelWrap::rowTops() const
     return result;
 }
 
+namespace {
+automation::ParameterId parameterId(const QString& key) { return automation::parameterFromKey(key.toStdString()); }
+
+QVariantList pointList(const std::vector<TrackList::EnvelopePointInfo>& points)
+{
+    QVariantList result;
+    for (const auto& point : points) {
+        const auto shape = automation::curveShapeId(point.shape);
+        result.append(QVariantMap{{QStringLiteral("beat"), point.beat}, {QStringLiteral("level"), point.level},
+                                  {QStringLiteral("shape"), QString::fromUtf8(shape.data(), qsizetype(shape.size()))}});
+    }
+    return result;
+}
+}
+
 void TrackListModelWrap::notifyEnvelope(int trackId, const QList<int>& roles)
 {
     const int row = rowForTrackId(trackId);
     if (row >= 0) emit dataChanged(index(row), index(row), roles);
 }
 
-int TrackListModelWrap::addEnvelopePoint(int trackId, double beat, double level)
+QVariantMap TrackListModelWrap::envelopeChoices(int trackId) const
 {
-    const int point = m_state.addEnvelopePointAtBeat(trackId, beat, level);
-    if (point >= 0) { notifyEnvelope(trackId, {EnvelopePointsRole}); emit historyChanged(); }
+    const auto list = [](const std::vector<TrackList::ParameterChoice>& choices) {
+        QVariantList result;
+        for (const auto& c : choices)
+            result.append(QVariantMap{{"key", QString::fromStdString(automation::parameterKey(c.id))}, {"name", QString::fromStdString(c.name)}, {"shown", c.shown}});
+        return result;
+    };
+    QVariantList track, effects;
+    for (const auto& group : m_state.parameterChoices(trackId)) {
+        if (group.title.empty()) track = list(group.choices);
+        else effects.append(QVariantMap{{"title", QString::fromStdString(group.title)}, {"choices", list(group.choices)}});
+    }
+    return {{"track", track}, {"effects", effects}};
+}
+
+QVariantList TrackListModelWrap::parameterLaneTops() const
+{
+    QVariantList result;
+    for (int row = 0; row < m_layout.count(); ++row) {
+        QVariantList tops;
+        for (double top : m_layout.parameterLaneTops(row)) tops.append(top);
+        result.append(QVariant(tops));
+    }
+    return result;
+}
+
+QVariantMap TrackListModelWrap::envelopePans() const
+{
+    QVariantMap result;
+    for (const auto& [id, pan] : m_state.envelopePans(m_playhead)) result.insert(QString::number(id), pan);
+    return result;
+}
+
+void TrackListModelWrap::setPlayhead(qint64 samples)
+{
+    if (samples == m_playhead) return;
+    m_playhead = samples;
+    if (m_state.hasActiveParameterEnvelopes()) emit automationMoved();
+}
+
+int TrackListModelWrap::addEnvelopePoint(int trackId, double beat, double level, const QString& parameter)
+{
+    const int point = m_state.addEnvelopePointAtBeat(trackId, beat, level, parameterId(parameter));
+    if (point >= 0) { notifyEnvelope(trackId, {EnvelopePointsRole, ParameterEnvelopesRole}); emit historyChanged(); }
     return point;
 }
 
-bool TrackListModelWrap::moveEnvelopePoint(int trackId, int point, double beat, double level, bool continueEdit)
+bool TrackListModelWrap::moveEnvelopePoint(int trackId, int point, double beat, double level, bool continueEdit, const QString& parameter)
 {
-    const auto change = m_state.moveEnvelopePointAtBeat(trackId, point, beat, level, continueEdit);
-    if (change.changed) { notifyEnvelope(trackId, {EnvelopePointsRole}); emit historyChanged(); }
+    const auto change = m_state.moveEnvelopePointAtBeat(trackId, point, beat, level, continueEdit, parameterId(parameter));
+    if (change.changed) { notifyEnvelope(trackId, {EnvelopePointsRole, ParameterEnvelopesRole}); emit historyChanged(); }
     return change.accepted;
 }
 
-bool TrackListModelWrap::removeEnvelopePoint(int trackId, int point)
+bool TrackListModelWrap::removeEnvelopePoint(int trackId, int point, const QString& parameter)
 {
-    const auto change = m_state.removeEnvelopePoint(trackId, point);
-    if (change.changed) { notifyEnvelope(trackId, {EnvelopePointsRole}); emit historyChanged(); }
+    const auto change = m_state.removeEnvelopePoint(trackId, point, parameterId(parameter));
+    if (change.changed) { notifyEnvelope(trackId, {EnvelopePointsRole, ParameterEnvelopesRole}); emit historyChanged(); }
     return change.accepted;
 }
 
-bool TrackListModelWrap::setEnvelopePointShape(int trackId, int point, const QString& shape)
+bool TrackListModelWrap::setEnvelopePointShape(int trackId, int point, const QString& shape, const QString& parameter)
 {
     const auto known = automation::curveShapeFromId(shape.toStdString());
     if (!known) return false;
-    const auto change = m_state.setEnvelopePointShape(trackId, point, *known);
-    if (change.changed) { notifyEnvelope(trackId, {EnvelopePointsRole}); emit historyChanged(); }
+    const auto change = m_state.setEnvelopePointShape(trackId, point, *known, parameterId(parameter));
+    if (change.changed) { notifyEnvelope(trackId, {EnvelopePointsRole, ParameterEnvelopesRole}); emit historyChanged(); }
     return change.accepted;
 }
 
@@ -264,31 +322,31 @@ QVariantList TrackListModelWrap::envelopeShapes() const
     return result;
 }
 
-double TrackListModelWrap::envelopeLevelAt(int trackId, double beat) const
+double TrackListModelWrap::envelopeLevelAt(int trackId, double beat, const QString& parameter) const
 {
-    return m_state.envelopeLevelAtBeat(trackId, beat);
+    return m_state.envelopeLevelAtBeat(trackId, beat, parameterId(parameter));
 }
 
-QVariantList TrackListModelWrap::envelopeCurve(int trackId, double fromBeat, double toBeat, int steps) const
+QVariantList TrackListModelWrap::envelopeCurve(int trackId, double fromBeat, double toBeat, int steps, const QString& parameter) const
 {
     QVariantList result;
-    for (const auto& sample : m_state.envelopeCurve(trackId, fromBeat, toBeat, steps))
+    for (const auto& sample : m_state.envelopeCurve(trackId, fromBeat, toBeat, steps, parameterId(parameter)))
         result.append(QPointF(sample.beat, sample.level));
     return result;
 }
 
-bool TrackListModelWrap::setEnvelopeBypassed(int trackId, bool bypassed)
+bool TrackListModelWrap::setEnvelopeBypassed(int trackId, bool bypassed, const QString& parameter)
 {
-    const auto change = m_state.setEnvelopeBypassed(trackId, bypassed);
-    if (change.changed) { notifyEnvelope(trackId, {EnvelopeBypassedRole}); emit historyChanged(); }
+    const auto change = m_state.setEnvelopeBypassed(trackId, bypassed, parameterId(parameter));
+    if (change.changed) { notifyEnvelope(trackId, {EnvelopeBypassedRole, ParameterEnvelopesRole}); emit historyChanged(); }
     return change.accepted;
 }
 
-bool TrackListModelWrap::setEnvelopeShown(int trackId, bool shown)
+bool TrackListModelWrap::setEnvelopeShown(int trackId, bool shown, const QString& parameter)
 {
-    const auto change = m_state.setEnvelopeShown(trackId, shown);
+    const auto change = m_state.setEnvelopeShown(trackId, shown, parameterId(parameter));
     // Showing may also add the start point (restMap G6).
-    if (change.changed) notifyEnvelope(trackId, {EnvelopeShownRole, EnvelopePointsRole});
+    if (change.changed) notifyEnvelope(trackId, {EnvelopeShownRole, EnvelopePointsRole, ParameterEnvelopesRole});
     return change.accepted;
 }
 
@@ -298,10 +356,10 @@ bool TrackListModelWrap::toggleEnvelopeShown(int trackId)
     return track && setEnvelopeShown(trackId, !track->volumeEnvelope.shown());
 }
 
-bool TrackListModelWrap::setEnvelopeOverClips(int trackId, bool overClips)
+bool TrackListModelWrap::setEnvelopeOverClips(int trackId, bool overClips, const QString& parameter)
 {
-    const auto change = m_state.setEnvelopeOverClips(trackId, overClips);
-    if (change.changed) notifyEnvelope(trackId, {EnvelopeOverClipsRole});
+    const auto change = m_state.setEnvelopeOverClips(trackId, overClips, parameterId(parameter));
+    if (change.changed) notifyEnvelope(trackId, {EnvelopeOverClipsRole, ParameterEnvelopesRole});
     return change.accepted;
 }
 
@@ -310,9 +368,9 @@ double TrackListModelWrap::envelopeDb(double level) const
     return automation::envelopescale::dbForLevel(level);
 }
 
-QString TrackListModelWrap::envelopeDbText(double level) const
+QString TrackListModelWrap::envelopeDbText(double level, const QString& parameter) const
 {
-    return QString::fromStdString(automation::envelopescale::dbText(level));
+    return QString::fromStdString(automation::levelText(parameterId(parameter), level));
 }
 
 double TrackListModelWrap::envelopeUnityLevel() const
@@ -413,14 +471,13 @@ QVariant TrackListModelWrap::data(const QModelIndex& index, int role) const
     case InFolderRole: return m_project.nesting()[std::size_t(index.row())].parentId != 0;
     case TakesInputRole: return track.takesInput();
     case TakeLanesShownRole: return track.takeLanesShown;
-    case EnvelopePointsRole: {
+    case EnvelopePointsRole: return pointList(m_state.envelopePointBeats(track.id));
+    case ParameterEnvelopesRole: {
         QVariantList result;
-        for (const auto& point : m_state.envelopePointBeats(track.id))
-        {
-            const auto shape = automation::curveShapeId(point.shape);
-            result.append(QVariantMap{{QStringLiteral("beat"), point.beat}, {QStringLiteral("level"), point.level},
-                                      {QStringLiteral("shape"), QString::fromUtf8(shape.data(), qsizetype(shape.size()))}});
-        }
+        for (const auto& lane : m_state.parameterLanes(track.id))
+            result.append(QVariantMap{{"key", QString::fromStdString(automation::parameterKey(lane.id))}, {"title", QString::fromStdString(lane.title)},
+                                      {"lane", lane.lane}, {"height", lane.height}, {"overClips", lane.overClips}, {"bypassed", lane.bypassed},
+                                      {"points", pointList(m_state.envelopePointBeats(track.id, lane.id))}});
         return result;
     }
     default:
@@ -485,6 +542,7 @@ QHash<int, QByteArray> TrackListModelWrap::roleNames() const
         {EnvelopeOverClipsRole, "envelopeOverClips"},
         {EnvelopeBypassedRole, "envelopeBypassed"},
         {EnvelopePointsRole, "envelopePoints"},
+        {ParameterEnvelopesRole, "parameterEnvelopes"},
         {FolderDepthRole, "folderDepth"},
         {IsFolderRole, "isFolder"},
         {FolderCollapsedRole, "folderCollapsed"},
@@ -1093,6 +1151,7 @@ void TrackListModelWrap::importEffectChain(int trackId, const persistence::chain
     const TrackList::Change changed{true, true};
     if (done.chords) emit chordsChanged(trackId);
     if (done.chordsInstrument || done.effects) notifyTrackChanged(trackId, EffectsRole, changed);
+    if (done.effects) notifyEffectsRestored(trackId);   // envelopes of effects that left
     if (done.chordsInstrument) emit acousticGuitarChanged(trackId);
     if (done.eq) {
         notifyTrackChanged(trackId, EqBandsRole, changed);
@@ -1113,7 +1172,28 @@ void TrackListModelWrap::importEffectChain(int trackId, const persistence::chain
 
 bool TrackListModelWrap::removeTrackEffect(int trackId, int effectId)
 {
-    return notifyTrackChanged(trackId, EffectsRole, m_state.removeTrackEffect(trackId, effectId));
+    const bool ok = notifyTrackChanged(trackId, EffectsRole, m_state.removeTrackEffect(trackId, effectId));
+    notifyEnvelope(trackId, {ParameterEnvelopesRole});   // its envelopes went with it
+    emit historyChanged();
+    return ok;
+}
+
+void TrackListModelWrap::notifyEffectsRestored(int trackId)
+{
+    notifyEnvelope(trackId, {EffectsRole, ParameterEnvelopesRole});
+    emit historyChanged();
+}
+
+std::optional<mixfx::Settings> TrackListModelWrap::heardMixEffect(int trackId, std::string_view type) const
+{
+    return m_state.heardMixEffect(trackId, type, m_playhead);
+}
+
+bool TrackListModelWrap::setMixEffectControl(int trackId, const QString& type, const QString& control, double value)
+{
+    const auto change = m_state.setMixEffectControl(trackId, type.toStdString(), control.toStdString(), value);
+    if (change.changed) emit mixEffectChanged(trackId, type);
+    return change.accepted;
 }
 
 bool TrackListModelWrap::moveTrackEffect(int trackId, int effectId, int toIndex)
@@ -1171,9 +1251,11 @@ bool TrackListModelWrap::setTrackHeight(int id, double value)
     return notifyTrackChanged(id, TrackHeightRole, m_state.setRowHeight(id, value));
 }
 
-bool TrackListModelWrap::setTrackEnvelopeHeight(int id, double value)
+bool TrackListModelWrap::setTrackEnvelopeHeight(int id, double value, const QString& parameter)
 {
-    return notifyTrackChanged(id, EnvelopeHeightRole, m_state.setEnvelopeHeight(id, value));
+    const auto change = m_state.setEnvelopeHeight(id, value, parameterId(parameter));
+    if (change.changed) notifyEnvelope(id, {EnvelopeHeightRole, ParameterEnvelopesRole});
+    return change.accepted;
 }
 
 bool TrackListModelWrap::setMasterVolume(double value)
@@ -1298,6 +1380,19 @@ int TrackListModelWrap::splitForRangeEffects(int trackId, double startBeat, doub
     const int clip = m_state.splitForRangeEffects(trackId, startBeat, endBeat);
     if (clip >= 0) notifyClipEdit(trackId);
     return clip;
+}
+
+bool TrackListModelWrap::canApplyClipEffects(const QVariantList& values) const
+{
+    const auto ids = clipIds(values);
+    return ids && m_state.canApplyClipEffects(*ids);
+}
+
+QString TrackListModelWrap::finishClipEffects(const clipeffectsrender::Result& result)
+{
+    const auto change = m_state.finishClipEffects(result);
+    if (change.changed) notifyClipEdit(-1);
+    return QString::fromStdString(clipeffectsrender::finished(result, change.changed));
 }
 
 bool TrackListModelWrap::canApplyClipTool(const QVariantList& values) const
@@ -1435,7 +1530,7 @@ TrackList::Edit TrackListModelWrap::applyEdit(const TrackList::Edit& edit)
 
 void TrackListModelWrap::notifyContentEdit() {
     notifyClipEdit(-1);
-    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole});
+    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {ParameterEnvelopesRole, EnvelopePointsRole});
 }
 void TrackListModelWrap::notifyClipEdit(int trackId) {
     const int row = rowForTrackId(trackId);
@@ -1497,9 +1592,14 @@ bool TrackListModelWrap::undo()
         notifyInstrumentChanged(*instrument);
         return ok;
     }
+    if (const auto track = m_project.undoChangesEffects()) {
+        const bool ok = m_state.undo();
+        notifyEffectsRestored(*track);
+        return ok;
+    }
     if (!m_state.undo()) return false;
     notifyClipEdit(-1);
-    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole, EnvelopeBypassedRole});
+    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {ParameterEnvelopesRole, EnvelopePointsRole, EnvelopeBypassedRole});
     return true;
 }
 bool TrackListModelWrap::redo()
@@ -1523,9 +1623,14 @@ bool TrackListModelWrap::redo()
         notifyInstrumentChanged(*instrument);
         return ok;
     }
+    if (const auto track = m_project.redoChangesEffects()) {
+        const bool ok = m_state.redo();
+        notifyEffectsRestored(*track);
+        return ok;
+    }
     if (!m_state.redo()) return false;
     notifyClipEdit(-1);
-    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole, EnvelopeBypassedRole});
+    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {ParameterEnvelopesRole, EnvelopePointsRole, EnvelopeBypassedRole});
     return true;
 }
 
@@ -1534,7 +1639,7 @@ void TrackListModelWrap::setTempo(double bpm, int numerator, int denominator)
     if (m_state.setTempo(bpm, numerator, denominator)) {
         emit contentEndBeatsChanged(); emit clipsChanged();
         // Envelope points stay in samples, so their beats follow the tempo (restMap G6).
-        if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole});
+        if (count() > 0) emit dataChanged(index(0), index(count() - 1), {ParameterEnvelopesRole, EnvelopePointsRole});
     }
 }
 
@@ -1644,7 +1749,7 @@ void TrackListModelWrap::tempoEdited()
 {
     emit tempoChangesChanged();
     emit contentEndBeatsChanged(); emit clipsChanged();
-    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {EnvelopePointsRole});
+    if (count() > 0) emit dataChanged(index(0), index(count() - 1), {ParameterEnvelopesRole, EnvelopePointsRole});
     emit projectChanged();
 }
 

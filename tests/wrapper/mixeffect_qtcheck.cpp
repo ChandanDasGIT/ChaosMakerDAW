@@ -258,3 +258,43 @@ TEST(qtmixeffect, the_compressor_and_gate_pages_choose_a_sidechain_track)
     page.setTrackId(bass);
     CHECK(page.setKey(0) && page.keyIndex() == 0);
 }
+
+TEST(qtmixeffect, an_effect_with_an_envelope_comes_back_to_the_engine_on_undo_and_its_knob_follows_the_playhead)
+{
+    Storage storage;
+    auto device = std::make_unique<SilentDevice>();
+    auto* silent = device.get();
+    EngineController controller(std::move(device), false);
+    TrackListModelWrap tracks;
+    controller.attachProject(&tracks);
+    const int track = tracks.addAudioTrack();
+    const int effect = tracks.addTrackEffect(track, "limiter");
+    MixEffectWrap page;
+    page.setTrackModel(&tracks); page.setTrackId(track); page.setEffectType("limiter"); page.setEngine(&controller);
+    CHECK(page.setValue("gain", 7.0));
+    CHECK(tracks.setEnvelopeShown(track, true, "limiter.ceiling"));
+    CHECK(tracks.moveEnvelopePoint(track, 0, 0.0, 0.0, false, "limiter.ceiling"));
+    CHECK(tracks.addEnvelopePoint(track, 4.0, 1.0, "limiter.ceiling") == 1);
+
+    CHECK(tracks.removeTrackEffect(track, effect));
+    tick();
+    CHECK(tracks.undo());
+    tick();
+    const auto back = controller.mixEffectProcessor(track, "limiter", true);
+    CHECK(back != nullptr);
+    if (!back) return;
+    CHECK(back->parameter("gain")->get() == 7.0f);
+
+    const double start = page.values()["ceiling"].toDouble();
+    controller.seekBeat(4.0);
+    std::vector<float> in(128, 0.0f), l(128), r(128);
+    for (int i = 0; i < 20; ++i) {
+        float* inputs[]{in.data()};
+        float* outputs[]{l.data(), r.data()};
+        silent->callback->process({{inputs, 1, 128}, {outputs, 2, 128}, nullptr, 128});
+        tick(5);
+    }
+    tick(60);
+    CHECK(controller.positionBeats() >= 3.99);
+    CHECK(page.values()["ceiling"].toDouble() > start + 0.5);
+}

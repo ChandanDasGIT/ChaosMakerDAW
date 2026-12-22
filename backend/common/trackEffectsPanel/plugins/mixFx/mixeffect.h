@@ -28,7 +28,8 @@ public:
 
 protected:
     // The spec's controls, by their index in the spec.
-    float control(std::size_t index) const noexcept { return m_controls[index]->get(); }
+    // Read once per block: the setting, or the envelope's value where the control has one.
+    float control(std::size_t index) const noexcept { return m_values[index]; }
     double sampleRate() const noexcept { return m_sampleRate; }
     void publishReductionDb(float db) noexcept { m_reductionDb.store(db, std::memory_order_relaxed); }
 
@@ -41,7 +42,10 @@ protected:
 
 private:
     const mixfx::Spec* m_spec;
+    void loadControls(std::span<const AutomatedValue> automation) noexcept;
     std::vector<Parameter*> m_controls;
+    std::vector<float> m_values;
+    bool m_fresh = true;         // nothing processed since reset()
     Parameter* m_bypass = nullptr;
     std::vector<float> m_dry[2];
     // An effect with a delay (latencySamples) delays its dry signal too, so bypassing it keeps

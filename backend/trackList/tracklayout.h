@@ -33,6 +33,7 @@ public:
         double envelopeHeight = 0.0;
         bool hidden = false;              // in a collapsed folder: no height at all
         int takeLanes = 0;                // take lanes shown under the track part
+        std::vector<double> parameterLanes = {};   // the pan and effect envelope lanes' heights, under the volume lane
         bool operator==(const Row&) const = default;
     };
     // trackHeight: a track's own part; envelopeHeight: an envelope lane under it.
@@ -57,6 +58,8 @@ public:
     double rowTop(int row) const noexcept;
     double rowHeight(int row) const noexcept;   // the track part plus its envelope lane
     double envelopeTop(int row) const noexcept;   // where the lane starts (after the track part and take lanes)
+    double parameterLanesHeight(int row) const noexcept;
+    std::vector<double> parameterLaneTops(int row) const;   // each parameter lane's top, in order
     int takeLaneCount(int row) const noexcept;
     double takeLanesHeight(int row) const noexcept;
     double takeLaneTop(int row) const noexcept;   // the first take lane's top (the track part's bottom)

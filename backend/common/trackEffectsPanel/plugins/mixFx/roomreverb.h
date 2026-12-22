@@ -37,10 +37,11 @@ private:
     float m_diffusion = 0.6f;
     reverb::Delay m_preDelay;             // pre-delay and the early reflections' taps
     float m_earlyGain = 0.0f;
+    float m_sizeScale = 1.0f;             // what Size stretches the times by; m_sizeGlide moves to it
     float m_earlySpread = 0.0f;           // samples
     std::array<float, 2> m_tone{};        // low and high cut the filters were designed for
     eqband::Design m_lowCut, m_highCut;
     std::array<std::array<biquad::State, eqband::MaxSections>, 2> m_lowState{}, m_highState{};
     std::array<float, 4> m_shapeKey{-1, -1, -1, -1};   // type, size, decay, damping last applied
-    Smoother m_mix, m_width, m_preDelaySmoother;
+    Smoother m_mix, m_width, m_preDelaySmoother, m_sizeGlide;
 };

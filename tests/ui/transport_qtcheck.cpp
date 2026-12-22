@@ -3850,6 +3850,66 @@ private slots:
         QVERIFY(!visualItem(window->contentItem(),"clipPolarityAction")->isEnabled());
         QTest::keyClick(window,Qt::Key_Escape);
     }
+    void clip_menu_applies_the_clip_effects_with_a_progress_window_and_cancel() {
+        const QString folder=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/Recordings";
+        const auto files=[&] { return QDir(folder).entryList({"applytone-fx*.wav"},QDir::Files).size(); };
+        QCOMPARE(files(),0);
+        TrackListModelWrap tracks; tracks.setSampleRate(48000);
+        const int track=tracks.addAudioTrack();
+        auto audio=std::make_shared<AudioData>(); audio->path="applytone.wav"; audio->sampleRate=48000; audio->frames=96000;
+        audio->channels={std::vector<float>(96000,0.0f)};
+        for(int i=0;i<96000;++i) audio->channels[0][std::size_t(i)]=0.5f*std::sin(float(i)*0.05f);
+        audio->buildWaveform();
+        QVERIFY(tracks.attachTake(track,0,audio));
+        const auto now=[&]() -> const AudioClip& { return tracks.project().findTrack(track)->audioClips[0]; };
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        const auto restore=qScopeGuard([&] {
+            timeline->setVisible(false); timeline->setProperty("trackModel",QVariant());
+            for(const auto& f:QDir(folder).entryList({"applytone-fx*.wav"},QDir::Files)) QFile::remove(folder+"/"+f);
+        });
+        timeline->setProperty("trackModel",QVariant::fromValue(&tracks)); timeline->setVisible(true); QTest::qWait(30);
+        const auto openMenu=[&] {
+            auto* block=visualItem(timeline,"clipBlock"+QString::number(now().id)); QVERIFY(block);
+            click(block);
+            QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,block->mapToScene(QPointF(30,30)).toPoint());
+            QTRY_VERIFY(visualItem(window->contentItem(),"applyClipEffectsAction")->isVisible());
+            QTest::qWait(300);
+        };
+        // No effects: greyed out, right under "Clip effects".
+        openMenu();
+        auto* action=visualItem(window->contentItem(),"applyClipEffectsAction");
+        auto* effects=visualItem(window->contentItem(),"clipEffectsAction");
+        QVERIFY(!action->isEnabled()); QCOMPARE(action->y(),effects->y()+effects->height());
+        QTest::keyClick(window,Qt::Key_Escape); QTRY_VERIFY(!action->isVisible());
+
+        QVERIFY(tracks.addTrackEffect(tracks.clipEffectsId(now().id),"saturation")>0);
+        openMenu(); QVERIFY(action->isEnabled()); click(action);
+        auto* popup=window->findChild<QObject*>("applyEffectsPopup"); QVERIFY(popup);
+        QTRY_VERIFY(!now().fx.hasEffects());
+        QTRY_VERIFY(popup->property("visible").toBool());
+        QTRY_COMPARE(popup->findChild<QObject*>("applyEffectsText")->property("text").toString(),QString("Clip effects applied to 1 clip."));
+        QCOMPARE(files(),1); QVERIFY(QString::fromStdString(now().poolId).endsWith("applytone-fx.wav"));
+        auto* close=visualItem(window->contentItem(),"applyEffectsClose"); QTRY_VERIFY(close && close->isVisible());
+        QTest::qWait(200); click(close); QTRY_VERIFY(!popup->property("visible").toBool());
+        QVERIFY(tracks.undo()); QVERIFY(now().fx.hasEffects()); QCOMPARE(now().poolId,std::string("applytone.wav"));
+
+        // A longer clip, cancelled with the button: nothing changes and no file is left.
+        auto longer=std::make_shared<AudioData>(); longer->path="applytone.wav"; longer->sampleRate=48000; longer->frames=48000*400;
+        longer->channels={std::vector<float>(std::size_t(longer->frames),0.3f)}; longer->buildWaveform();
+        const int other=tracks.addAudioTrack(); QVERIFY(tracks.attachTake(other,0,longer));
+        const int id=tracks.project().findTrack(other)->audioClips[0].id;
+        QVERIFY(tracks.addTrackEffect(tracks.clipEffectsId(id),"chaosverb")>0);
+        QTRY_VERIFY(visualItem(timeline,"clipBlock"+QString::number(id)));
+        auto* block=visualItem(timeline,"clipBlock"+QString::number(id));
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,block->mapToScene(QPointF(30,30)).toPoint());
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,block->mapToScene(QPointF(30,30)).toPoint());
+        QTRY_VERIFY(action->isVisible()); QTest::qWait(300); click(action);
+        auto* cancel=visualItem(window->contentItem(),"applyEffectsCancel"); QTRY_VERIFY(cancel && cancel->isVisible());
+        QTest::qWait(150); QVERIFY(cancel->isVisible()); click(cancel);
+        QTRY_COMPARE(popup->findChild<QObject*>("applyEffectsText")->property("text").toString(),QString("Cancelled. Nothing was changed."));
+        QVERIFY(tracks.project().findTrack(other)->audioClips[0].fx.hasEffects()); QCOMPARE(files(),1);   // the first one's file only
+        QMetaObject::invokeMethod(popup,"close"); QTRY_VERIFY(!popup->property("visible").toBool());
+    }
     void clip_menu_duplicates_a_pattern_clip_linked_and_unlinks_it() {
         TrackListModelWrap tracks; tracks.setSampleRate(48000);
         const int harmonium=tracks.addInstrumentTrackOfType("Harmonium");
@@ -5204,6 +5264,101 @@ private slots:
         QTRY_VERIFY(!tracks.project().findTrack(a)->volumeEnvelope.shown());
         QTRY_COMPARE(cardB->y(),64.0);
         QCOMPARE(tracks.canUndo(),couldUndo);   // view state: no undo steps
+    }
+    void pan_and_effect_envelopes_get_lanes_from_the_card_menu_and_move_their_knobs() {
+        TrackListModelWrap tracks; const int a=tracks.addAudioTrack(),b=tracks.addAudioTrack();
+        const int clipB=tracks.addClipAtBeat(b,0,2);
+        QVERIFY(tracks.addTrackEffect(a,"limiter")>=0);
+        auto* timeline=window->findChild<QQuickItem*>("testTimeline"); QVERIFY(timeline);
+        auto* list=window->findChild<QQuickItem*>("testTrackList"); QVERIFY(list);
+        auto* mixer=window->findChild<QQuickItem*>("testMixer"); QVERIFY(mixer);
+        const auto restore=qScopeGuard([&] {
+            for(auto* view:{timeline,list,mixer}) { view->setVisible(false); view->setProperty("trackModel",QVariant()); }
+        });
+        for(auto* view:{timeline,list,mixer}) view->setProperty("trackModel",QVariant::fromValue(&tracks));
+        list->setVisible(true); QTest::qWait(30);
+        const QString id=QString::number(a);
+        auto* cardA=visualItem(list,"trackColourAccent"+id)->parentItem();
+        auto* cardB=visualItem(list,"trackColourAccent"+QString::number(b))->parentItem();
+        QCOMPARE(cardB->y(),64.0);                                   // as before without lanes
+        QVERIFY(!visualItem(list,"envelopeLaneHeader"+id+"_pan"));
+
+        // Right-click the card > Envelopes: Pan, and the limiter's sliders in their own submenu.
+        auto* area=visualItem(list,"trackCardArea"+id); QVERIFY(area);
+        const auto openMenu=[&] { QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,area->mapToScene(QPointF(area->width()-10,area->height()-6)).toPoint()); };
+        openMenu();
+        auto* menu=list->findChild<QObject*>("trackFolderMenu"); QVERIFY(menu);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        auto* envelopes=list->findChild<QObject*>("trackEnvelopesMenu"); QVERIFY(envelopes);
+        QCOMPARE(envelopes->property("count").toInt(),2);
+        auto* limiter=envelopes->findChild<QObject*>("trackEnvelopes_Limiter"); QVERIFY(limiter);
+        QCOMPARE(limiter->property("title").toString(),QString("Limiter"));
+        QVERIFY(limiter->property("count").toInt()>1);
+        QMetaObject::invokeMethod(envelopes,"open"); QTRY_VERIFY(envelopes->property("opened").toBool());
+        auto* pan=visualItem(window->contentItem(),"trackEnvelope_pan"); QVERIFY(pan);
+        QVERIFY(!pan->property("checked").toBool());
+        QTest::qWait(300);
+        if(qEnvironmentVariableIsSet("LANE_SHOTS")) window->grabWindow().save(qEnvironmentVariable("LANE_SHOTS")+"/menu.png");
+        click(pan);
+        QTRY_VERIFY(visualItem(list,"envelopeLaneHeader"+id+"_pan"));
+        QMetaObject::invokeMethod(menu,"close"); QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_COMPARE(cardB->y(),128.0);
+        QCOMPARE(cardA->height(),64.0);
+        QVERIFY(tracks.setEnvelopeShown(a,true,"limiter.ceiling"));
+        QTRY_COMPARE(cardB->y(),192.0);
+        auto* header=visualItem(list,"envelopeLaneHeader"+id+"_limiter.ceiling"); QVERIFY(header);
+        QCOMPARE(header->y(),128.0);
+        click(visualItem(list,"envelopeBypassButton"+id+"_limiter.ceiling"));
+        QTRY_VERIFY(tracks.data(tracks.index(0),TrackListModelWrap::ParameterEnvelopesRole).toList()[1].toMap()["bypassed"].toBool());
+        openMenu(); QTRY_VERIFY(menu->property("visible").toBool());
+        QTRY_VERIFY(visualItem(window->contentItem(),"trackEnvelope_pan") || envelopes->findChild<QObject*>("trackEnvelope_pan"));
+        QMetaObject::invokeMethod(menu,"close"); QTRY_VERIFY(!menu->property("visible").toBool());
+        QTest::qWait(200);
+        if(qEnvironmentVariableIsSet("LANE_SHOTS")) window->grabWindow().save(qEnvironmentVariable("LANE_SHOTS")+"/list.png");
+
+        // The timeline: the lanes lie beside the headers; points are added, dragged and undone.
+        list->setVisible(false); timeline->setVisible(true); QTest::qWait(30);
+        auto* lane=visualItem(timeline,"parameterEnvelope"+id+"_pan"); QVERIFY(lane);
+        QCOMPARE(lane->y(),38.0+64); QCOMPARE(lane->height(),64.0);
+        auto* second=visualItem(timeline,"parameterEnvelope"+id+"_limiter.ceiling"); QVERIFY(second);
+        QCOMPARE(second->y(),38.0+128);
+        QCOMPARE(visualItem(timeline,"clipBlock"+QString::number(clipB))->y(),38.0+192+2);
+        const auto* line=tracks.project().findTrack(a)->envelopeLine(automation::pan()); QVERIFY(line);
+        QCOMPARE(line->points().size(),std::size_t(1));
+        const double beatWidth=timeline->property("beatWidth").toDouble();
+        auto* laneArea=visualItem(timeline,"envelopeArea"+id+"_pan"); QVERIFY(laneArea);
+        QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,laneArea->mapToScene(QPointF(4*beatWidth,20)).toPoint());
+        QTRY_COMPARE(line->points().size(),std::size_t(2));
+        QVERIFY(std::abs(line->points()[1].level-0.5)<1e-6);          // on the line: centre
+        auto* point=visualItem(timeline,"envelopePoint"+id+"_pan_1"); QVERIFY(point);
+        const QPoint from=point->mapToScene(QPointF(point->width()/2,point->height()/2)).toPoint();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+        QTest::mouseMove(window,from+QPoint(0,-10)); QTest::mouseMove(window,from+QPoint(0,-20));
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,from+QPoint(0,-20));
+        const double dragged=line->points()[1].level; QVERIFY(dragged>0.7);
+        QVERIFY(tracks.undo()); QVERIFY(std::abs(line->points()[1].level-0.5)<1e-6);
+        QVERIFY(tracks.redo()); QCOMPARE(line->points()[1].level,dragged);
+        QVERIFY(tracks.project().findTrack(a)->volumeEnvelope.points().empty());   // the volume line is untouched
+        if(qEnvironmentVariableIsSet("LANE_SHOTS")) { QTest::qWait(50); window->grabWindow().save(qEnvironmentVariable("LANE_SHOTS")+"/lanes.png"); }
+
+        // The mixer's pan knob stands where the line is, and goes back there when let go.
+        timeline->setVisible(false); mixer->setVisible(true); QTest::qWait(30);
+        auto* knob=visualItem(mixer,"mixerPan"+id); QVERIFY(knob);
+        QTRY_VERIFY(std::abs(knob->property("value").toDouble())<1e-6);
+        tracks.setPlayhead(line->points()[1].position);
+        const double there=2*dragged-1;
+        QTRY_VERIFY(std::abs(knob->property("value").toDouble()-there)<1e-4);
+        const QPoint centre=knob->mapToScene(QPointF(knob->width()/2,knob->height()/2)).toPoint();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,centre);
+        for(int dy:{10,20,40}) QTest::mouseMove(window,centre+QPoint(0,dy),10);
+        QVERIFY(knob->property("value").toDouble()<there-0.1);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,centre+QPoint(0,40));
+        QTRY_VERIFY(std::abs(knob->property("value").toDouble()-there)<1e-4);
+        QCOMPARE(tracks.project().findTrack(a)->pan,0.0f);
+        // Hidden again: the rows close up.
+        QVERIFY(tracks.setEnvelopeShown(a,false,"pan")); QVERIFY(tracks.setEnvelopeShown(a,false,"limiter.ceiling"));
+        mixer->setVisible(false); list->setVisible(true);
+        QTRY_COMPARE(cardB->y(),64.0);
     }
     void undo_redo_buttons_restore_deleted_clips() {
         TrackListModelWrap tracks;

@@ -1,4 +1,5 @@
 #include "testkit.h"
+#include "wrapper/common/trackEffectsPanel/plugins/mixEffectWrap.h"
 #include "wrapper/common/trackListModelWrap.h"
 
 #include <QPointF>
@@ -197,4 +198,80 @@ TEST(qtvolumeenvelope, curve_shapes_are_chosen_by_id_and_the_drawn_curve_is_the_
     CHECK(tracks.data(tracks.index(0), TrackListModelWrap::EnvelopePointsRole).toList()[0].toMap()["shape"].toString() == "hold");
     CHECK(tracks.envelopeCurve(track, 2.0, 1.0, 4).isEmpty());
     CHECK(tracks.envelopeCurve(-5, 0.0, 1.0, 4).isEmpty());
+}
+
+TEST(qtvolumeenvelope, pan_and_effect_lines_are_offered_shown_edited_and_followed_by_their_controls)
+{
+    TrackListModelWrap tracks;
+    const int track = tracks.addAudioTrack();
+    const int effect = tracks.addTrackEffect(track, "limiter");
+    CHECK(effect >= 0);
+    const auto lanes = [&] { return role(tracks, 0, TrackListModelWrap::ParameterEnvelopesRole).toList(); };
+    CHECK(lanes().isEmpty());
+
+    auto menu = tracks.envelopeChoices(track);
+    CHECK(menu["track"].toList().size() == 1);
+    CHECK(menu["track"].toList()[0].toMap()["key"].toString() == "pan" && !menu["track"].toList()[0].toMap()["shown"].toBool());
+    CHECK(menu["effects"].toList().size() == 1);
+    const auto controls = menu["effects"].toList()[0].toMap()["choices"].toList();
+    QString key;
+    for (const auto& c : controls) if (c.toMap()["key"].toString() == "limiter.ceiling") key = "limiter.ceiling";
+    CHECK(key == "limiter.ceiling");
+
+    // Shown: a lane under the track with one point where the control stands; no undo step.
+    CHECK(tracks.setPan(track, 0.5));
+    const int steps = tracks.undoPosition();
+    CHECK(tracks.setEnvelopeShown(track, true, "pan"));
+    CHECK(tracks.setEnvelopeShown(track, true, key));
+    CHECK(tracks.undoPosition() == steps);
+    CHECK(lanes().size() == 2);
+    CHECK(lanes()[0].toMap()["title"].toString() == "Pan" && lanes()[0].toMap()["lane"].toInt() == 0);
+    CHECK(lanes()[1].toMap()["title"].toString() == "Limiter Ceiling" && lanes()[1].toMap()["lane"].toInt() == 1);
+    CHECK_NEAR(lanes()[0].toMap()["points"].toList()[0].toMap()["level"].toDouble(), 0.75, 1e-6);
+    CHECK(tracks.envelopeDbText(0.75, "pan") == "R50" && tracks.envelopeDbText(0.0, "pan") == "L100");
+    CHECK(tracks.parameterLaneTops()[0].toList().size() == 2);
+    CHECK(tracks.envelopeChoices(track)["track"].toList()[0].toMap()["shown"].toBool());
+    CHECK(tracks.setTrackEnvelopeHeight(track, 100, key));
+    CHECK(lanes()[1].toMap()["height"].toDouble() == 100 && lanes()[0].toMap()["height"].toDouble() != 100);
+    CHECK(tracks.setEnvelopeOverClips(track, true, "pan"));
+    CHECK(lanes()[0].toMap()["lane"].toInt() == -1 && lanes()[1].toMap()["lane"].toInt() == 0);
+    CHECK(tracks.setEnvelopeOverClips(track, false, "pan"));
+
+    // The pan line runs from right 50 to full left over 4 beats: the knob reads the line.
+    CHECK(tracks.addEnvelopePoint(track, 4.0, 0.0, "pan") == 1);
+    CHECK_NEAR(tracks.envelopePans()[QString::number(track)].toDouble(), 0.5, 1e-6);
+    int moved = 0, edits = 0;
+    QObject::connect(&tracks, &TrackListModelWrap::automationMoved, [&] { ++moved; });
+    QObject::connect(&tracks, &TrackListModelWrap::projectChanged, [&] { ++edits; });
+    tracks.setPlayhead(48000);   // 2 beats
+    CHECK(moved == 1 && edits == 0);
+    CHECK_NEAR(tracks.envelopePans()[QString::number(track)].toDouble(), -0.25, 1e-6);
+    CHECK(!tracks.setPan(track, 1.0));
+    CHECK_NEAR(tracks.project().findTrack(track)->pan, 0.5, 1e-6);
+    CHECK(tracks.setEnvelopeBypassed(track, true, "pan"));
+    CHECK(tracks.envelopePans().isEmpty() && tracks.setPan(track, 1.0));
+    CHECK(tracks.undo());
+
+    // The effect's page: the same for its slider; other sliders stay free.
+    MixEffectWrap page;
+    page.setTrackModel(&tracks); page.setTrackId(track); page.setEffectType("limiter");
+    CHECK(tracks.removeEnvelopePoint(track, 0, key) && tracks.addEnvelopePoint(track, 0.0, 0.0, key) == 0);
+    const double low = page.values()["ceiling"].toDouble();
+    CHECK(tracks.moveEnvelopePoint(track, 0, 0.0, 1.0, false, key));
+    CHECK(page.values()["ceiling"].toDouble() > low);
+    CHECK(!page.setValue("ceiling", low));
+    CHECK(page.setValue("gain", 3.0) && page.values()["gain"].toDouble() == 3.0);
+
+    // Removing the effect takes its lane; one undo brings both back.
+    int effects = 0;
+    QObject::connect(&tracks, &QAbstractItemModel::dataChanged, [&](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
+        if (roles.contains(TrackListModelWrap::EffectsRole)) ++effects;
+    });
+    CHECK(tracks.removeTrackEffect(track, effect));
+    CHECK(lanes().size() == 1 && tracks.parameterLaneTops()[0].toList().size() == 1);
+    effects = 0;
+    CHECK(tracks.undo());
+    CHECK(effects == 1 && lanes().size() == 2 && tracks.project().findTrack(track)->effects.size() == 1);
+    CHECK(tracks.redo());
+    CHECK(effects == 2 && lanes().size() == 1 && tracks.project().findTrack(track)->effects.empty());
 }

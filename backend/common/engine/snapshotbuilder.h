@@ -71,6 +71,7 @@ public:
             bool hasLiveInput = false;
             std::vector<AudioClip> audioClips;
             automation::VolumeEnvelope volumeEnvelope;
+            std::vector<automation::ParameterEnvelope> parameterEnvelopes;
             std::vector<std::string> effects; // effect types in processing order
             int parentId = 0;                 // the folder track it plays through (0: the master)
             std::vector<int> effectKeys;      // per effect: the track its detector hears (0: none)

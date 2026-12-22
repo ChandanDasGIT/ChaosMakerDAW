@@ -43,6 +43,7 @@ void RoomReverb::prepareEffect(double rate, int)
     m_mix.prepare(rate, 20.0f);
     m_width.prepare(rate, 20.0f);
     m_preDelaySmoother.prepare(rate, 50.0f);
+    m_sizeGlide.prepare(rate, 60.0f);   // like the delay's time: a pitch bend, no clicks
     for (std::size_t i = 0; i < m_diffusers.size(); ++i) m_diffuserLength[i] = float(diffuserMs[i] * 0.001 * rate);
     m_shapeKey = {-1, -1, -1, -1};
     m_tone = {-1, -1};
@@ -62,6 +63,7 @@ void RoomReverb::resetEffect() noexcept
     m_shapeKey = {-1, -1, -1, -1};
     m_tone = {-1, -1};
     updateShape();
+    m_sizeGlide.reset(m_sizeScale);
     updateTone();
 }
 
@@ -73,6 +75,7 @@ void RoomReverb::updateShape() noexcept
     const double rate = sampleRate();
     const auto& shape = shapes[std::size_t(std::clamp(int(key[0]), 0, 2))];
     const float scale = 0.5f + key[1] * 0.01f;   // size 0..100 % -> 0.5..1.5
+    m_sizeScale = scale;
     for (std::size_t i = 0; i < 8; ++i) {
         const float ms = (shape.shortestMs + (shape.longestMs - shape.shortestMs) * spread[i]) * scale;
         m_length[i] = std::max(8.0f, float(ms * 0.001 * rate));
@@ -121,6 +124,7 @@ void RoomReverb::processEffect(ProcessContext& context) noexcept
         const float mix = m_mix.next(control(Mix) * 0.01f);
         const float width = m_width.next(control(Width) * 0.01f);
         const float preDelay = std::max(1.0f, float(m_preDelaySmoother.next(control(PreDelay)) * 0.001 * rate));
+        const float stretch = m_sizeGlide.next(m_sizeScale) / m_sizeScale;   // 1 while Size stands still
         const float left = context.audio.channel(0)[i];
         const float right = context.audio.channel(std::min(1, channels - 1))[i];
 
@@ -131,7 +135,7 @@ void RoomReverb::processEffect(ProcessContext& context) noexcept
             input = m_diffusers[std::size_t(d)].process(input, m_diffuserLength[std::size_t(d)], m_diffusion);
 
         std::array<float, 8> state;
-        for (std::size_t l = 0; l < 8; ++l) state[l] = m_lines[l].readFractional(m_length[l]);
+        for (std::size_t l = 0; l < 8; ++l) state[l] = m_lines[l].readFractional(m_length[l] * stretch);
         float wetL = 0.0f, wetR = 0.0f;
         for (std::size_t l = 0; l < 8; ++l) {
             wetL += reverb::leftTaps[l] * state[l];
@@ -143,7 +147,7 @@ void RoomReverb::processEffect(ProcessContext& context) noexcept
 
         if (m_earlyGain > 0.0f) {
             for (std::size_t e = 0; e < earlyTime.size(); ++e) {
-                const float tap = m_preDelay.readFractional(preDelay + earlyTime[e] * m_earlySpread) * earlyLevel[e] * m_earlyGain;
+                const float tap = m_preDelay.readFractional(preDelay + earlyTime[e] * m_earlySpread * stretch) * earlyLevel[e] * m_earlyGain;
                 (e % 2 ? wetR : wetL) += tap;
                 (e % 2 ? wetL : wetR) += 0.4f * tap;
             }

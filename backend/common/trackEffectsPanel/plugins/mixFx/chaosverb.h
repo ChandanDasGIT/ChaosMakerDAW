@@ -40,6 +40,7 @@ private:
     std::array<float, 4> m_inputDiffuserLength{};
     reverb::OnePole m_bandwidth;
     reverb::Delay m_preDelay;
+    float m_sizeScale = 1.0f;             // what Size stretches the times by; m_sizeGlide moves to it
     float m_earlySpread = 0.0f;
     float m_earlyLevel = 1.0f;
     float m_modDepthSamples = 0.0f;
@@ -48,5 +49,5 @@ private:
     eqband::Design m_lowCut, m_highCut;
     std::array<std::array<biquad::State, eqband::MaxSections>, 2> m_lowState{}, m_highState{};
     std::array<float, 8> m_shapeKey{};
-    Smoother m_mix, m_width, m_preDelaySmoother, m_earlyLate, m_depth;
+    Smoother m_mix, m_width, m_preDelaySmoother, m_earlyLate, m_depth, m_sizeGlide;
 };

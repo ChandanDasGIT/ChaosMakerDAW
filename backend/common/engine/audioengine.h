@@ -150,6 +150,9 @@ private:
     int m_fxBlockFrames = 1024;
     std::array<std::array<float,1024>,2> m_playbackAudio{};
     std::array<std::array<float,1024>,2> m_printedAudio{}, m_liveAudio{};
+    // The pan's gain for each channel and sample of the block: the track's own, or its envelope.
+    void fillPanGain(const TrackRender& track, int count) noexcept;
+    std::array<std::array<float,1024>,2> m_panGain{};
     std::array<float,1024> m_envelopeGain{};
     std::array<std::array<float,1024>,2> m_clipAudio{};      // restMap R2: one clip's block               // restMap G6: per sample of the current block
     MidiBuffer m_trackMidi;

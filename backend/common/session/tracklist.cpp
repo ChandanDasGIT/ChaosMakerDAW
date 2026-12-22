@@ -1,6 +1,7 @@
 #include "tracklist.h"
 #include "common/session/trackorder.h"
 #include "common/persistence/effectchainjson.h"
+#include "common/persistence/effectstatejson.h"
 #include "common/trackEffectsPanel/plugins/denoise.h"
 #include "common/dsp/panlaw.h"
 #include "common/mixerpanel.h"
@@ -165,6 +166,56 @@ bool TrackList::canHaveClipEffects(int clipId) const
     if (!m_recordingTracks.empty()) return false;
     const auto* clip = m_project.clipOfEffects(Project::clipEffectsId(clipId));
     return clip && !isPatternClip(*clip);
+}
+
+bool TrackList::canApplyClipEffects(const std::vector<int>& ids) const
+{
+    if (editsLocked()) return false;
+    return std::any_of(ids.begin(), ids.end(), [this](int id) {
+        const auto* clip = m_project.clipOfEffects(Project::clipEffectsId(id));
+        return clip && clip->fx.hasEffects() && !isPatternClip(*clip);
+    });
+}
+
+std::vector<clipeffectsrender::Job> TrackList::clipEffectsJobs(const std::vector<int>& ids) const
+{
+    std::vector<clipeffectsrender::Job> jobs;
+    if (editsLocked()) return jobs;
+    for (const auto& track : m_project.tracks())
+        for (const auto& clip : track->audioClips)
+            if (clip.fx.hasEffects() && !isPatternClip(clip) && std::find(ids.begin(), ids.end(), clip.id) != ids.end())
+                jobs.push_back({clip, clipAudio(clip), m_project.tempo().sampleRate(), m_project.tempo().bpm()});
+    return jobs;
+}
+
+TrackList::Change TrackList::finishClipEffects(const clipeffectsrender::Result& result)
+{
+    const StepName step(m_project, "Apply clip effects");
+    const auto refused = [&result] { clipeffectsrender::discard(result); return Change{}; };
+    if (editsLocked() || result.clips.empty()) return refused();
+    std::vector<Project::ClipChange> changes;
+    for (const auto& [job, audio] : result.clips) {
+        const auto& was = job.clip;
+        int trackId = -1;
+        const auto* now = m_project.clipOfEffects(Project::clipEffectsId(was.id), &trackId);
+        if (!now || !audio || now->poolId != was.poolId || now->length != was.length || now->sourceOffset != was.sourceOffset
+            || now->gainDb != was.gainDb || now->reversed != was.reversed || now->polarityInverted != was.polarityInverted
+            || now->takes != was.takes || effectstatejson::toJson(now->fx) != effectstatejson::toJson(was.fx)
+            || job.sampleRate != m_project.tempo().sampleRate() || job.bpm != m_project.tempo().bpm()) return refused();
+        auto clip = *now;
+        // The printed file starts where the clip does; the other takes stay where they are.
+        cliptakes::activeOriginMoved(clip, double(clip.sourceOffset) / takeRatio(clip.poolId, clip.reversed));
+        clip.poolId = audio->path;
+        clip.sourceOffset = 0;
+        clip.fx = {};
+        changes.push_back({trackId, std::move(clip), false, trackId});
+    }
+    if (!m_project.editClipGroup(changes, true)) return refused();
+    for (const auto& printed : result.clips) {
+        m_audio[printed.audio->path] = printed.audio;
+        m_mediaPaths.insert(printed.audio->path);
+    }
+    return {true, true};
 }
 
 bool TrackList::canApplyClipTool(const std::vector<int>& ids) const
@@ -573,6 +624,7 @@ TrackList::Change TrackList::setPan(int id, double value)
 {
     const auto* track = m_project.findTrack(id);
     if (!track || !std::isfinite(value)) return {};
+    if (const auto* line = track->envelopeLine(automation::pan()); line && line->active()) return {};
     if (track->pan == static_cast<float>(panlaw::clampPan(value))) return {true, false};
     return result(m_project.setTrackPan(id, static_cast<float>(value)));
 }
@@ -590,12 +642,15 @@ TrackList::Change TrackList::setRowHeight(int id, double value)
     if (track->rowHeight == static_cast<float>(trackheight::clampTrack(value))) return {true, false};
     return result(m_project.setTrackRowHeight(id, static_cast<float>(value)));
 }
-TrackList::Change TrackList::setEnvelopeHeight(int id, double value)
+TrackList::Change TrackList::setEnvelopeHeight(int id, double value,
+    const automation::ParameterId& parameter)
 {
     const auto* track = m_project.findTrack(id);
     if (!track || !std::isfinite(value)) return {};
-    if (track->envelopeHeight == static_cast<float>(trackheight::clampEnvelope(value))) return {true, false};
-    return result(m_project.setTrackEnvelopeHeight(id, static_cast<float>(value)));
+    float current = track->envelopeHeight;
+    for (const auto& envelope : track->parameterEnvelopes) if (envelope.id == parameter) current = envelope.height;
+    if (track->envelopeLine(parameter) && current == static_cast<float>(trackheight::clampEnvelope(value))) return {true, false};
+    return result(m_project.setTrackEnvelopeHeight(id, static_cast<float>(value), parameter));
 }
 TrackList::Change TrackList::setMasterVolume(double value)
 {
@@ -681,6 +736,83 @@ int TrackList::keyChoice(int id, std::string_view type) const
     for (std::size_t i = 0; i < choices.size(); ++i)
         if (choices[i].id == key) return int(i);
     return 0;
+}
+
+TrackList::Change TrackList::setMixEffectControl(int id, std::string_view type, std::string_view control, double value)
+{
+    const auto* spec = mixfx::find(type);
+    auto settings = mixEffect(id, type);
+    if (!spec || !settings) return {};
+    if (const auto* track = m_project.findTrack(id))
+        if (const auto* line = track->envelopeLine({std::string(type), std::string(control)}); line && line->active()) return {};
+    return mixfx::withValue(*spec, *settings, control, value) ? setMixEffect(id, type, *settings) : Change{};
+}
+
+std::optional<mixfx::Settings> TrackList::heardMixEffect(int id, std::string_view type, std::int64_t playhead) const
+{
+    auto settings = mixEffect(id, type);
+    const auto* track = m_project.findTrack(id);
+    if (!settings || !track) return settings;
+    for (const auto& envelope : track->parameterEnvelopes)
+        if (envelope.id.effect == type && envelope.line.active())
+            mixfx::withValue(*mixfx::find(type), *settings, envelope.id.control,
+                             automation::valueForLevel(*automation::findParameter(envelope.id), envelope.line.levelAt(playhead)));
+    return settings;
+}
+
+std::vector<std::pair<int, double>> TrackList::envelopePans(std::int64_t playhead) const
+{
+    std::vector<std::pair<int, double>> pans;
+    for (const auto& track : m_project.tracks())
+        if (const auto* line = track->envelopeLine(automation::pan()); line && line->active())
+            pans.emplace_back(track->id, automation::valueForLevel(*automation::findParameter(automation::pan()), line->levelAt(playhead)));
+    return pans;
+}
+
+bool TrackList::hasActiveParameterEnvelopes() const
+{
+    for (const auto& track : m_project.tracks())
+        for (const auto& envelope : track->parameterEnvelopes) if (envelope.line.active()) return true;
+    return false;
+}
+
+std::vector<TrackList::ParameterLane> TrackList::parameterLanes(int trackId) const
+{
+    std::vector<ParameterLane> lanes;
+    const auto* track = m_project.findTrack(trackId);
+    if (!track) return lanes;
+    int own = 0;
+    for (const auto& e : track->parameterEnvelopes)
+        if (e.line.shown())
+            lanes.push_back({e.id, automation::parameterTitle(e.id), e.line.overClips() ? -1 : own++, e.height, e.line.overClips(), e.line.bypassed()});
+    return lanes;
+}
+
+std::vector<double> TrackList::parameterLaneHeights(int trackId) const
+{
+    std::vector<double> heights;
+    for (const auto& lane : parameterLanes(trackId)) if (!lane.overClips) heights.push_back(lane.height);
+    return heights;
+}
+
+std::vector<TrackList::ParameterGroup> TrackList::parameterChoices(int trackId) const
+{
+    std::vector<ParameterGroup> groups;
+    const auto* track = m_project.findTrack(trackId);
+    if (!track) return groups;
+    const auto choice = [&](const automation::Parameter& parameter) {
+        const auto* line = track->envelopeLine(parameter.id);
+        return ParameterChoice{parameter.id, std::string(parameter.name), line && line->shown()};
+    };
+    groups.push_back({{}, {choice(*automation::findParameter(automation::pan()))}});
+    for (const auto& slot : track->effects) {
+        ParameterGroup group;
+        for (const auto& parameter : automation::parametersOf(slot.type)) group.choices.push_back(choice(parameter));
+        if (group.choices.empty()) continue;
+        group.title = std::string(mixfx::find(slot.type)->title);
+        groups.push_back(std::move(group));
+    }
+    return groups;
 }
 
 TrackList::Change TrackList::setMixEffectKey(int id, std::string_view type, int keyTrack)
@@ -1422,7 +1554,8 @@ std::vector<int> TrackList::duplicateClips(const std::vector<int>& ids, double b
     std::vector<int> added;
     for (const auto& track : m_project.tracks()) {
         Project::TrackContent content{track->id, clipsWithSpace(track->audioClips, *at, *until - *at),
-                                      envelopeWithSpace(track->volumeEnvelope, *at, *until - *at)};
+                                      envelopeWithSpace(track->volumeEnvelope, *at, *until - *at),
+                                      parameterLines(*track, [&](const auto& line) { return envelopeWithSpace(line, *at, *until - *at); })};
         for (auto& [trackId, clip] : toAdd) if (trackId == track->id) {
             clip.id = m_project.takeClipId();
             added.push_back(clip.id);
@@ -1433,52 +1566,62 @@ std::vector<int> TrackList::duplicateClips(const std::vector<int>& ids, double b
     return applyContent(std::move(contents)).changed ? added : std::vector<int>{};
 }
 
-int TrackList::addEnvelopePoint(int trackId, std::int64_t position, double level)
+int TrackList::addEnvelopePoint(int trackId, std::int64_t position, double level,
+    const automation::ParameterId& parameter)
 {
     if (editsLocked()) return -1;
-    return m_project.addEnvelopePoint(trackId, position, level);
+    return m_project.addEnvelopePoint(trackId, position, level, parameter);
 }
 
-TrackList::Change TrackList::moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit)
+TrackList::Change TrackList::moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit,
+    const automation::ParameterId& parameter)
 {
     const auto* track = m_project.findTrack(trackId);
-    if (editsLocked() || !track) return {};
-    const auto before = track->volumeEnvelope;
-    if (!m_project.moveEnvelopePoint(trackId, index, position, level, continueEdit)) return {};
-    return {true, !track->volumeEnvelope.sameContent(before)};
+    const auto* line = track ? track->envelopeLine(parameter) : nullptr;
+    if (editsLocked() || !line) return {};
+    const auto before = *line;
+    if (!m_project.moveEnvelopePoint(trackId, index, position, level, continueEdit, parameter)) return {};
+    return {true, !line->sameContent(before)};
 }
 
-TrackList::Change TrackList::removeEnvelopePoint(int trackId, int index)
+TrackList::Change TrackList::removeEnvelopePoint(int trackId, int index,
+    const automation::ParameterId& parameter)
 {
     if (editsLocked()) return {};
-    const bool ok = m_project.removeEnvelopePoint(trackId, index);
+    const bool ok = m_project.removeEnvelopePoint(trackId, index, parameter);
     return {ok, ok};
 }
 
-TrackList::Change TrackList::setEnvelopePointShape(int trackId, int index, automation::CurveShape shape)
+TrackList::Change TrackList::setEnvelopePointShape(int trackId, int index, automation::CurveShape shape,
+    const automation::ParameterId& parameter)
 {
     const auto* track = m_project.findTrack(trackId);
-    if (editsLocked() || !track) return {};
-    const auto before = track->volumeEnvelope;
-    if (!m_project.setEnvelopePointShape(trackId, index, shape)) return {};
-    return {true, !track->volumeEnvelope.sameContent(before)};
+    const auto* line = track ? track->envelopeLine(parameter) : nullptr;
+    if (editsLocked() || !line) return {};
+    const auto before = *line;
+    if (!m_project.setEnvelopePointShape(trackId, index, shape, parameter)) return {};
+    return {true, !line->sameContent(before)};
 }
 
-TrackList::Change TrackList::setEnvelopeBypassed(int trackId, bool bypassed)
+TrackList::Change TrackList::setEnvelopeBypassed(int trackId, bool bypassed,
+    const automation::ParameterId& parameter)
 {
     const auto* track = m_project.findTrack(trackId);
-    if (editsLocked() || !track) return {};
-    if (track->volumeEnvelope.bypassed() == bypassed) return {true, false};
-    const bool ok = m_project.setEnvelopeBypassed(trackId, bypassed);
+    const auto* line = track ? track->envelopeLine(parameter) : nullptr;
+    if (editsLocked() || !line) return {};
+    if (line->bypassed() == bypassed) return {true, false};
+    const bool ok = m_project.setEnvelopeBypassed(trackId, bypassed, parameter);
     return {ok, ok};
 }
 
-TrackList::Change TrackList::setEnvelopeShown(int trackId, bool shown)
+TrackList::Change TrackList::setEnvelopeShown(int trackId, bool shown,
+    const automation::ParameterId& parameter)
 {
     const auto* track = m_project.findTrack(trackId);
     if (!track) return {};
-    if (track->volumeEnvelope.shown() == shown) return {true, false};
-    return {m_project.setEnvelopeShown(trackId, shown), true};
+    const auto* line = track->envelopeLine(parameter);
+    if (line ? line->shown() == shown : !shown) return {true, false};
+    return result(m_project.setEnvelopeShown(trackId, shown, parameter));
 }
 
 TrackList::Change TrackList::setTakeLanesShown(int trackId, bool shown)
@@ -1578,55 +1721,66 @@ TrackList::Change TrackList::compTake(int trackId, int take, double fromBeat, do
     return {true, true};
 }
 
-TrackList::Change TrackList::setEnvelopeOverClips(int trackId, bool overClips)
+TrackList::Change TrackList::setEnvelopeOverClips(int trackId, bool overClips,
+    const automation::ParameterId& parameter)
 {
     const auto* track = m_project.findTrack(trackId);
-    if (!track) return {};
-    if (track->volumeEnvelope.overClips() == overClips) return {true, false};
-    return {m_project.setEnvelopeOverClips(trackId, overClips), true};
+    const auto* line = track ? track->envelopeLine(parameter) : nullptr;
+    if (!line) return {};
+    if (line->overClips() == overClips) return {true, false};
+    return {m_project.setEnvelopeOverClips(trackId, overClips, parameter), true};
 }
 
-int TrackList::addEnvelopePointAtBeat(int trackId, double beat, double level)
+int TrackList::addEnvelopePointAtBeat(int trackId, double beat, double level,
+    const automation::ParameterId& parameter)
 {
     const auto position = sampleAtBeat(m_project.tempo(), beat);
-    return position ? addEnvelopePoint(trackId, *position, level) : -1;
+    return position ? addEnvelopePoint(trackId, *position, level, parameter) : -1;
 }
 
-TrackList::Change TrackList::moveEnvelopePointAtBeat(int trackId, int index, double beat, double level, bool continueEdit)
+TrackList::Change TrackList::moveEnvelopePointAtBeat(int trackId, int index, double beat, double level, bool continueEdit,
+    const automation::ParameterId& parameter)
 {
     // A drag past the start stops at 0 instead of being refused.
     const auto position = sampleAtBeat(m_project.tempo(), std::isfinite(beat) ? std::max(0.0, beat) : beat);
     if (!position) return {};
-    return moveEnvelopePoint(trackId, index, *position, level, continueEdit);
+    return moveEnvelopePoint(trackId, index, *position, level, continueEdit, parameter);
 }
 
-std::vector<TrackList::EnvelopePointInfo> TrackList::envelopePointBeats(int trackId) const
+std::vector<TrackList::EnvelopePointInfo> TrackList::envelopePointBeats(int trackId,
+    const automation::ParameterId& parameter) const
 {
     std::vector<EnvelopePointInfo> result;
     const auto* track = m_project.findTrack(trackId);
-    if (!track) return result;
-    for (const auto& point : track->volumeEnvelope.points())
+    const auto* line = track ? track->envelopeLine(parameter) : nullptr;
+    if (!line) return result;
+    for (const auto& point : line->points())
         result.push_back({m_project.tempo().beatAt(point.position), point.level, point.shape});
     return result;
 }
 
-double TrackList::envelopeLevelAtBeat(int trackId, double beat) const
+double TrackList::envelopeLevelAtBeat(int trackId, double beat,
+    const automation::ParameterId& parameter) const
 {
     const auto* track = m_project.findTrack(trackId);
     if (!track) return automation::envelopescale::unityLevel();
     const auto position = sampleAtBeat(m_project.tempo(), std::isfinite(beat) ? std::max(0.0, beat) : 0.0);
-    return track->volumeEnvelope.levelAt(position.value_or(0));
+    const auto* line = track->envelopeLine(parameter);
+    return line && !line->points().empty() ? line->levelAt(position.value_or(0)) : track->controlLevel(parameter);
 }
 
-std::vector<TrackList::EnvelopeCurveSample> TrackList::envelopeCurve(int trackId, double fromBeat, double toBeat, int steps) const
+std::vector<TrackList::EnvelopeCurveSample> TrackList::envelopeCurve(int trackId, double fromBeat, double toBeat, int steps,
+    const automation::ParameterId& parameter) const
 {
     std::vector<EnvelopeCurveSample> result;
     const auto* track = m_project.findTrack(trackId);
-    if (!track || !std::isfinite(fromBeat) || !std::isfinite(toBeat) || toBeat < fromBeat || steps < 1 || steps > 100000)
+    const auto* line = track ? track->envelopeLine(parameter) : nullptr;
+    if (!line || !std::isfinite(fromBeat) || !std::isfinite(toBeat) || toBeat < fromBeat || steps < 1 || steps > 100000)
         return result;
     const auto& tempo = m_project.tempo();
-    const auto& envelope = track->volumeEnvelope;
+    const auto& envelope = *line;
     const auto levelAt = [&](double beat) {
+        if (envelope.points().empty()) return track->controlLevel(parameter);   // the line follows the control
         return envelope.levelAt(sampleAtBeat(tempo, std::max(0.0, beat)).value_or(0));
     };
     result.reserve(std::size_t(steps) + 1 + 2 * envelope.points().size());
@@ -2139,10 +2293,7 @@ TrackList::ChainImport TrackList::importEffectChain(int trackId, const persisten
         out.chords = setChords(trackId, *plan.chords).changed;
         out.chordsInstrument = before != m_project.findTrack(trackId)->chords.instrument;
     }
-    std::vector<int> removable;
-    for (const auto& slot : m_project.findTrack(trackId)->effects) if (effectchain::canRemove(slot.type)) removable.push_back(slot.id);
-    for (int id : removable) out.effects |= removeTrackEffect(trackId, id).changed;
-    for (const auto& type : plan.addTypes) out.effects |= addTrackEffect(trackId, type) > 0;
+    if (!trackLocked(trackId)) out.effects |= m_project.replaceAddedEffects(trackId, plan.addTypes);
     for (int index = 0; index < int(plan.finalOrder.size()); ++index) {
         const auto* now = m_project.findTrack(trackId);
         if (!now) break;
@@ -2325,7 +2476,11 @@ TrackList::Change TrackList::applyContent(std::vector<Project::TrackContent> con
 {
     std::erase_if(contents, [&](const Project::TrackContent& content) {
         const auto* track = m_project.findTrack(content.trackId);
-        return !track || (sameClips(track->audioClips, content.clips) && track->volumeEnvelope.sameContent(content.envelope));
+        return !track || (sameClips(track->audioClips, content.clips) && track->volumeEnvelope.sameContent(content.envelope)
+            && std::all_of(content.parameters.begin(), content.parameters.end(), [&](const auto& parameter) {
+                   const auto* line = track->envelopeLine(parameter.id);
+                   return line ? line->sameContent(parameter.line) : parameter.line.points().empty();
+               }));
     });
     if (contents.empty()) return {true, false};
     const bool ok = m_project.replaceTrackContent(std::move(contents));
@@ -2365,18 +2520,22 @@ bool TrackList::copyRange(double startBeat, double endBeat)
             clipRows.push_back(row);
             topRow = std::min(topRow, row);
         }
-        const auto& envelope = track.volumeEnvelope;
-        if (envelope.points().empty()) continue;
-        ClipboardEnvelope line;
-        const auto add = [&](std::int64_t at, double level, automation::CurveShape shape) {
-            line.points.push_back({tempo.beatAt(at) - startBeat, EnvelopePoint{0, level, shape}});
+        const auto copyLine = [&](const automation::ParameterId& parameter, const VolumeEnvelope& envelope) {
+            if (envelope.points().empty()) return;
+            ClipboardEnvelope line;
+            line.parameter = parameter;
+            const auto add = [&](std::int64_t at, double level, automation::CurveShape shape) {
+                line.points.push_back({tempo.beatAt(at) - startBeat, EnvelopePoint{0, level, shape}});
+            };
+            if (!pointAt(envelope.points(), *from)) add(*from, envelope.levelAt(*from), shapeThrough(envelope, *from));
+            for (const auto& p : envelope.points()) if (p.position >= *from && p.position <= *to) add(p.position, p.level, p.shape);
+            if (!pointAt(envelope.points(), *to)) add(*to, envelope.levelAt(*to), automation::CurveShape::Linear);
+            envelopes.push_back(std::move(line));
+            envelopeRows.push_back(row);
+            topRow = std::min(topRow, row);
         };
-        if (!pointAt(envelope.points(), *from)) add(*from, envelope.levelAt(*from), shapeThrough(envelope, *from));
-        for (const auto& p : envelope.points()) if (p.position >= *from && p.position <= *to) add(p.position, p.level, p.shape);
-        if (!pointAt(envelope.points(), *to)) add(*to, envelope.levelAt(*to), automation::CurveShape::Linear);
-        envelopes.push_back(std::move(line));
-        envelopeRows.push_back(row);
-        topRow = std::min(topRow, row);
+        copyLine({}, track.volumeEnvelope);
+        for (const auto& envelope : track.parameterEnvelopes) copyLine(envelope.id, envelope.line);
     }
     if (clips.empty() && envelopes.empty()) return false;
     for (std::size_t i = 0; i < clips.size(); ++i) clips[i].trackOffset = clipRows[i] - topRow;
@@ -2397,7 +2556,8 @@ TrackList::Change TrackList::deleteRange(double startBeat, double endBeat, bool 
     std::vector<Project::TrackContent> contents;
     for (const auto& track : m_project.tracks())
         contents.push_back({track->id, clipsWithoutSpan(*track, *from, *to, ripple),
-                            envelopeWithoutSpan(track->volumeEnvelope, *from, *to, ripple)});
+                            envelopeWithoutSpan(track->volumeEnvelope, *from, *to, ripple),
+                            parameterLines(*track, [&](const auto& line) { return envelopeWithoutSpan(line, *from, *to, ripple); })});
     return applyContent(std::move(contents));
 }
 
@@ -2442,12 +2602,14 @@ TrackList::Change TrackList::deleteClips(const std::vector<int>& ids, bool rippl
             else merged.push_back(span);
         }
         automation::VolumeEnvelope envelope = track->volumeEnvelope;
+        auto parameters = parameterLines(*track, [](const auto& line) { return line; });
         for (auto it = merged.rbegin(); it != merged.rend(); ++it) {
             const auto [from, to] = *it;
             for (auto& clip : working.audioClips) if (clip.start >= to) clip.start -= to - from;
             envelope = envelopeWithoutSpan(envelope, from, to, true);
+            for (auto& parameter : parameters) parameter.line = envelopeWithoutSpan(parameter.line, from, to, true);
         }
-        contents.push_back({track->id, std::move(working.audioClips), std::move(envelope)});
+        contents.push_back({track->id, std::move(working.audioClips), std::move(envelope), std::move(parameters)});
     }
     if (!any) return {};
     return applyContent(std::move(contents));
@@ -2463,7 +2625,8 @@ std::vector<int> TrackList::pasteWithContent(int targetRow, double targetBeat, b
     std::vector<Project::TrackContent> contents;
     for (const auto& track : m_project.tracks())
         contents.push_back({track->id, space > 0 ? clipsWithSpace(track->audioClips, *at, space) : track->audioClips,
-                            space > 0 ? envelopeWithSpace(track->volumeEnvelope, *at, space) : track->volumeEnvelope});
+                            space > 0 ? envelopeWithSpace(track->volumeEnvelope, *at, space) : track->volumeEnvelope,
+                            parameterLines(*track, [&](const auto& line) { return space > 0 ? envelopeWithSpace(line, *at, space) : line; })});
     std::vector<int> added;
     for (const auto& item : m_clipboard) {
         const int row = std::clamp(targetRow + item.trackOffset, 0, count() - 1);
@@ -2494,8 +2657,15 @@ std::vector<int> TrackList::pasteWithContent(int targetRow, double targetBeat, b
         std::vector<automation::EnvelopePoint> points;
         for (const auto& [beat, point] : line.points)
             if (const auto position = sampleAtBeat(tempo, targetBeat + beat)) points.push_back({*position, point.level, point.shape});
-        auto& envelope = contents[std::size_t(row)].envelope;
-        envelope = envelopeWithPasted(envelope, *at, *until - *at, points);
+        auto& content = contents[std::size_t(row)];
+        auto* envelope = &content.envelope;
+        if (!line.parameter.isVolume()) {   // only onto a track that has the same effect
+            if (!m_project.tracks()[std::size_t(row)]->hasParameter(line.parameter)) continue;
+            auto found = std::find_if(content.parameters.begin(), content.parameters.end(), [&](const auto& p) { return p.id == line.parameter; });
+            if (found == content.parameters.end()) found = content.parameters.insert(found, {line.parameter, {}});
+            envelope = &found->line;
+        }
+        *envelope = envelopeWithPasted(*envelope, *at, *until - *at, points);
     }
     const auto change = applyContent(std::move(contents));
     return change.changed ? added : std::vector<int>{};

@@ -39,6 +39,7 @@ SnapshotBuilder::Context SnapshotBuilder::Context::fromProject(const Project& pr
         info.hasLiveInput = track->hasLiveInput();
         info.audioClips = track->audioClips;
         info.volumeEnvelope = track->volumeEnvelope;
+        info.parameterEnvelopes = track->parameterEnvelopes;
         for (const auto& slot : track->effects) {
             info.effects.push_back(slot.type);
             info.effectKeys.push_back(mixfx::takesKey(slot.type) ? track->mixEffect(slot.type).keyTrack : 0);
@@ -296,6 +297,7 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildPlaybackSnapshot(
         const auto pan = panlaw::balance(track.pan);
         render.panLeft = pan.left;
         render.panRight = pan.right;
+        for (const auto& e : track.parameterEnvelopes) if (e.id == automation::pan() && e.line.active()) render.pan = e.line;
         render.muted = track.muted;
         render.soloed = soloed[row];
 
@@ -401,9 +403,18 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildPlaybackSnapshot(
                 // that is not on the list does not run.
                 const auto addEffects = [&](std::vector<Processor*>& out, bool playback) {
                     for (std::size_t e = 0; e < track.effects.size(); ++e) {
-                        auto processor = processorFor(*fx, track.effects[e], playback);
+                        const auto& type = track.effects[e];
+                        auto processor = processorFor(*fx, type, playback);
                         if (!processor) continue;
                         out.push_back(processor.get());
+                        for (const auto& envelope : track.parameterEnvelopes) {
+                            const auto parameter = automation::findParameter(envelope.id);
+                            if (envelope.id.effect != type || !envelope.line.active() || !parameter) continue;
+                            const auto controls = mixfx::find(envelope.id.effect)->controls;
+                            const auto control = std::find_if(controls.begin(), controls.end(), [&](const auto& c) { return c.id == envelope.id.control; });
+                            (playback ? render.chainLines : render.monitorLines)
+                                .push_back({out.size() - 1, int(control - controls.begin()), *parameter, envelope.line, 0});
+                        }
                         if (playback) {                               // its key buffer, if it listens to a track
                             const auto it = rowOf.find(e < track.effectKeys.size() ? track.effectKeys[e] : 0);
                             const bool keyed = it != rowOf.end() && std::find(keyRows[row].begin(), keyRows[row].end(), it->second) != keyRows[row].end();
@@ -441,7 +452,10 @@ std::unique_ptr<EngineSnapshot> SnapshotBuilder::buildPlaybackSnapshot(
         // goes through (its own, and the track's unless its effects are printed), so it is heard
         // in time. Live input and MIDI notes are not moved.
         std::int64_t trackDelay = 0;
-        for (const auto* processor : render.chain) if (processor) trackDelay += std::max(0, processor->latencySamples());
+        for (std::size_t p = render.chain.size(); p-- > 0;) {
+            if (render.chain[p]) trackDelay += std::max(0, render.chain[p]->latencySamples());
+            for (auto& line : render.chainLines) if (line.processor == p) line.ahead = trackDelay;
+        }
         bool moved = false;
         for (auto& c : render.clips) {
             std::int64_t delay = 0;

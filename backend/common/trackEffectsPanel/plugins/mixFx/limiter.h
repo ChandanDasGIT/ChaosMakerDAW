@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/trackEffectsPanel/plugins/mixFx/mixeffect.h"
+#include "common/processor/smoother.h"
 #include "common/trackEffectsPanel/plugins/mixFx/common/reverbcore.h"
 
 #include <array>
@@ -24,6 +25,7 @@ protected:
 private:
     enum Index { Gain, Ceiling, Release };
     std::array<reverb::Delay, 2> m_delay;
+    reverb::Delay m_ceilingDelay;  // the ceiling each delayed sample was measured against
     std::vector<float> m_window;   // the gain each of the last L + 1 samples needs
     int m_windowPos = 0;
     std::vector<float> m_average;  // the held minimum over the last L samples, and their sum
@@ -31,4 +33,5 @@ private:
     double m_averageSum = 0.0;
     int m_lookahead = 48;
     float m_gain = 1.0f;           // the gain now
+    Smoother m_drive, m_ceiling;   // linear; a moving Gain or Ceiling glides
 };

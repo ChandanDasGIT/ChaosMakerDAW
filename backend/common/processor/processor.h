@@ -10,6 +10,12 @@
 #include <string>
 #include <vector>
 
+// A control's value for one block from an envelope, in place of its own setting.
+struct AutomatedValue {
+    int control = 0;                                      // its index among the processor's controls
+    float value = 0.0f;
+};
+
 // Everything a processor gets for one block.
 struct ProcessContext {
     AudioView audio;                                      // processed in place
@@ -25,6 +31,7 @@ struct ProcessContext {
     // A sidechain key: another track's sound for this processor's detector, as many
     // frames as audio; null for none. Set per processor by the engine.
     const AudioView* key = nullptr;
+    std::span<const AutomatedValue> automation{};         // set per processor by the engine, like key
 };
 
 // Every effect and instrument is one of these.

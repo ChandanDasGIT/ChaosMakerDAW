@@ -4,11 +4,14 @@ import QtQuick.Controls
 // A track's volume envelope (restMap G6): the line, its shaded area and its points. Used in the
 // track's own lane under the clips and drawn over the clips; levels are 0 (bottom, -inf dB) ..
 // 1 (top, +6 dB) on the backend's fader-shaped scale. The line (straight or curved, G6b) is
-// sampled from the backend, so what is drawn is what is heard.
+// sampled from the backend, so what is drawn is what is heard. With `parameter` set it is one
+// of the track's pan or effect envelopes instead, its levels from the slider's lowest value to its highest.
 Item {
     id: lane
     property var trackModel: null
     property int envelopeTrackId: -1
+    property string parameter: ""    // the backend's key; empty for volume
+    readonly property string itemSuffix: envelopeTrackId + (parameter ? "_" + parameter : "")
     property var points: []          // [{beat, level, shape}] in time order
     property bool bypassed: false
     property bool overClips: false
@@ -26,7 +29,7 @@ Item {
     function yForLevel(level) { return (1 - level) * height }
     function levelForY(y) { return Math.max(0, Math.min(1, 1 - y / Math.max(1, height))) }
     function levelAtX(x) {
-        return trackModel ? trackModel.envelopeLevelAt(envelopeTrackId, x / beatWidth) : unityLevel
+        return trackModel ? trackModel.envelopeLevelAt(envelopeTrackId, x / beatWidth, parameter) : unityLevel
     }
     // Over the clips, only the pointer near the line belongs to the envelope; the rest (presses
     // and the hand cursor) stays with the clips.
@@ -38,6 +41,13 @@ Item {
     onBypassedChanged: curve.requestPaint()
     onBeatWidthChanged: curve.requestPaint()
     onHeightChanged: curve.requestPaint()
+    // A line without points sits where its control is.
+    Connections {
+        target: lane.trackModel
+        enabled: lane.parameter !== "" && lane.points.length === 0
+        function onProjectChanged() { curve.requestPaint() }
+        function onMixEffectChanged() { curve.requestPaint() }
+    }
 
     Rectangle {
         visible: !lane.overClips
@@ -48,7 +58,7 @@ Item {
     // Only the visible part is painted, like the clip waveforms.
     Canvas {
         id: curve
-        objectName: "envelopeCurve" + lane.envelopeTrackId
+        objectName: "envelopeCurve" + lane.itemSuffix
         x: Math.max(0, lane.viewX)
         width: Math.max(0, Math.min(lane.width - x, lane.viewWidth))
         height: lane.height
@@ -62,7 +72,7 @@ Item {
             // exact), so curves follow their shapes.
             const samples = lane.trackModel
                 ? lane.trackModel.envelopeCurve(lane.envelopeTrackId, x / lane.beatWidth,
-                                                (x + width) / lane.beatWidth, Math.max(1, Math.ceil(width / 2)))
+                                                (x + width) / lane.beatWidth, Math.max(1, Math.ceil(width / 2)), lane.parameter)
                 : []
             const corners = []
             for (const s of samples) corners.push({ x: s.x * lane.beatWidth - x, y: lane.yForLevel(s.y) })
@@ -91,7 +101,7 @@ Item {
     // Background: double-click adds a point on the line at the mouse's time, right-click opens the menu.
     MouseArea {
         id: background
-        objectName: "envelopeArea" + lane.envelopeTrackId
+        objectName: "envelopeArea" + lane.itemSuffix
         anchors.fill: parent
         enabled: !lane.overClips || lane.hoverNearLine || pressed
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -111,7 +121,7 @@ Item {
             if (mouse.button !== Qt.LeftButton || !lane.trackModel) return
             // On the line at that time (its current level), not at the mouse's height: the
             // line keeps its shape; drag the point to change it.
-            const index = lane.trackModel.addEnvelopePoint(lane.envelopeTrackId, mouse.x / lane.beatWidth, lane.levelAtX(mouse.x))
+            const index = lane.trackModel.addEnvelopePoint(lane.envelopeTrackId, mouse.x / lane.beatWidth, lane.levelAtX(mouse.x), lane.parameter)
             if (index >= 0) lane.selectedPoint = index
         }
     }
@@ -124,7 +134,7 @@ Item {
             id: pointItem
             required property int index
             readonly property var modelData: lane.points[index] ?? ({ beat: 0, level: 0 })
-            objectName: "envelopePoint" + lane.envelopeTrackId + "_" + index
+            objectName: "envelopePoint" + lane.itemSuffix + "_" + index
             readonly property bool selected: lane.selectedPoint === index
             x: modelData.beat * lane.beatWidth - width / 2
             y: lane.yForLevel(modelData.level) - height / 2
@@ -156,7 +166,7 @@ Item {
                     if (!dragging || !lane.trackModel) return
                     const at = mapToItem(lane, mouse.x, mouse.y)
                     lane.trackModel.moveEnvelopePoint(lane.envelopeTrackId, pointItem.index,
-                        (at.x - grabX) / lane.beatWidth, lane.levelForY(at.y - grabY), moved)
+                        (at.x - grabX) / lane.beatWidth, lane.levelForY(at.y - grabY), moved, lane.parameter)
                     moved = true
                 }
                 onReleased: dragging = false
@@ -173,12 +183,12 @@ Item {
                         // This delegate goes away during the removal: nothing after it here.
                         const owner = lane, point = pointItem.index
                         owner.selectedPoint = -1
-                        owner.trackModel.removeEnvelopePoint(owner.envelopeTrackId, point)
+                        owner.trackModel.removeEnvelopePoint(owner.envelopeTrackId, point, owner.parameter)
                     }
                 }
                 ToolTip.visible: containsMouse || dragging
                 ToolTip.delay: dragging ? 0 : 450
-                ToolTip.text: lane.trackModel ? lane.trackModel.envelopeDbText(pointItem.modelData.level) : ""
+                ToolTip.text: lane.trackModel ? lane.trackModel.envelopeDbText(pointItem.modelData.level, lane.parameter) : ""
             }
         }
     }

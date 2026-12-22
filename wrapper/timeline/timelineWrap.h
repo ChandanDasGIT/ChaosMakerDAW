@@ -3,9 +3,13 @@
 #include "common/transport/musicalgrid.h"
 #include "timeline/timeline.h"
 #include "wrapper/common/trackListModelWrap.h"
+#include <QFuture>
 #include <QObject>
 #include <QPointer>
 #include <QtQml/qqmlregistration.h>
+
+#include <atomic>
+#include <memory>
 
 class TimelineWrap : public QObject {
     Q_OBJECT
@@ -58,9 +62,14 @@ class TimelineWrap : public QObject {
     Q_PROPERTY(double rangeEndBeat READ rangeEndBeat NOTIFY stateChanged)
     Q_PROPERTY(double timeRangeStartBeat READ timeRangeStartBeat WRITE setTimeRangeStartBeat NOTIFY stateChanged)
     Q_PROPERTY(double timeRangeEndBeat READ timeRangeEndBeat WRITE setTimeRangeEndBeat NOTIFY stateChanged)
+    // "Apply clip effects": the background job, what it says and how far it is (0..1).
+    Q_PROPERTY(bool applyingEffects READ applyingEffects NOTIFY applyChanged)
+    Q_PROPERTY(QString applyStatus READ applyStatus NOTIFY applyChanged)
+    Q_PROPERTY(double applyProgress READ applyProgress NOTIFY applyChanged)
 
 public:
     explicit TimelineWrap(QObject* parent = nullptr) : QObject(parent) {}
+    ~TimelineWrap() override;
     TrackListModelWrap* trackModel() const { return m_tracks; }
     void setTrackModel(TrackListModelWrap* tracks);
     int snapMode() const { return m_timeline.snapMode(); }
@@ -172,6 +181,12 @@ public:
     // In pixels: each track's own height turns them into lane fractions (restMap U9).
     Q_INVOKABLE void finishSelectionPixels(double top, double bottom, double padding);
     Q_INVOKABLE void acceptRepeatRange(bool accepted) { m_timeline.acceptRepeatRange(accepted); emit stateChanged(); }
+    bool applyingEffects() const { return m_applying; }
+    QString applyStatus() const { return m_applyStatus; }
+    double applyProgress() const { return m_applyProgress; }
+    // On the selected clips, off the UI thread; applyFinished() follows.
+    Q_INVOKABLE void applyClipEffects();
+    Q_INVOKABLE void cancelApplyEffects() { m_applyCancel->store(true); }
     Q_INVOKABLE void cancelSelection() { m_timeline.cancelSelection(); emit stateChanged(); }
 
 signals:
@@ -179,9 +194,17 @@ signals:
     void trackModelChanged();
     void seekRequested(double beat);
     void repeatRangeRequested(double start, double end);
+    void applyChanged();
+    void applyFinished();
 
 private:
     QPointer<TrackListModelWrap> m_tracks;
     Timeline m_timeline;
+    bool m_applying = false;
+    double m_applyProgress = 0.0;
+    QString m_applyStatus;
+    std::shared_ptr<std::atomic<bool>> m_applyCancel = std::make_shared<std::atomic<bool>>(false);
+    QFuture<void> m_applyJob;
+    void setApplyState(bool applying, double progress, const QString& status);
     void apply(const std::optional<Timeline::EditRequest>& request);
 };

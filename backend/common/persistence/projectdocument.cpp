@@ -37,6 +37,52 @@ double offsetBeats(const TempoMap& tempo, std::int64_t start, std::int64_t sourc
     return tempo.beatsBetween(double(start - sourceOffset), double(start));
 }
 
+json envelopeToJson(const automation::VolumeEnvelope& envelope)
+{
+    json points = json::array();
+    for (const auto& p : envelope.points())
+        points.push_back({{"position", std::to_string(p.position)}, {"level", p.level},
+                          {"shape", std::string(automation::curveShapeId(p.shape))}});
+    return {{"points", std::move(points)}, {"bypassed", envelope.bypassed()},
+            {"shown", envelope.shown()}, {"overClips", envelope.overClips()}};
+}
+
+// ratio: this session's sample rate over the file's.
+bool envelopeFromJson(const json& e, double ratio, automation::VolumeEnvelope& envelope)
+{
+    bool valid = e.is_object() && e.contains("points") && e["points"].is_array();
+    for (const char* flag : {"bypassed", "shown", "overClips"})
+        if (valid && e.contains(flag) && !e[flag].is_boolean()) valid = false;
+    std::vector<automation::EnvelopePoint> points;
+    if (valid) {
+        for (const auto& pj : e["points"]) {
+            if (!pj.is_object() || !pj.contains("position") || !pj["position"].is_string()
+                || !pj.contains("level") || !pj["level"].is_number()) { valid = false; break; }
+            std::int64_t position = -1;
+            try { position = std::stoll(pj["position"].get<std::string>()); } catch (...) { valid = false; break; }
+            if (position < 0 || double(position) > double(INT64_MAX / 4) * std::min(1.0, 1.0 / ratio)) {
+                valid = false;
+                break;
+            }
+            // "shape" is optional: projects saved before G6b have straight lines.
+            auto shape = automation::CurveShape::Linear;
+            if (pj.contains("shape")) {
+                const auto known = pj["shape"].is_string()
+                    ? automation::curveShapeFromId(pj["shape"].get<std::string>()) : std::nullopt;
+                if (!known) { valid = false; break; }
+                shape = *known;
+            }
+            points.push_back({position, pj["level"].get<double>(), shape});
+        }
+    }
+    if (!valid || !envelope.setPoints(std::move(points))) return false;
+    envelope.rescale(ratio);
+    envelope.setBypassed(e.value("bypassed", false));
+    envelope.setShown(e.value("shown", false));
+    envelope.setOverClips(e.value("overClips", false));
+    return true;
+}
+
 // Each pedal's cabinet IR path in a track's pedalboard JSON ("pedals"[]."irPath"), when set.
 template <typename Change>
 void forEachIrPath(json& fx, Change change)
@@ -174,13 +220,16 @@ std::string ProjectDocument::serialize(const Project& project,
         for (const auto& slot : track->effects) effectsList.push_back(slot.type);
         trackObj["effects"] = std::move(effectsList);   // insert effects in chain order (plan 6.1)
         {   // restMap G6; positions as strings like clip timing (64-bit samples)
-            const auto& envelope = track->volumeEnvelope;
-            json pointsJson = json::array();
-            for (const auto& p : envelope.points())
-                pointsJson.push_back({{"position", std::to_string(p.position)}, {"level", p.level},
-                                      {"shape", std::string(automation::curveShapeId(p.shape))}});
-            trackObj["volumeEnvelope"] = {{"points", std::move(pointsJson)}, {"bypassed", envelope.bypassed()},
-                                          {"shown", envelope.shown()}, {"overClips", envelope.overClips()}};
+            trackObj["volumeEnvelope"] = envelopeToJson(track->volumeEnvelope);
+            json parameters = json::array();
+            for (const auto& envelope : track->parameterEnvelopes) {
+                auto entry = envelopeToJson(envelope.line);
+                entry["effect"] = envelope.id.effect;
+                entry["control"] = envelope.id.control;
+                entry["height"] = envelope.height;
+                parameters.push_back(std::move(entry));
+            }
+            if (!parameters.empty()) trackObj["parameterEnvelopes"] = std::move(parameters);
         }
         trackObj["clips"] = clipsJson;
         tracksJson.push_back(trackObj);
@@ -507,40 +556,31 @@ bool readDocument(std::string_view jsonStr,
         // Optional: projects saved before G6 load without an envelope. Points are rescaled like
         // clips when the project reopens at another sample rate.
         if (item.contains("volumeEnvelope")) {
-            const auto& e = item["volumeEnvelope"];
-            bool valid = e.is_object() && e.contains("points") && e["points"].is_array();
-            for (const char* flag : {"bypassed", "shown", "overClips"})
-                if (valid && e.contains(flag) && !e[flag].is_boolean()) valid = false;
-            std::vector<automation::EnvelopePoint> points;
-            if (valid) {
-                for (const auto& pj : e["points"]) {
-                    if (!pj.is_object() || !pj.contains("position") || !pj["position"].is_string()
-                        || !pj.contains("level") || !pj["level"].is_number()) { valid = false; break; }
-                    std::int64_t position = -1;
-                    try { position = std::stoll(pj["position"].get<std::string>()); } catch (...) { valid = false; break; }
-                    if (position < 0 || double(position) > double(INT64_MAX / 4) * std::min(1.0, oldRate / rate)) {
-                        valid = false;
-                        break;
-                    }
-                    // "shape" is optional: projects saved before G6b have straight lines.
-                    auto shape = automation::CurveShape::Linear;
-                    if (pj.contains("shape")) {
-                        const auto known = pj["shape"].is_string()
-                            ? automation::curveShapeFromId(pj["shape"].get<std::string>()) : std::nullopt;
-                        if (!known) { valid = false; break; }
-                        shape = *known;
-                    }
-                    points.push_back({position, pj["level"].get<double>(), shape});
-                }
-            }
-            if (!valid || !track.volumeEnvelope.setPoints(std::move(points))) {
+            if (!envelopeFromJson(item["volumeEnvelope"], rate / oldRate, track.volumeEnvelope)) {
                 error = "Invalid volume envelope.";
                 return false;
             }
-            track.volumeEnvelope.rescale(rate / oldRate);
-            track.volumeEnvelope.setBypassed(e.value("bypassed", false));
-            track.volumeEnvelope.setShown(e.value("shown", false));
-            track.volumeEnvelope.setOverClips(e.value("overClips", false));
+        }
+        // Optional: projects saved before pan and effect envelopes have none.
+        if (item.contains("parameterEnvelopes")) {
+            const auto& list = item["parameterEnvelopes"];
+            bool valid = list.is_array();
+            if (valid) for (const auto& e : list) {
+                automation::ParameterEnvelope envelope;
+                valid = envelopeFromJson(e, rate / oldRate, envelope.line) && e.contains("effect") && e["effect"].is_string()
+                    && e.contains("control") && e["control"].is_string() && (!e.contains("height") || e["height"].is_number());
+                if (!valid) break;
+                envelope.id = {e["effect"].get<std::string>(), e["control"].get<std::string>()};
+                envelope.height = e.value("height", envelope.height);
+                valid = track.hasParameter(envelope.id) && !track.envelopeLine(envelope.id)
+                    && envelope.height >= trackheight::minEnvelope && envelope.height <= trackheight::maxEnvelope;
+                if (!valid) break;
+                track.parameterEnvelopes.push_back(std::move(envelope));
+            }
+            if (!valid) {
+                error = "Invalid parameter envelope.";
+                return false;
+            }
         }
 
         for (int i = 0; i < 10; ++i) {

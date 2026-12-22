@@ -18,6 +18,7 @@
 #include "instruments/strings/stringssettings.h"
 #include "instruments/chords/chordsettings.h"
 #include "timeline/volumeenvelope.h"
+#include "timeline/parameterenvelope.h"
 #include "common/trackEffectsPanel/plugins/mixFx/mixfxspec.h"
 #include "common/trackEffectsPanel/effectstate.h"
 #include "common/session/cliptakes.h"
@@ -126,6 +127,15 @@ struct Track : EffectState {
     std::vector<AudioClip> audioClips;
     // Volume envelope (restMap G6): multiplies the fader; no points = no effect.
     automation::VolumeEnvelope volumeEnvelope;
+    // Pan and effect slider envelopes, one per parameter, in the order they were first shown.
+    std::vector<automation::ParameterEnvelope> parameterEnvelopes;
+    // A line by its id (the volume envelope for an empty one); null when the track has none.
+    const automation::VolumeEnvelope* envelopeLine(const automation::ParameterId& id) const;
+    automation::VolumeEnvelope* envelopeLine(const automation::ParameterId& id) { return const_cast<automation::VolumeEnvelope*>(std::as_const(*this).envelopeLine(id)); }
+    // Whether the track has the parameter now: pan always, an effect's while it is on the chain.
+    bool hasParameter(const automation::ParameterId& id) const;
+    // Where the parameter's own control stands, as a line level (0 dB for the volume line).
+    double controlLevel(const automation::ParameterId& id) const;
 
     bool hasLiveInput() const;
     // The guitar settings the track plays and its guitar page edits: an Acoustic or Nylon Guitar
@@ -212,7 +222,7 @@ public:
     bool setTrackStripWidth(int id, float width);
     // Timeline heights (restMap U9), clamped by trackheight::clampTrack / clampEnvelope.
     bool setTrackRowHeight(int id, float height);
-    bool setTrackEnvelopeHeight(int id, float height);
+    bool setTrackEnvelopeHeight(int id, float height, const automation::ParameterId& parameter = {});
     bool setTrackEqBand(int id, int band, float gainDb);
     // Not undoable, like the 10-band EQ. The settings are sanitised for the project rate.
     bool setTrackChaosEq(int id, const chaoseq::Settings& settings);
@@ -241,12 +251,20 @@ public:
     // Whether the next undo / redo changes a track's instrument: that track's id.
     std::optional<int> undoChangesInstrument() const;
     std::optional<int> redoChangesInstrument() const;
+    // The same for a step that removed effects with their envelopes.
+    std::optional<int> undoChangesEffects() const;
+    std::optional<int> redoChangesEffects() const;
     // Loading a file: an Acoustic or Nylon Guitar's own settings, whatever the track plays now.
     bool storeTrackAcousticGuitar(int id, const acousticguitar::Settings& settings);
     // Insert effects. Not undoable by design (the user removes an effect by hand); undoing a
     // track removal still brings the track back with its effects.
     int addTrackEffect(int trackId, const std::string& type); // new effect id, or -1
+    // Its envelopes go with it, as an undo step that brings both back. Without envelopes there is
+    // no step.
     bool removeTrackEffect(int trackId, int effectId);
+    // Every effect the user can remove is replaced by these types. Envelopes of an effect that is
+    // on the new chain too stay; the others go like in removeTrackEffect.
+    bool replaceAddedEffects(int trackId, const std::vector<std::string>& types);
     bool moveTrackEffect(int trackId, int effectId, int toIndex);
     // Replace the whole list (loading a file): types in order, each known, at most once, and
     // GuitarSuite only where the track type has it. A missing fixed effect (GuitarSuite on a
@@ -287,22 +305,33 @@ public:
     // addEnvelopePoint returns the new point's index, or -1 (see VolumeEnvelope::addPoint).
     // continueEdit: fold the move into the previous undo step when that step moved the same point
     // of the same track (one drag = one undo step).
-    int addEnvelopePoint(int trackId, std::int64_t position, double level);
-    bool moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit = false);
-    bool removeEnvelopePoint(int trackId, int index);
+    // parameter: which of the track's lines (its volume without one). Showing a parameter's line
+    // for the first time creates it, starting where its control stands.
+    int addEnvelopePoint(int trackId, std::int64_t position, double level, const automation::ParameterId& parameter = {});
+    bool moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit = false,
+                           const automation::ParameterId& parameter = {});
+    bool removeEnvelopePoint(int trackId, int index, const automation::ParameterId& parameter = {});
     // The curve from a point to the next (restMap G6b); undoable. False for a bad track / index.
-    bool setEnvelopePointShape(int trackId, int index, automation::CurveShape shape);
-    bool setEnvelopeBypassed(int trackId, bool bypassed);
-    bool setEnvelopeShown(int trackId, bool shown);
-    bool setEnvelopeOverClips(int trackId, bool overClips);
+    bool setEnvelopePointShape(int trackId, int index, automation::CurveShape shape, const automation::ParameterId& parameter = {});
+    bool setEnvelopeBypassed(int trackId, bool bypassed, const automation::ParameterId& parameter = {});
+    bool setEnvelopeShown(int trackId, bool shown, const automation::ParameterId& parameter = {});
+    bool setEnvelopeOverClips(int trackId, bool overClips, const automation::ParameterId& parameter = {});
     bool setTakeLanesShown(int trackId, bool shown);   // not an undo step
     struct ClipChange { int trackId; AudioClip clip; bool remove = false; int destinationTrackId = -1; };
-    bool editClipGroup(const std::vector<ClipChange>& changes);
+    // withEffects: the clips' effects are part of the change, so undo and redo bring them back too.
+    bool editClipGroup(const std::vector<ClipChange>& changes, bool withEffects = false);
     // Time selection edits (restMap G15): several tracks' clips and volume-envelope points
     // (the points and bypass; the view state stays) replaced as one undo step. A new clip
     // takes its id from takeClipId(). False, and no change, for an unknown or repeated track,
     // a repeated clip id or a clip with bad bounds.
-    struct TrackContent { int trackId; std::vector<AudioClip> clips; automation::VolumeEnvelope envelope; };
+    struct ParameterLine { automation::ParameterId id; automation::VolumeEnvelope line; };
+    // parameters: the parameter lines the step replaces; one left out stays as it is.
+    struct TrackContent {
+        int trackId;
+        std::vector<AudioClip> clips;
+        automation::VolumeEnvelope envelope;
+        std::vector<ParameterLine> parameters = {};
+    };
     bool replaceTrackContent(std::vector<TrackContent> contents);
     int takeClipId() noexcept { return m_nextClipId++; }
     bool canUndo() const { return m_historyPosition > 0; }
@@ -355,11 +384,12 @@ private:
     // gainClipId: set when the step is a clip gain change, so a fader drag can extend it.
     // removedTrack: set when the step removed a whole track (kept here so undo can restore it).
     // movedPoint: set when the step moved one envelope point, so a drag can extend it.
-    struct EnvelopeEdit { int trackId; automation::VolumeEnvelope before, after; int movedPoint = -1; };
+    struct EnvelopeEdit { int trackId; automation::VolumeEnvelope before, after; int movedPoint = -1; automation::ParameterId parameter = {}; };
     struct ClipEdit {
         std::vector<TrackClipEdit> tracks;
         std::optional<EnvelopeEdit> envelope;
         std::vector<EnvelopeEdit> envelopes;   // several tracks' points with their clips (G15)
+        std::vector<int> effectClipIds;   // clips whose effects this step changed
         int gainClipId = -1;
         int fadeClipId = -1;      // a fade handle drag (G8), extended like gainClipId
         std::optional<Track> removedTrack;
@@ -375,12 +405,23 @@ private:
         struct InstrumentSide { std::string type, name; std::vector<TrackEffectSlot> effects; };
         struct InstrumentEdit { int trackId = 0; InstrumentSide before, after; };
         std::optional<InstrumentEdit> instrumentEdit;   // Change instrument
+        // Effects that left the chain (their places in it) with their envelopes.
+        struct EffectRemoval {
+            int trackId = 0;
+            std::vector<std::pair<std::size_t, TrackEffectSlot>> removed;
+            std::vector<automation::ParameterEnvelope> envelopes;
+        };
+        std::optional<EffectRemoval> effectRemoval;
     };
     void pushHistory(ClipEdit edit);
     std::size_t indexOfTrack(int id) const;
     void rememberClipEdit(int trackId, std::vector<AudioClip> before, const char* label);
-    void restoreClips(int trackId, std::vector<AudioClip> clips);
-    void rememberEnvelopeEdit(int trackId, automation::VolumeEnvelope before, const char* label, int movedPoint = -1);
+    void restoreClips(int trackId, std::vector<AudioClip> clips, const std::vector<int>& effectClipIds);
+    void rememberEnvelopeEdit(int trackId, automation::VolumeEnvelope before, const char* label, int movedPoint = -1,
+                              const automation::ParameterId& parameter = {});
+    automation::VolumeEnvelope* envelopeLine(int trackId, const automation::ParameterId& parameter);
+    void rememberRemovedEffects(int trackId, std::vector<std::pair<std::size_t, TrackEffectSlot>> removed);
+    void restoreEnvelopeEdit(const EnvelopeEdit& edit, bool after);
     std::vector<ClipEdit> m_history;
     std::size_t m_historyPosition = 0;
     std::uint64_t m_stepCount = 0;

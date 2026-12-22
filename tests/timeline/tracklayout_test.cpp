@@ -116,3 +116,17 @@ TEST(tracklayout, take_lanes_sit_between_the_track_and_its_envelope_lane)
     layout.setRowSpecs({plain, plain, plain});
     CHECK(layout.rowTop(2) == 212 && layout.takeLaneCount(1) == 0 && layout.envelopeTop(1) == 212);
 }
+
+TEST(tracklayout, parameter_lanes_stack_under_the_volume_lane)
+{
+    TrackLayout layout(106, 72);
+    layout.setRowSpecs(std::vector<TrackLayout::Row>{{false, 0.0, 0.0, false, 0, {40.0, 50.0}}, {true, 0.0, 0.0, false, 0, {60.0}}, TrackLayout::Row{}});
+    CHECK(layout.parameterLaneTops(0) == std::vector<double>({106.0, 146.0}));
+    CHECK(layout.rowTop(1) == 196);
+    CHECK(layout.envelopeTop(1) == 302);
+    CHECK(layout.parameterLaneTops(1) == std::vector<double>({374.0}));
+    CHECK(layout.rowTop(2) == 434 && layout.totalHeight() == 540);
+    CHECK(layout.parameterLaneTops(2).empty() && layout.parameterLaneTops(9).empty());
+    CHECK(layout.inEnvelopeLane(150) && !layout.inEnvelopeLane(100) && layout.inEnvelopeLane(400) && !layout.inEnvelopeLane(440));
+    CHECK(layout.rowAt(190) == 0 && layout.rowAt(400) == 1 && layout.rowAt(434) == 2);
+}

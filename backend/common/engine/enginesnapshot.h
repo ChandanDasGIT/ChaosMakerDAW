@@ -4,7 +4,7 @@
 #include "common/processor/processor.h"
 #include "common/transport/tempomap.h"
 #include "common/engine/trackmeters.h"
-#include "timeline/volumeenvelope.h"
+#include "timeline/parameterenvelope.h"
 
 #include <algorithm>
 #include <array>
@@ -56,25 +56,36 @@ struct NoteRender {
     bool operator==(const NoteRender&) const = default;
 };
 
+// An effect control's envelope: which processor of the chain, which of its controls.
+struct ControlLine {
+    std::size_t processor = 0;
+    int control = 0;
+    automation::Parameter parameter;
+    automation::VolumeEnvelope line;
+    // How much later what this processor handles is heard: the delay of it and those after it.
+    std::int64_t ahead = 0;
+};
+
 struct TrackRender {
     std::shared_ptr<TrackMeters> meters;
     int trackId = 0;
     float gain = 1.0f;
     float panLeft = 1.0f, panRight = 1.0f;                // pan law per channel, times gain
     automation::VolumeEnvelope envelope;                  // restMap G6: times gain; inactive = no effect
+    automation::VolumeEnvelope pan;                       // levels 0 left .. 1 right; active: instead of panLeft / panRight
     bool muted = false, soloed = false;
     std::vector<ClipRender> clips;                        // sorted by start
     std::vector<NoteRender> notes;                        // sorted by on
     std::vector<NoteRender> noteOffs;                     // sorted by off
     std::vector<Processor*> chain;                        // instrument first, then inserts
     const Parameter* volumeDb = nullptr;
-    const Parameter* pan = nullptr;
     const Parameter* mute = nullptr;
     const Parameter* solo = nullptr;
     int inputChannel = -1;                                // -1: none
     bool armed = false;
     bool monitoring = false;
     std::vector<Processor*> monitorChain;
+    std::vector<ControlLine> chainLines, monitorLines;    // for chain and for monitorChain, active ones only
     // Folder tracks: busIn is a folder's own bus (what its tracks play into, its input instead
     // of clips); busOut the bus this track plays into (-1: the master). Indexes into buses.
     int busIn = -1;

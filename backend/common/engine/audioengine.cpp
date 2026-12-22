@@ -1,4 +1,5 @@
 #include "audioengine.h"
+#include "common/dsp/panlaw.h"
 #include <chrono>
 #include <thread>
 
@@ -566,6 +567,21 @@ void AudioEngine::setOpenPage(int trackId, bool open) noexcept
 // Armed (or monitored) tracks and the track whose page is open take the keys; with none of
 // those, the only instrument track does.
 namespace {
+// The values `processor`'s envelopes have for this block (its first sample; stopped, the playhead).
+// More than fit cannot happen: no effect has that many controls.
+using AutomatedValues = std::array<AutomatedValue, 32>;
+std::span<const AutomatedValue> automatedValues(const std::vector<ControlLine>& lines, std::size_t processor,
+                                                const ProcessContext& context, AutomatedValues& values) noexcept
+{
+    std::size_t count = 0;
+    for (const auto& line : lines) {
+        if (line.processor != processor || count == values.size()) continue;
+        const auto position = context.samplePosition + (context.playing ? line.ahead : 0);
+        values[count++] = {line.control, float(automation::valueForLevel(line.parameter, line.line.levelAt(position)))};
+    }
+    return {values.data(), count};
+}
+
 // A track's effects in order; one that listens to another track (a sidechain) hears its key.
 void processChain(const TrackRender& track, const EngineSnapshot& snapshot, ProcessContext& context) noexcept
 {
@@ -579,8 +595,11 @@ void processChain(const TrackRender& track, const EngineSnapshot& snapshot, Proc
             key = {channels, 2, context.audio.frames};
             context.key = &key;
         }
+        AutomatedValues values;
+        context.automation = automatedValues(track.chainLines, p, context, values);
         if (track.chain[p]) processSafely(*track.chain[p], context);
     }
+    context.automation = {};
     context.key = nullptr;
 }
 } // namespace
@@ -714,6 +733,23 @@ void AudioEngine::fillEnvelopeGain(const TrackRender& track, int count) noexcept
     for (int i = 0; i < count; ++i) m_envelopeGain[i] = float(track.envelope.gainAt(m_position + i));
 }
 
+void AudioEngine::fillPanGain(const TrackRender& track, int count) noexcept
+{
+    if (!track.pan.active()) {
+        std::fill_n(m_panGain[0].data(), count, track.panLeft);
+        std::fill_n(m_panGain[1].data(), count, track.panRight);
+        return;
+    }
+    // The envelope is read at both ends of the block and the gains ramp between, so it cannot step.
+    const auto at = [&](std::int64_t position) { return panlaw::balance(track.pan.levelAt(position) * 2.0 - 1.0); };
+    const auto from = at(m_position), to = m_playing ? at(m_position + count) : from;
+    for (int i = 0; i < count; ++i) {
+        const float t = float(i) / float(count);
+        m_panGain[0][std::size_t(i)] = from.left + t * (to.left - from.left);
+        m_panGain[1][std::size_t(i)] = from.right + t * (to.right - from.right);
+    }
+}
+
 void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot, int frames, TrackMeters* liveMeters) noexcept
 {
     bool anySolo = false;
@@ -811,11 +847,12 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
                 processChain(track, *snapshot, context);
             }
             fillEnvelopeGain(track, count);
+            fillPanGain(track, count);
             for(int c=0;c<2;++c) {
               float peak=0;
-              const float gain=track.gain*(c==0 ? track.panLeft : track.panRight);
+              const auto& pan=m_panGain[std::size_t(c)];
               for(int i=0;i<count;++i) {
-                const float sample=audible ? (channels[c][i]+m_printedAudio[c][i])*gain*m_envelopeGain[i] : 0.0f;
+                const float sample=audible ? (channels[c][i]+m_printedAudio[c][i])*(track.gain*pan[std::size_t(i)])*m_envelopeGain[i] : 0.0f;
                 if(track.meters) {
                     float measured=sample+(live ? m_liveAudio[c][i] : 0.0f);
                     if(std::isfinite(measured)) peak=std::max(peak,std::abs(measured));
@@ -825,7 +862,7 @@ void AudioEngine::mixPlayback(const AudioIO& io, const EngineSnapshot* snapshot,
               }
               if(track.keyOut>=0) {                             // heard by others even when muted
                 auto& key=(*snapshot->keys[std::size_t(track.keyOut)])[std::size_t(c)];
-                for(int i=0;i<count;++i) key[std::size_t(i)]=(channels[c][i]+m_printedAudio[c][i])*gain*m_envelopeGain[i];
+                for(int i=0;i<count;++i) key[std::size_t(i)]=(channels[c][i]+m_printedAudio[c][i])*(track.gain*pan[std::size_t(i)])*m_envelopeGain[i];
               }
               if(track.meters)track.meters->output[c].capturePeak(peak);
             }
@@ -926,7 +963,10 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
                 for(auto* processor:track.monitorChain)if(processor)processor->analyseInput(analysis);
                 if(track.meters)track.meters->raw.capture({raw,1,count});
                 for(std::size_t i=0;i<track.monitorChain.size();++i) {
+                    AutomatedValues values;
+                    context.automation=automatedValues(track.monitorLines,i,context,values);
                     if(track.monitorChain[i])processSafely(*track.monitorChain[i],context);
+                    context.automation={};
                     if(i==0 && track.meters)track.meters->preFx.capture(context.audio);
                 }
                 if(recording && m_countInTarget<0 && recording->recorder) {
@@ -999,18 +1039,19 @@ void AudioEngine::renderTracks(const AudioIO& io, const EngineSnapshot& snapshot
                 processChain(track, snapshot, context);
             }
             fillEnvelopeGain(track, count);
+            fillPanGain(track, count);
             for(int c=0;c<2;++c) {
                 float peak=0;
-                const float gain=track.gain*(c==0 ? track.panLeft : track.panRight);
+                const auto& pan=m_panGain[std::size_t(c)];
                 for(int i=0;i<count;++i) {
                     float value=0;
-                    if(audible)value=(dry[c][i]+m_printedAudio[c][i]+(live && track.monitoring && m_cleanMonitorEnabled ? liveAudio[c][i] : 0))*gain*m_envelopeGain[i];
+                    if(audible)value=(dry[c][i]+m_printedAudio[c][i]+(live && track.monitoring && m_cleanMonitorEnabled ? liveAudio[c][i] : 0))*(track.gain*pan[std::size_t(i)])*m_envelopeGain[i];
                     liveAudio[c][i]=value;
                     if(std::isfinite(value))peak=std::max(peak,std::abs(value));
                 }
                 if(track.keyOut>=0) {                           // heard by others even when muted
                     auto& key=(*snapshot.keys[std::size_t(track.keyOut)])[std::size_t(c)];
-                    for(int i=0;i<count;++i) key[std::size_t(i)]=(dry[c][i]+m_printedAudio[c][i])*gain*m_envelopeGain[i];
+                    for(int i=0;i<count;++i) key[std::size_t(i)]=(dry[c][i]+m_printedAudio[c][i])*(track.gain*pan[std::size_t(i)])*m_envelopeGain[i];
                 }
                 if(track.meters)track.meters->output[c].capturePeak(peak);
             }

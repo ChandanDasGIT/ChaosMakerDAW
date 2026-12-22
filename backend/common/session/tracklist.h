@@ -3,6 +3,7 @@
 
 #include <optional>
 
+#include "timeline/clipeffectsrender.h"
 #include "common/session/project.h"
 #include "common/session/takelanes.h"
 
@@ -98,6 +99,13 @@ public:
     // Whether a clip can have clip effects: an audio clip (a pattern clip's sound is the
     // track's instrument), not while recording.
     bool canHaveClipEffects(int clipId) const;
+    // "Apply clip effects" (timeline/clipeffectsrender.h) on the given clips that have effects: the
+    // jobs to print, then the printed audio put in place of each clip's playing take, its effects
+    // gone, as one undo step. finishClipEffects changes nothing unless every clip is still as
+    // it was when its job was made (a moved or faded clip is fine), and then removes the files.
+    bool canApplyClipEffects(const std::vector<int>& ids) const;
+    std::vector<clipeffectsrender::Job> clipEffectsJobs(const std::vector<int>& ids) const;
+    Change finishClipEffects(const clipeffectsrender::Result& result);
     bool canApplyClipTool(const std::vector<int>& ids) const;
     Change applyClipTool(const std::vector<int>& ids, ClipTool tool);
     // Takes (restMap G11), each one undo step over the given clips; clips with one take are left
@@ -207,13 +215,21 @@ public:
     Change setStripWidth(int id, double width);
     // Timeline heights (restMap U9): view state, not undoable, saved with the project.
     Change setRowHeight(int id, double height);
-    Change setEnvelopeHeight(int id, double height);
+    Change setEnvelopeHeight(int id, double height, const automation::ParameterId& parameter = {});
     Change setEqBand(int id, int band, double gainDb);
     Change setChaosEq(int id, const chaoseq::Settings& settings);
     // Mixing plugins (restMap G7): a track's settings for one type (defaults when never set);
     // nullopt for a bad track or type. Not undoable, like the EQs.
     std::optional<mixfx::Settings> mixEffect(int id, std::string_view type) const;
     Change setMixEffect(int id, std::string_view type, const mixfx::Settings& settings);
+    // One control turned by hand. Refused, like setPan, while its envelope is active: the line
+    // sets it.
+    Change setMixEffectControl(int id, std::string_view type, std::string_view control, double value);
+    // The effect's settings as heard with the playhead at a sample: active envelopes included.
+    std::optional<mixfx::Settings> heardMixEffect(int id, std::string_view type, std::int64_t playhead) const;
+    // The tracks whose pan an envelope sets now, and that pan.
+    std::vector<std::pair<int, double>> envelopePans(std::int64_t playhead) const;
+    bool hasActiveParameterEnvelopes() const;
     // Sidechain: what a compressor or gate on a track can listen to instead of the
     // track itself: "Own input" (id 0) first, then every other track it can hear without a
     // loop (not a folder it plays through, not a track that already listens to it). Empty for
@@ -319,13 +335,20 @@ public:
     bool isPatternClip(const AudioClip& clip) const;
     // Volume envelope (restMap G6), positions in project samples. The undoable edits are refused
     // while recording (like clip edits); show / hide and over clips are view state and always work.
-    int addEnvelopePoint(int trackId, std::int64_t position, double level);   // index, or -1
-    Change moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit = false);
-    Change removeEnvelopePoint(int trackId, int index);
-    Change setEnvelopePointShape(int trackId, int index, automation::CurveShape shape);
-    Change setEnvelopeBypassed(int trackId, bool bypassed);
-    Change setEnvelopeShown(int trackId, bool shown);
-    Change setEnvelopeOverClips(int trackId, bool overClips);
+    int addEnvelopePoint(int trackId, std::int64_t position, double level,
+                                  const automation::ParameterId& parameter = {});   // index, or -1
+    Change moveEnvelopePoint(int trackId, int index, std::int64_t position, double level, bool continueEdit = false,
+                                  const automation::ParameterId& parameter = {});
+    Change removeEnvelopePoint(int trackId, int index,
+                                  const automation::ParameterId& parameter = {});
+    Change setEnvelopePointShape(int trackId, int index, automation::CurveShape shape,
+                                  const automation::ParameterId& parameter = {});
+    Change setEnvelopeBypassed(int trackId, bool bypassed,
+                                  const automation::ParameterId& parameter = {});
+    Change setEnvelopeShown(int trackId, bool shown,
+                                  const automation::ParameterId& parameter = {});
+    Change setEnvelopeOverClips(int trackId, bool overClips,
+                                  const automation::ParameterId& parameter = {});
     // Take lanes: one lane per take under the track, each showing where that take
     // has audio inside its clips. compTake plays take `take` over [fromBeat, toBeat) of every clip
     // under the range that has it: each clip is split at the range's edges (clamped to where the
@@ -343,17 +366,31 @@ public:
     Change pickTake(int trackId, int clipId, int take, double fromBeat, double toBeat, bool dragged);
     // The same edits in project beats (what the timeline draws); the points stay in samples.
     // A nonfinite beat is refused; so is a negative one when adding (a move stops at 0).
-    int addEnvelopePointAtBeat(int trackId, double beat, double level);
-    Change moveEnvelopePointAtBeat(int trackId, int index, double beat, double level, bool continueEdit = false);
+    int addEnvelopePointAtBeat(int trackId, double beat, double level,
+                                  const automation::ParameterId& parameter = {});
+    Change moveEnvelopePointAtBeat(int trackId, int index, double beat, double level, bool continueEdit = false,
+                                  const automation::ParameterId& parameter = {});
     struct EnvelopePointInfo { double beat; double level; automation::CurveShape shape; };
-    std::vector<EnvelopePointInfo> envelopePointBeats(int trackId) const;   // empty for a bad id
+    std::vector<EnvelopePointInfo> envelopePointBeats(int trackId,
+                                  const automation::ParameterId& parameter = {}) const;   // empty for a bad id
+    // A track's shown pan and effect lanes. lane: its place among those with a lane of their own
+    // (TrackLayout::Row::parameterLanes), -1 for one drawn over the clips.
+    struct ParameterLane { automation::ParameterId id; std::string title; int lane = -1; double height = 0.0; bool overClips = false, bypassed = false; };
+    std::vector<ParameterLane> parameterLanes(int trackId) const;
+    std::vector<double> parameterLaneHeights(int trackId) const;   // those with a lane of their own
+    // What the track card's Envelopes menu offers: pan (no title), then each effect's sliders.
+    struct ParameterChoice { automation::ParameterId id; std::string name; bool shown = false; };
+    struct ParameterGroup { std::string title; std::vector<ParameterChoice> choices; };
+    std::vector<ParameterGroup> parameterChoices(int trackId) const;
     // The envelope's level at a beat (what the engine plays there; unity with no points).
-    double envelopeLevelAtBeat(int trackId, double beat) const;
+    double envelopeLevelAtBeat(int trackId, double beat,
+                                  const automation::ParameterId& parameter = {}) const;
     // The line to draw from fromBeat to toBeat: `steps` + 1 evenly spaced (beat, level) samples,
     // plus every point in the range and the sample just before it, so corners and Hold jumps
     // are exact. Sorted by beat; empty for a bad track or range.
     struct EnvelopeCurveSample { double beat; double level; };
-    std::vector<EnvelopeCurveSample> envelopeCurve(int trackId, double fromBeat, double toBeat, int steps) const;
+    std::vector<EnvelopeCurveSample> envelopeCurve(int trackId, double fromBeat, double toBeat, int steps,
+                                  const automation::ParameterId& parameter = {}) const;
     bool removeAudioClip(int trackId, int clipId);
     // A timeline selection's clipboard edits: a time range on every track, or the selected clips.
     // Each says which views it reaches (a ripple or an envelope moves all content).
@@ -395,7 +432,11 @@ public:
     int clipboardClipCount() const { return static_cast<int>(m_clipboard.size()); }
     const std::vector<ClipboardClip>& clipboard() const { return m_clipboard; }
     // A copied range's envelope lines: points as beats from the range start, per track.
-    struct ClipboardEnvelope { int trackOffset = 0; std::vector<std::pair<double, automation::EnvelopePoint>> points; };
+    struct ClipboardEnvelope {
+        int trackOffset = 0;
+        std::vector<std::pair<double, automation::EnvelopePoint>> points;
+        automation::ParameterId parameter = {};   // which line; the volume when empty
+    };
     const std::vector<ClipboardEnvelope>& clipboardEnvelopes() const { return m_clipboardEnvelopes; }
     double clipboardLengthBeats() const { return m_clipboardLengthBeats; }
     void clearClipboard() { m_clipboard.clear(); m_clipboardEnvelopes.clear(); m_clipboardLengthBeats = 0.0; }
@@ -480,6 +521,14 @@ private:
     static automation::VolumeEnvelope envelopeWithSpace(const automation::VolumeEnvelope& envelope, std::int64_t at, std::int64_t length);
     static automation::VolumeEnvelope envelopeWithPasted(const automation::VolumeEnvelope& envelope, std::int64_t at, std::int64_t length,
                                                          const std::vector<automation::EnvelopePoint>& pasted);
+    // The track's parameter lines, each changed by `edit`.
+    template <typename Edit>
+    static std::vector<Project::ParameterLine> parameterLines(const Track& track, Edit edit)
+    {
+        std::vector<Project::ParameterLine> lines;
+        for (const auto& envelope : track.parameterEnvelopes) lines.push_back({envelope.id, edit(envelope.line)});
+        return lines;
+    }
     static bool sameClips(const std::vector<AudioClip>& a, const std::vector<AudioClip>& b);
     Change applyContent(std::vector<Project::TrackContent> contents);
     std::vector<int> pasteWithContent(int targetRow, double targetBeat, bool ripple);
